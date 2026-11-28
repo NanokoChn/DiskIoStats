@@ -1,0 +1,3 @@
+# C# 源码与 XAML 使用 LF。
+*.cs text eol=lf
+*.xaml text eol=lf

@@ -1,0 +1,158 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <SolidColorBrush x:Key="WindowBackgroundBrush" Color="#111827"/>
+    <SolidColorBrush x:Key="ForegroundBrush" Color="#F3F4F6"/>
+    <SolidColorBrush x:Key="StatusBarBackgroundBrush" Color="#172033"/>
+    <SolidColorBrush x:Key="StatusBarForegroundBrush" Color="#F3F4F6"/>
+    <SolidColorBrush x:Key="ControlBarBackgroundBrush" Color="#1F2937"/>
+    <SolidColorBrush x:Key="ControlBackgroundBrush" Color="#1B2638"/>
+    <SolidColorBrush x:Key="ControlBorderBrush" Color="#3B4A60"/>
+    <SolidColorBrush x:Key="ControlHoverBrush" Color="#253348"/>
+    <SolidColorBrush x:Key="ControlPressedBrush" Color="#304158"/>
+    <SolidColorBrush x:Key="FocusBrush" Color="#60A5FA"/>
+    <SolidColorBrush x:Key="CardBackgroundBrush" Color="#182235"/>
+    <SolidColorBrush x:Key="CardBorderBrush" Color="#314056"/>
+    <!-- WP5:Dark 补 BackgroundBrush(与 Light 配对) -->
+    <SolidColorBrush x:Key="BackgroundBrush" Color="#0F1729"/>
+    <!-- 表格表头背景:略带蓝色调的深灰 -->
+    <SolidColorBrush x:Key="TableHeaderBrush" Color="#1F2937"/>
+    <!-- 次级面板背景:比卡片略深,用于卡片内分区 -->
+    <SolidColorBrush x:Key="SurfaceBrush" Color="#141D2C"/>
+    <!-- 状态背景:正常浅绿 / 警告黄 / 严重红 (淡渐变) -->
+    <LinearGradientBrush x:Key="NormalStatusBrush" StartPoint="0,0" EndPoint="0,1">
+        <GradientStop Color="#0E1F14" Offset="0"/>
+        <GradientStop Color="#0B2818" Offset="1"/>
+    </LinearGradientBrush>
+    <LinearGradientBrush x:Key="WarningStatusBrush" StartPoint="0,0" EndPoint="0,1">
+        <GradientStop Color="#2A2410" Offset="0"/>
+        <GradientStop Color="#332B0A" Offset="1"/>
+    </LinearGradientBrush>
+    <LinearGradientBrush x:Key="AlertStatusBrush" StartPoint="0,0" EndPoint="0,1">
+        <GradientStop Color="#2E1414" Offset="0"/>
+        <GradientStop Color="#3B1111" Offset="1"/>
+    </LinearGradientBrush>
+    <SolidColorBrush x:Key="MutedForegroundBrush" Color="#CBD5E1"/>
+    <SolidColorBrush x:Key="HintForegroundBrush" Color="#94A3B8"/>
+    <SolidColorBrush x:Key="AccentBrush" Color="#60A5FA"/>
+    <SolidColorBrush x:Key="AccentSoftBrush" Color="#1E3A5F"/>
+    <SolidColorBrush x:Key="SidebarBackgroundBrush" Color="#151E2E"/>
+    <SolidColorBrush x:Key="SidebarSelectedBrush" Color="#223149"/>
+    <SolidColorBrush x:Key="DividerBrush" Color="#2B384C"/>
+    <SolidColorBrush x:Key="ScrollBarTrackBrush" Color="#253348"/>
+    <SolidColorBrush x:Key="ScrollBarThumbBrush" Color="#64748B"/>
+    <SolidColorBrush x:Key="ScrollBarThumbHoverBrush" Color="#94A3B8"/>
+    <SolidColorBrush x:Key="ScrollBarThumbPressedBrush" Color="#60A5FA"/>
+    <SolidColorBrush x:Key="WriteMetricBrush" Color="#FB923C"/>
+    <SolidColorBrush x:Key="ReadMetricBrush" Color="#2DD4BF"/>
+    <!-- SMART 佐证色阶(Phase 2 Task 4,与 Light.xaml 成对):来源线型由 LineStyle 控制,颜色走 DynamicResource -->
+    <SolidColorBrush x:Key="SmartTrendSmartBrush" Color="#818CF8"/>
+    <SolidColorBrush x:Key="SmartTrendOsBrush" Color="#94A3B8"/>
+    <SolidColorBrush x:Key="SmartWearBrush" Color="#F59E0B"/>
+    <SolidColorBrush x:Key="SmartHeatmapLowBrush" Color="#3A2617"/>
+    <SolidColorBrush x:Key="SmartHeatmapHighBrush" Color="#FB923C"/>
+    <!-- 应用占比条调色板(Phase 2 Task 6,与 Light.xaml 成对):Top 10 分段按名次取色,"其余已归属"用灰 -->
+    <SolidColorBrush x:Key="SharePalette1Brush" Color="#60A5FA"/>
+    <SolidColorBrush x:Key="SharePalette2Brush" Color="#2DD4BF"/>
+    <SolidColorBrush x:Key="SharePalette3Brush" Color="#FB923C"/>
+    <SolidColorBrush x:Key="SharePalette4Brush" Color="#A78BFA"/>
+    <SolidColorBrush x:Key="SharePalette5Brush" Color="#34D399"/>
+    <SolidColorBrush x:Key="SharePalette6Brush" Color="#F472B6"/>
+    <SolidColorBrush x:Key="SharePalette7Brush" Color="#F59E0B"/>
+    <SolidColorBrush x:Key="SharePalette8Brush" Color="#38BDF8"/>
+    <SolidColorBrush x:Key="SharePalette9Brush" Color="#A3E635"/>
+    <SolidColorBrush x:Key="SharePalette10Brush" Color="#F87171"/>
+    <SolidColorBrush x:Key="ShareRestBrush" Color="#64748B"/>
+    <!-- 多应用对比额外区分色(暗色适配,与 Light 主题 Compare2Brush #7C3AED 同色系但更亮) -->
+    <SolidColorBrush x:Key="Compare2Brush" Color="#A78BFA"/>
+    <SolidColorBrush x:Key="AlertBackgroundBrush" Color="#3A2617"/>
+    <SolidColorBrush x:Key="AlertForegroundBrush" Color="#FDBA74"/>
+    <SolidColorBrush x:Key="AlertBorderBrush" Color="#9A5A22"/>
+    <SolidColorBrush x:Key="NormalBackgroundBrush" Color="#123528"/>
+    <SolidColorBrush x:Key="NormalForegroundBrush" Color="#86EFAC"/>
+    <SolidColorBrush x:Key="NormalBorderBrush" Color="#166534"/>
+
+    <!-- WP5:状态灯语义色(4 态,暗色用亮色保证可见) -->
+    <SolidColorBrush x:Key="StatusLightNormalBrush" Color="#86EFAC"/>
+    <SolidColorBrush x:Key="StatusLightCautionBrush" Color="#FACC15"/>
+    <SolidColorBrush x:Key="StatusLightAlertBrush" Color="#FCA5A5"/>
+    <SolidColorBrush x:Key="StatusLightUnreadyBrush" Color="#94A3B8"/>
+
+    <!-- WP5:CheckMark 对勾(暗色主题用深色,与 AccentBrush 背景 ≥3:1 对比度) -->
+    <SolidColorBrush x:Key="CheckMarkBrush" Color="#1E293B"/>
+
+    <!-- WP5:ToolTip 语义色(暗色主题) -->
+    <SolidColorBrush x:Key="ToolTipBackgroundBrush" Color="#1E293B"/>
+    <SolidColorBrush x:Key="ToolTipForegroundBrush" Color="#F1F5F9"/>
+    <SolidColorBrush x:Key="ToolTipBorderBrush" Color="#475569"/>
+
+    <!-- WP5:卡片阴影色(暗色) -->
+    <Color x:Key="CardShadowColor">#0F172A</Color>
+
+    <!-- WP5:图标按钮 hover 背景(暗色) -->
+    <SolidColorBrush x:Key="IconButtonHoverBrush" Color="#334155"/>
+
+    <!-- WP5:概览卡片图标背景(写/读,暗色适配) -->
+    <SolidColorBrush x:Key="WriteIconBackgroundBrush" Color="#3A2617"/>
+    <SolidColorBrush x:Key="ReadIconBackgroundBrush" Color="#0C2A3A"/>
+
+    <!-- WP5:主按钮文字(白) -->
+    <SolidColorBrush x:Key="PrimaryButtonForegroundBrush" Color="#0F172A"/>
+
+    <!-- WP5:主按钮悬停/按下态(暗色用亮蓝) -->
+    <SolidColorBrush x:Key="AccentHoverBrush" Color="#3B82F6"/>
+    <SolidColorBrush x:Key="AccentPressedBrush" Color="#2563EB"/>
+
+    <!-- WP5:Logo/导航背景(深蓝) -->
+    <SolidColorBrush x:Key="IconBadgeBackgroundBrush" Color="#1E3A5F"/>
+
+    <!-- 异常状态徽章语义色(5 状态 × 背景/前景/边框,暗色适配,确保深背景上可读) -->
+    <SolidColorBrush x:Key="StatusActiveBackgroundBrush" Color="#3B1111"/>
+    <SolidColorBrush x:Key="StatusActiveForegroundBrush" Color="#FCA5A5"/>
+    <SolidColorBrush x:Key="StatusActiveBorderBrush" Color="#7F1D1D"/>
+    <SolidColorBrush x:Key="StatusRecoveredBackgroundBrush" Color="#0B2818"/>
+    <SolidColorBrush x:Key="StatusRecoveredForegroundBrush" Color="#86EFAC"/>
+    <SolidColorBrush x:Key="StatusRecoveredBorderBrush" Color="#166534"/>
+    <SolidColorBrush x:Key="StatusAcknowledgedBackgroundBrush" Color="#1E3A5F"/>
+    <SolidColorBrush x:Key="StatusAcknowledgedForegroundBrush" Color="#93C5FD"/>
+    <SolidColorBrush x:Key="StatusAcknowledgedBorderBrush" Color="#1E40AF"/>
+    <SolidColorBrush x:Key="StatusIgnoredBackgroundBrush" Color="#253348"/>
+    <SolidColorBrush x:Key="StatusIgnoredForegroundBrush" Color="#94A3B8"/>
+    <SolidColorBrush x:Key="StatusIgnoredBorderBrush" Color="#3B4A60"/>
+    <SolidColorBrush x:Key="StatusTrustedBackgroundBrush" Color="#3B2F0A"/>
+    <SolidColorBrush x:Key="StatusTrustedForegroundBrush" Color="#FCD34D"/>
+    <SolidColorBrush x:Key="StatusTrustedBorderBrush" Color="#92660A"/>
+
+    <!-- 严重度标签语义色(3 级 × 背景/前景/边框) -->
+    <SolidColorBrush x:Key="SeverityCriticalBackgroundBrush" Color="#3B1111"/>
+    <SolidColorBrush x:Key="SeverityCriticalForegroundBrush" Color="#FCA5A5"/>
+    <SolidColorBrush x:Key="SeverityCriticalBorderBrush" Color="#7F1D1D"/>
+    <SolidColorBrush x:Key="SeverityWarningBackgroundBrush" Color="#3A2617"/>
+    <SolidColorBrush x:Key="SeverityWarningForegroundBrush" Color="#FDBA74"/>
+    <SolidColorBrush x:Key="SeverityWarningBorderBrush" Color="#9A5A22"/>
+    <SolidColorBrush x:Key="SeverityNormalBackgroundBrush" Color="#0C2A3A"/>
+    <SolidColorBrush x:Key="SeverityNormalForegroundBrush" Color="#7DD3FC"/>
+    <SolidColorBrush x:Key="SeverityNormalBorderBrush" Color="#0E5374"/>
+
+    <!-- 速度色阶:中速黄(SpeedToColorConverter 中速档,暗色用亮黄) -->
+    <SolidColorBrush x:Key="CautionForegroundBrush" Color="#FACC15"/>
+
+    <!-- WP5:趋势图悬停指示点描边(深色环 + 点心)。
+         暗色主题:浅色描边 + 亮点心,深底上清晰可见。 -->
+    <SolidColorBrush x:Key="HoverPointStrokeBrush" Color="#E2E8F0"/>
+
+    <!-- 按钮悬停阴影色(与 AccentBrush 同色,暗色用亮蓝) -->
+    <Color x:Key="AccentShadowColor">#60A5FA</Color>
+
+    <!-- 多应用对比额外区分色(暗色适配,与 Light 主题同色系但更亮) -->
+    <SolidColorBrush x:Key="Compare3Brush" Color="#F472B6"/>
+    <SolidColorBrush x:Key="Compare4Brush" Color="#22D3EE"/>
+
+    <!-- 热力图色阶浅端(深端复用 WriteMetricBrush 橙) -->
+    <SolidColorBrush x:Key="HeatmapLowBrush" Color="#3A2617"/>
+    <!-- 热力图图例渐变用的端点 Color(对应上方 Brush 与 WriteMetricBrush) -->
+    <Color x:Key="HeatmapLowColor">#3A2617</Color>
+    <Color x:Key="HeatmapHighColor">#FB923C</Color>
+    <!-- SMART 天×盘热力图图例渐变端点 Color(对应 SmartHeatmapLowBrush/HighBrush,Task 5) -->
+    <Color x:Key="SmartHeatmapLowColor">#3A2617</Color>
+    <Color x:Key="SmartHeatmapHighColor">#FB923C</Color>
+</ResourceDictionary>

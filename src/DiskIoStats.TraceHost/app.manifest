@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- TraceHost app.manifest:申请 requireAdministrator。
+     方案 A:WPF(asInvoker)启动 TraceHost.exe 时,Windows 触发 UAC 弹窗,
+     用户确认后 TraceHost 以管理员权限运行,启动内核 ETW 会话。
+     WPF 自身保持 asInvoker,不提权。 -->
+<assembly manifestVersion="1.0" xmlns="urn:schemas-microsoft-com:asm.v1">
+  <assemblyIdentity version="1.0.0.0" name="DiskIoStats.TraceHost.app"/>
+  <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3">
+    <security>
+      <requestedPrivileges>
+        <requestedExecutionLevel level="requireAdministrator" uiAccess="false"/>
+      </requestedPrivileges>
+    </security>
+  </trustInfo>
+</assembly>

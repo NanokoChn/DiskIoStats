@@ -1,0 +1,91 @@
+# .NET 构建产物
+bin/
+obj/
+TestResults/
+[Bb]uild/
+[Bb]uild[Aa]rtifacts/
+
+# 发布产物
+publish/
+[Rr]elease/
+!docs/release/
+!docs/release/**
+*.publishsettings
+PublishScripts/
+
+# Visual Studio / VS Code
+.vs/
+.vscode/
+*.user
+*.suo
+*.userprefs
+*.pidb
+*.swp
+
+# Rider / JetBrains
+.idea/
+
+# 日志与临时文件
+*.log
+*.tmp
+*.bak
+*.cache
+*.old
+
+# 运行时数据(应用自身生成)
+# 注意:error.log 与 disk-io.csv 在 %AppData%\DiskIoStats 下,不在仓库内
+# 若本地运行产生了同名文件则忽略
+error.log
+error.log.old
+disk-io.csv
+disk-io-*.csv
+settings.json
+support-state.json
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+.env
+.env.*
+!.env.example
+*.pfx
+*.p12
+*.snk
+.agents/
+.codex/
+.screenshots/
+
+# 操作系统
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+.DS_Store
+
+# TRAE 工作目录
+.trae-cn/
+
+# 工具生成目录(非项目源码)
+.zcode/
+.codegraph/
+.workbuddy/
+
+# 审查报告(非项目源码,独立产出)
+handover-review-report.html
+
+# 临时截图与参考图(非项目源码)
+tmp-*.png
+landscape.jpg
+performer.jpg
+
+# Logo 候选参考图(AI 生成,最终 Logo 在 src/DiskIoStats/Assets/AppLogo.xaml)
+assets/logo_candidates/
+
+# 代码审查/分享产物与调试截图(非项目源码)
+debug_screenshot.png
+code-review-*-*/
+.trae-html-share-packages/
+.reasonix/
+
+# 临时验证截图(非项目源码)
+tem_ver_screenshot/

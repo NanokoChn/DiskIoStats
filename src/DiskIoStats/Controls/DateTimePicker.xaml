@@ -1,0 +1,23 @@
+<UserControl x:Class="DiskIoStats.Controls.DateTimePicker"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <!-- 轻量日期+时分选择器:DatePicker 选日期 + 两个 ComboBox 选时/分(5 分钟粒度)。
+         对外暴露 SelectedDateTime(DateTime),内部拆分合并,避免回环用 _syncing 标志。 -->
+    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+        <DatePicker x:Name="DatePart" Width="128"
+                    SelectedDateChanged="OnDateChanged"
+                    VerticalAlignment="Center"/>
+        <ComboBox x:Name="HourPart" Width="58" Margin="6,0,0,0" FontSize="12"
+                  SelectionChanged="OnTimeChanged" VerticalAlignment="Center"
+                  HorizontalContentAlignment="Center"
+                  VerticalContentAlignment="Center" Height="32"
+                  Padding="0,4,26,4"/>
+        <TextBlock Text=":" VerticalAlignment="Center" Margin="3,0"
+                   FontFamily="Consolas" FontSize="12"/>
+        <ComboBox x:Name="MinutePart" Width="58" Margin="3,0,0,0" FontSize="12"
+                  SelectionChanged="OnTimeChanged" VerticalAlignment="Center"
+                  HorizontalContentAlignment="Center"
+                  VerticalContentAlignment="Center" Height="32"
+                  Padding="0,4,26,4"/>
+    </StackPanel>
+</UserControl>

@@ -1,0 +1,18 @@
+<Application x:Class="DiskIoStats.App"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <!-- 不使用 StartupUri:OnStartup 中手动创建 MainWindow,以便先做单实例检测、
+         全局异常注册、主题应用,再创建主窗口与托盘。 -->
+    <Application.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <!-- 默认浅色主题;运行时由 ApplyTheme 按配置(含跟随系统)替换为 Dark -->
+                <ResourceDictionary Source="pack://application:,,,/Themes/Light.xaml"/>
+                <ResourceDictionary Source="pack://application:,,,/Themes/Icons.xaml"/>
+                <ResourceDictionary Source="pack://application:,,,/Themes/Controls.xaml"/>
+                <!-- 共享样式:按钮/卡片/标签/转换器,所有页面复用 -->
+                <ResourceDictionary Source="pack://application:,,,/Themes/SharedStyles.xaml"/>
+            </ResourceDictionary.MergedDictionaries>
+        </ResourceDictionary>
+    </Application.Resources>
+</Application>

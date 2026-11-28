@@ -1,0 +1,30 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <RootNamespace>DiskIoStats.Attribution.Core</RootNamespace>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- ETW 事件解码:归因核心需要订阅内核 FileIO 事件。不引用 WPF。
+         WP10.1:固定精确版本 3.2.5,禁止 3.2.* 漂移导致主/Core/TraceHost 还原到不同版本
+         (3.2.4 与 3.2.5 共存引发 MSB3277 冲突警告)。所有项目经此 Core 间接引用统一到同一版本。 -->
+    <PackageReference Include="Microsoft.Diagnostics.Tracing.TraceEvent" Version="3.2.5" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\DiskIoStats.Attribution.Contracts\DiskIoStats.Attribution.Contracts.csproj" />
+  </ItemGroup>
+
+  <!-- 测试项目访问 internal seam(NameEventDiagnosed 诊断回调) -->
+  <!-- TraceHost 访问 internal 性能指标方法(RecordSnapshotFailure/IncrementSnapshotSkipped/SetSnapshotDurationMs) -->
+  <ItemGroup>
+    <InternalsVisibleTo Include="DiskIoStats.Tests" />
+    <InternalsVisibleTo Include="DiskIoStats.TraceHost" />
+  </ItemGroup>
+
+</Project>

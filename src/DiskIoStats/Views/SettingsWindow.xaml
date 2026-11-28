@@ -1,0 +1,967 @@
+<Window x:Class="DiskIoStats.Views.SettingsWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="clr-namespace:DiskIoStats.ViewModels"
+        Title="设置"
+        Height="760"
+        Width="920"
+        WindowStartupLocation="CenterOwner"
+        ResizeMode="CanResize"
+        MinHeight="660"
+        MinWidth="820"
+        Background="{DynamicResource ControlBackgroundBrush}"
+        Foreground="{DynamicResource ForegroundBrush}"
+        FontFamily="Microsoft YaHei UI"
+        TextOptions.TextFormattingMode="Display"
+        TextOptions.TextRenderingMode="Auto"
+        UseLayoutRounding="True">
+    <Window.Resources>
+        <!-- WP7-R2(T16/W1):SectionCardStyle/SectionTitleStyle 已上收至 SharedStyles,此处直接引用共享键 -->
+        <Style x:Key="HintTextStyle" TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}">
+            <Setter Property="Foreground" Value="{DynamicResource HintForegroundBrush}"/>
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="TextWrapping" Value="Wrap"/>
+        </Style>
+        <Style x:Key="FieldTextBoxStyle"
+               TargetType="TextBox"
+               BasedOn="{StaticResource {x:Type TextBox}}">
+            <Setter Property="MinWidth" Value="92"/>
+            <Setter Property="Margin" Value="0,0,0,8"/>
+            <Setter Property="VerticalContentAlignment" Value="Center"/>
+        </Style>
+        <Style x:Key="SettingsTabItemStyle" TargetType="TabItem">
+            <Setter Property="Width" Value="120"/>
+            <Setter Property="MinHeight" Value="36"/>
+            <Setter Property="Padding" Value="12,8"/>
+            <Setter Property="Margin" Value="0,0,10,6"/>
+            <!-- Stretch 让 TabItem 内容(ScrollViewer)撑满内容区;Header 通过 TemplateBinding 同步对齐 -->
+            <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+            <Setter Property="FontWeight" Value="Normal"/>
+            <!-- WP5:显式绑定主题 Foreground,避免系统 TabItem 默认 ContentPresenter 用 ControlTextBrush 黑色截断继承。
+                 TabItem 内部默认 ContentPresenter(Header)必须用 TextElement.Foreground 才能让子 TextBlock 继承主题前景。 -->
+            <Setter Property="Foreground" Value="{DynamicResource ForegroundBrush}"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="TabItem">
+                        <!-- Border 整行可点击:Background=Transparent 仍参与 HitTest;左侧强调条仅在选中时显示 -->
+                        <Grid>
+                            <Border x:Name="Chrome"
+                                    Background="Transparent"
+                                    CornerRadius="8"/>
+                            <!-- 选中态左侧强调条 -->
+                            <Border x:Name="AccentBar"
+                                    Width="3"
+                                    HorizontalAlignment="Left"
+                                    Background="{DynamicResource AccentBrush}"
+                                    CornerRadius="1.5"
+                                    Margin="0,6,0,6"
+                                    Opacity="0"/>
+                            <ContentPresenter ContentSource="Header"
+                                              Margin="{TemplateBinding Padding}"
+                                              HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                              VerticalAlignment="Center"
+                                              TextElement.Foreground="{TemplateBinding Foreground}"/>
+                        </Grid>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Chrome" Property="Background" Value="{DynamicResource ControlHoverBrush}"/>
+                            </Trigger>
+                            <Trigger Property="IsSelected" Value="True">
+                                <Setter TargetName="Chrome" Property="Background" Value="{DynamicResource SidebarSelectedBrush}"/>
+                                <Setter TargetName="AccentBar" Property="Opacity" Value="1"/>
+                                <!-- 仅用背景+左侧强调条标识选中态,不再改 TabItem 的 FontWeight/Foreground。
+                                     原选中态设 SemiBold+AccentBrush 会通过可继承属性向下传播到整个 tab 内容页,
+                                     导致所有未显式覆盖的 TextBlock 变蓝+加粗。 -->
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </Window.Resources>
+
+    <Grid Margin="18">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <Grid Grid.Row="0" Margin="0,0,0,14">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
+            </Grid.RowDefinitions>
+            <TextBlock Text="设置"
+                       Style="{StaticResource SettingsPageTitleStyle}"/>
+            <TextBlock Grid.Row="1"
+                       Text="调整监控开销、预警规则、日志和应用排行字段。"
+                       Foreground="{DynamicResource MutedForegroundBrush}"
+                       Margin="0,4,0,0"/>
+        </Grid>
+
+        <TabControl x:Name="SettingsTabs"
+                    Grid.Row="1"
+                    TabStripPlacement="Left"
+                    Background="Transparent"
+                    Foreground="{DynamicResource ForegroundBrush}"
+                    BorderThickness="0"
+                    ItemContainerStyle="{StaticResource SettingsTabItemStyle}">
+            <TabItem Header="常规">
+                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" HorizontalContentAlignment="Stretch">
+                    <StackPanel Margin="18,0,0,0">
+                        <Border Style="{StaticResource SectionCardStyle}">
+                            <StackPanel>
+                                <TextBlock Text="启动与历史" Style="{StaticResource SectionTitleStyle}"/>
+                                <CheckBox x:Name="StartWithWindowsCheckBox"
+                                          Content="开机自启"
+                                          Margin="0,0,0,8"/>
+                                <CheckBox x:Name="MinimizeToTrayOnStartupCheckBox"
+                                          Content="启动后最小化到托盘"
+                                          Margin="0,0,0,8"/>
+                                <CheckBox x:Name="CloseToTrayEnabledCheckBox"
+                                          Content="关闭窗口时最小化到托盘"
+                                          Margin="0,0,0,12"/>
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="180"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="异常历史保留"
+                                                VerticalAlignment="Center"
+                                                Margin="0,0,12,0"/>
+                                    <ComboBox x:Name="AnomalyRetentionComboBox"
+                                              Grid.Column="1"/>
+                                </Grid>
+                                <TextBlock Text="历史保留支持最近 30 天或最近 1000 条，便于长期观察异常读写。"
+                                           Style="{StaticResource HintTextStyle}"
+                                           Margin="0,10,0,0"/>
+                                <Grid Margin="0,12,0,0">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="180"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="分钟明细保留天数"
+                                                VerticalAlignment="Center"
+                                                Margin="0,0,12,0"/>
+                                    <ComboBox x:Name="MinuteRetentionComboBox" Grid.Column="1"/>
+                                </Grid>
+                                <TextBlock Text="只清理分钟明细与已结束会话，默认 90 天。改短会永久删除更早数据。异常事件默认 30 天，SMART 佐证默认 365 天，日报长期保留。"
+                                           Style="{StaticResource HintTextStyle}"
+                                           Margin="0,10,0,0"/>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Style="{StaticResource SectionCardStyle}">
+                            <StackPanel>
+                                <TextBlock Text="隐私" Style="{StaticResource SectionTitleStyle}"/>
+                                <TextBlock Style="{StaticResource HintTextStyle}" TextWrapping="Wrap">
+                                    存哪里：设置、历史库、日志与检查账本都在本机 %AppData%\DiskIoStats\（settings.json、history.db、logs、error-*.log、support-state.json）。
+                                </TextBlock>
+                                <TextBlock Style="{StaticResource HintTextStyle}" TextWrapping="Wrap" Margin="0,8,0,0">
+                                    永不离开本机：进程排行、磁盘分钟统计、异常事件、SMART 序列号与抑制规则只写本地，不上传。
+                                </TextBlock>
+                                <TextBlock Style="{StaticResource HintTextStyle}" TextWrapping="Wrap" Margin="0,8,0,0">
+                                    唯一可选出站：检查更新与意见反馈仅在你点击（或开启启动检查）时发生。InstallId 只用于去重安装标识，不绑定账号。未配置发布服务器时零出站。
+                                </TextBlock>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- WP4:主题选择 -->
+                        <Border Style="{StaticResource SectionCardStyle}">
+                            <StackPanel>
+                                <TextBlock Text="外观" Style="{StaticResource SectionTitleStyle}"/>
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="180"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="主题"
+                                                VerticalAlignment="Center"
+                                                Margin="0,0,12,0"/>
+                                    <ComboBox x:Name="ThemeComboBox"
+                                              Grid.Column="1"/>
+                                </Grid>
+                                <TextBlock Text="System 跟随 Windows 浅色/暗色设置；点击“确定”后生效。"
+                                           Style="{StaticResource HintTextStyle}"
+                                           Margin="0,10,0,0"/>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Style="{StaticResource SectionCardStyle}">
+                            <StackPanel>
+                                <TextBlock Text="关于本软件" Style="{StaticResource SectionTitleStyle}"/>
+                                <TextBlock Text="DiskIoStats" FontSize="16" FontWeight="SemiBold"/>
+                                <TextBlock x:Name="AboutVersionText" Margin="0,6,0,0"/>
+                                <TextBlock x:Name="AboutBuildText"
+                                           Style="{StaticResource HintTextStyle}"
+                                           Margin="0,2,0,0"/>
+                                <TextBlock Text="轻量磁盘读写监控。数据保存在本机。不清理、不杀毒、不做系统优化。"
+                                           Style="{StaticResource HintTextStyle}"
+                                           Margin="0,10,0,0"/>
+                                <TextBlock x:Name="AboutNoOriginText"
+                                           Text="此构建未配置发布服务器。"
+                                           Style="{StaticResource HintTextStyle}"
+                                           Margin="0,10,0,0"
+                                           Visibility="Collapsed"/>
+                                <StackPanel x:Name="AboutNetworkPanel" Margin="0,12,0,0">
+                                    <CheckBox x:Name="CheckForUpdatesOnStartupCheckBox"
+                                              Content="启动时检查更新"
+                                              Margin="0,0,0,10"/>
+                                    <WrapPanel>
+                                        <Button x:Name="OpenDataDirectoryButton"
+                                                Content="打开数据目录"
+                                                Padding="10,5"
+                                                Margin="0,0,8,8"
+                                                Style="{StaticResource ShellButtonStyle}"
+                                                Click="OnOpenDataDirectoryClick"/>
+                                        <Button x:Name="CheckForUpdatesButton"
+                                                Content="检查更新"
+                                                Padding="10,5"
+                                                Margin="0,0,8,8"
+                                                Style="{StaticResource ShellButtonStyle}"
+                                                Click="OnCheckForUpdatesClick"/>
+                                        <Button x:Name="FeedbackButton"
+                                                Content="意见反馈"
+                                                Padding="10,5"
+                                                Margin="0,0,8,8"
+                                                Style="{StaticResource ShellButtonStyle}"
+                                                Click="OnFeedbackClick"/>
+                                        <Button x:Name="VisitWebsiteButton"
+                                                Content="访问网站"
+                                                Padding="10,5"
+                                                Margin="0,0,8,8"
+                                                Style="{StaticResource ShellButtonStyle}"
+                                                Click="OnVisitWebsiteClick"/>
+                                    </WrapPanel>
+                                </StackPanel>
+                                <WrapPanel x:Name="AboutLocalActionsPanel" Margin="0,12,0,0" Visibility="Collapsed">
+                                    <Button Content="打开数据目录"
+                                            Padding="10,5"
+                                            Style="{StaticResource ShellButtonStyle}"
+                                            Click="OnOpenDataDirectoryClick"/>
+                                </WrapPanel>
+                                <TextBlock x:Name="AboutStatusText"
+                                           Style="{StaticResource HintTextStyle}"
+                                           Margin="0,4,0,0"
+                                           TextWrapping="Wrap"/>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+
+            <TabItem Header="监控性能">
+                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" HorizontalContentAlignment="Stretch">
+                    <StackPanel Margin="18,0,0,0">
+                        <Border Style="{StaticResource SectionCardStyle}">
+                            <StackPanel>
+                                <TextBlock Text="应用排行采集（进程 I/O）" Style="{StaticResource SectionTitleStyle}"/>
+                                <CheckBox x:Name="ProcessCollectionCheckBox"
+                                          Content="启用应用进程 I/O 排行"
+                                          Margin="0,0,0,8"/>
+                                <TextBlock Text="应用排行采样周期可在主界面顶部“应用采样”下拉框调整（独立于磁盘采样周期）。关闭后物理盘实时监控仍会继续运行。"
+                                           Style="{StaticResource HintTextStyle}" TextWrapping="Wrap"/>
+                            </StackPanel>
+                        </Border>
+                        <Border Style="{StaticResource SectionCardStyle}">
+                            <StackPanel>
+                                <TextBlock Text="高级精准定位（文件请求按目标卷归因）" Style="{StaticResource SectionTitleStyle}"/>
+                                <CheckBox x:Name="ActualDiskAttributionCheckBox"
+                                          Content="启用高级精准定位(ETW 文件请求按目标卷归因)"
+                                          Margin="0,0,0,8"/>
+                                <TextBlock Text="启用后通过 ETW 内核 FileIO 事件捕获文件读写请求,并按目标卷归因(如 C:/D:),而非可执行文件所在盘。该量纲为请求字节,不是速率;物理盘设备读写仍以磁盘页为准。点击确定后将以 UAC 提权启动辅助进程采集;若已以管理员身份运行本程序则不弹 UAC。会增加少量采集开销。若 UAC 被拒绝或启动失败,将自动降级为未启用并可稍后在设置中重试,不影响其他功能。"
+                                           Style="{StaticResource HintTextStyle}" TextWrapping="Wrap"/>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Style="{StaticResource SectionCardStyle}">
+                            <StackPanel>
+                                <TextBlock Text="SMART 只读佐证" Style="{StaticResource SectionTitleStyle}"/>
+                                <CheckBox x:Name="SmartEnabledCheckBox"
+                                          Content="启用只读 SMART 采集(通电时长/SSD 磨损%/累计读写量)"
+                                          Margin="0,0,0,8"/>
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="110"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="磨损%告警阈值" VerticalAlignment="Center" Margin="0,0,12,0"/>
+                                    <TextBox x:Name="SmartWearThresholdTextBox" Grid.Column="1" Style="{StaticResource FieldTextBoxStyle}"/>
+                                </Grid>
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="110"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="磨损%高危阈值" VerticalAlignment="Center" Margin="0,0,12,0"/>
+                                    <TextBox x:Name="SmartWearCriticalTextBox" Grid.Column="1" Style="{StaticResource FieldTextBoxStyle}"/>
+                                </Grid>
+                                <TextBlock Text="SSD 磨损% 达到告警阈值时触发告警,达到高危阈值时升级为高危告警。取值 0-100,高危阈值须大于告警阈值。"
+                                           Style="{StaticResource HintTextStyle}" TextWrapping="Wrap"/>
+                                <TextBlock Text="启用后每小时读取一次物理盘 SMART 属性,作为读写监控的只读佐证数据。可与高级精准定位独立开启;仅启用 SMART 时辅助进程仅运行 SMART 采集,不创建 ETW 会话。需 UAC 提权(与高级精准定位共享辅助进程);若 UAC 被拒绝或启动失败将自动降级为未启用。HDD 无磨损概念,不产生寿命告警。"
+                                           Style="{StaticResource HintTextStyle}" TextWrapping="Wrap" Margin="0,4,0,0"/>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+
+            <TabItem Header="预警规则">
+                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" HorizontalContentAlignment="Stretch">
+                    <StackPanel Margin="18,0,0,0">
+                        <Border Style="{StaticResource SectionCardStyle}">
+                            <StackPanel>
+                                <TextBlock Text="全局预警" Style="{StaticResource SectionTitleStyle}"/>
+                                <TextBlock Text="短时偏高：磁盘瞬时读写连续超过阈值时状态灯变黄，这是即时提示，不生成异常事件。持续异常：达到高级规则后会生成可确认/忽略的事件，状态灯变红。"
+                                           Style="{StaticResource HintTextStyle}"
+                                           TextWrapping="Wrap"
+                                           Margin="0,0,0,12"/>
+
+                                <!-- WP9.7:快速预设。选择档位后点"应用"覆盖下方阈值,用户可继续微调。 -->
+                                <StackPanel Orientation="Horizontal" Margin="0,0,0,12">
+                                    <TextBlock Text="快速预设:" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                                    <ComboBox x:Name="ThresholdPresetComboBox" Width="110" SelectedIndex="1">
+                                        <ComboBoxItem Content="宽松"/>
+                                        <ComboBoxItem Content="推荐"/>
+                                        <ComboBoxItem Content="严格"/>
+                                    </ComboBox>
+                                    <Button x:Name="ApplyPresetButton"
+                                            Content="应用"
+                                            Width="64"
+                                            Padding="10,4"
+                                            Margin="8,0,0,0"
+                                            Style="{StaticResource ShellButtonStyle}"
+                                            Click="OnApplyPresetClick"
+                                            ToolTip="把所选档位的阈值覆盖到下方各项,之后可继续微调"/>
+                                    <TextBlock Text="应用后可继续微调具体阈值"
+                                               Style="{StaticResource HintTextStyle}"
+                                               Margin="12,0,0,0"
+                                               VerticalAlignment="Center"/>
+                                </StackPanel>
+
+                                <TextBlock Text="短时偏高（状态灯黄色）"
+                                           FontSize="13"
+                                           FontWeight="SemiBold"
+                                           Margin="0,0,0,8"/>
+                                <TextBlock Text="连续若干次采样超过下方速度后记为偏高。与持续异常是两套规则，互不影响。"
+                                           Style="{StaticResource HintTextStyle}"
+                                           TextWrapping="Wrap"
+                                           Margin="0,0,0,8"/>
+                                <Grid Margin="0,0,0,12">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="110"/>
+                                        <ColumnDefinition Width="110"/>
+                                    </Grid.ColumnDefinitions>
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto"/>
+                                        <RowDefinition Height="Auto"/>
+                                        <RowDefinition Height="Auto"/>
+                                    </Grid.RowDefinitions>
+                                    <TextBlock Grid.Row="0" Grid.Column="1" Text="写入" HorizontalAlignment="Center" FontSize="12" Foreground="{DynamicResource HintForegroundBrush}"/>
+                                    <TextBlock Grid.Row="0" Grid.Column="2" Text="读取" HorizontalAlignment="Center" FontSize="12" Foreground="{DynamicResource HintForegroundBrush}"/>
+                                    <TextBlock Grid.Row="1" Grid.Column="0" Text="速度阈值 (MB/s)" VerticalAlignment="Center" Margin="0,0,10,8"/>
+                                    <TextBox x:Name="CautionWriteMbpsTextBox" Grid.Row="1" Grid.Column="1" Style="{StaticResource FieldTextBoxStyle}" Margin="0,0,8,8"/>
+                                    <TextBox x:Name="CautionReadMbpsTextBox" Grid.Row="1" Grid.Column="2" Style="{StaticResource FieldTextBoxStyle}"/>
+                                    <TextBlock Grid.Row="2" Grid.Column="0" Text="连续采样次数" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                                    <TextBox x:Name="CautionConsecutiveCountTextBox" Grid.Row="2" Grid.Column="1" Grid.ColumnSpan="2" Style="{StaticResource FieldTextBoxStyle}"/>
+                                </Grid>
+
+                                <CheckBox x:Name="AnomalyEnabledCheckBox"
+                                          Content="启用异常读写检测"
+                                          Margin="0,0,0,12"/>
+                                <CheckBox x:Name="TimeSlotBaselineCheckBox"
+                                          Content="SustainedHigh 叠加分时基线（星期×小时 P95，默认关）"
+                                          Margin="0,0,0,8"/>
+                                <Grid Margin="0,0,0,12">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="180"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="基线回看天数"
+                                                VerticalAlignment="Center"
+                                                Margin="0,0,12,0"/>
+                                    <ComboBox x:Name="TimeSlotLookbackComboBox" Grid.Column="1"/>
+                                </Grid>
+                                <TextBlock Text="冷启动不足 7 天有效数据时自动回退固定阈值。Burst 与低速长时规则不使用该基线。"
+                                           Style="{StaticResource HintTextStyle}"
+                                           TextWrapping="Wrap"
+                                           Margin="0,0,0,12"/>
+                                <CheckBox x:Name="SustainedCautionCheckBox"
+                                          Content="注意档：达到持续偏高一半速度时只写状态条（不弹气泡、不记事件）"
+                                          Margin="0,0,0,12"/>
+
+                                <Expander Header="高级：持续异常事件规则"
+                                          IsExpanded="False"
+                                          Foreground="{DynamicResource ForegroundBrush}">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="110"/>
+                                        <ColumnDefinition Width="110"/>
+                                    </Grid.ColumnDefinitions>
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto"/>
+                                        <RowDefinition Height="Auto"/>
+                                        <RowDefinition Height="Auto"/>
+                                        <RowDefinition Height="Auto"/>
+                                        <RowDefinition Height="Auto"/>
+                                        <RowDefinition Height="Auto"/>
+                                        <RowDefinition Height="Auto"/>
+                                        <RowDefinition Height="Auto"/>
+                                    </Grid.RowDefinitions>
+
+                                    <TextBlock Grid.Row="0" Grid.Column="1" Text="写入" HorizontalAlignment="Center" FontSize="12" Foreground="{DynamicResource HintForegroundBrush}"/>
+                                    <TextBlock Grid.Row="0" Grid.Column="2" Text="读取" HorizontalAlignment="Center" FontSize="12" Foreground="{DynamicResource HintForegroundBrush}"/>
+
+                                    <TextBlock Grid.Row="1" Grid.Column="0" Text="短时大量阈值 (GB)" VerticalAlignment="Center" Margin="0,0,10,8"/>
+                                    <TextBox x:Name="BurstWriteGbTextBox" Grid.Row="1" Grid.Column="1" Style="{StaticResource FieldTextBoxStyle}" Margin="0,0,8,8"/>
+                                    <TextBox x:Name="BurstReadGbTextBox" Grid.Row="1" Grid.Column="2" Style="{StaticResource FieldTextBoxStyle}"/>
+
+                                    <TextBlock Grid.Row="2" Grid.Column="0" Text="短时统计窗口 (分钟)" VerticalAlignment="Center" Margin="0,0,10,8"/>
+                                    <TextBox x:Name="BurstWindowMinutesTextBox" Grid.Row="2" Grid.Column="1" Grid.ColumnSpan="2" Style="{StaticResource FieldTextBoxStyle}"/>
+
+                                    <TextBlock Grid.Row="3" Grid.Column="0" Text="持续高读写阈值 (MB/s)" VerticalAlignment="Center" Margin="0,0,10,8"/>
+                                    <TextBox x:Name="SustainedHighWriteMbpsTextBox" Grid.Row="3" Grid.Column="1" Style="{StaticResource FieldTextBoxStyle}" Margin="0,0,8,8"/>
+                                    <TextBox x:Name="SustainedHighReadMbpsTextBox" Grid.Row="3" Grid.Column="2" Style="{StaticResource FieldTextBoxStyle}"/>
+
+                                    <TextBlock Grid.Row="4" Grid.Column="0" Text="低速长时间阈值 (MB/s)" VerticalAlignment="Center" Margin="0,0,10,8"/>
+                                    <TextBox x:Name="LowSustainedWriteMbpsTextBox" Grid.Row="4" Grid.Column="1" Style="{StaticResource FieldTextBoxStyle}" Margin="0,0,8,8"/>
+                                    <TextBox x:Name="LowSustainedReadMbpsTextBox" Grid.Row="4" Grid.Column="2" Style="{StaticResource FieldTextBoxStyle}"/>
+
+                                    <TextBlock Grid.Row="5" Grid.Column="0" Text="高读写持续时间 (分钟)" VerticalAlignment="Center" Margin="0,0,10,8"/>
+                                    <TextBox x:Name="SustainedHighMinutesTextBox" Grid.Row="5" Grid.Column="1" Grid.ColumnSpan="2" Style="{StaticResource FieldTextBoxStyle}"/>
+
+                                    <TextBlock Grid.Row="6" Grid.Column="0" Text="低速长时间持续时间 (分钟)" VerticalAlignment="Center" Margin="0,0,10,8"/>
+                                    <TextBox x:Name="LowSustainedMinutesTextBox" Grid.Row="6" Grid.Column="1" Grid.ColumnSpan="2" Style="{StaticResource FieldTextBoxStyle}"/>
+
+                                    <TextBlock Grid.Row="7" Grid.Column="0" Text="低速长时间最小累计量 (GB)" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                                    <TextBox x:Name="LowSustainedWriteMinGbTextBox" Grid.Row="7" Grid.Column="1" Style="{StaticResource FieldTextBoxStyle}" Margin="0,0,8,0"/>
+                                    <TextBox x:Name="LowSustainedReadMinGbTextBox" Grid.Row="7" Grid.Column="2" Style="{StaticResource FieldTextBoxStyle}" Margin="0"/>
+                                </Grid>
+                                </Expander>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Style="{StaticResource SectionCardStyle}">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="120"/>
+                                    <ColumnDefinition Width="120"/>
+                                </Grid.ColumnDefinitions>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
+                                </Grid.RowDefinitions>
+
+                                <TextBlock Grid.Row="0" Grid.ColumnSpan="3"
+                                           Text="磁盘专属规则"
+                                           Style="{StaticResource SectionTitleStyle}"/>
+
+                                <TextBlock Grid.Row="1" Grid.Column="0" Text="磁盘" VerticalAlignment="Center" Margin="0,0,10,8"/>
+                                <ComboBox x:Name="DiskRuleDiskComboBox"
+                                          Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="2"
+                                          Margin="0,0,0,8"
+                                          SelectionChanged="OnDiskRuleDiskChanged"/>
+
+                                <CheckBox x:Name="DiskRuleEnabledCheckBox"
+                                          Grid.Row="2" Grid.ColumnSpan="3"
+                                          Content="启用此磁盘规则"
+                                          Margin="0,0,0,8"/>
+
+                                <TextBlock Grid.Row="3" Grid.Column="0" Text="持续读写阈值 (MB/s)" VerticalAlignment="Center" Margin="0,0,10,8"/>
+                                <TextBox x:Name="DiskRuleWriteMbpsTextBox" Grid.Row="3" Grid.Column="1" Style="{StaticResource FieldTextBoxStyle}" Margin="0,0,8,8"/>
+                                <TextBox x:Name="DiskRuleReadMbpsTextBox" Grid.Row="3" Grid.Column="2" Style="{StaticResource FieldTextBoxStyle}"/>
+
+                                <TextBlock Grid.Row="4" Grid.Column="0" Text="持续时间 (分钟)" VerticalAlignment="Center" Margin="0,0,10,8"/>
+                                <TextBox x:Name="DiskRuleMinutesTextBox" Grid.Row="4" Grid.Column="1" Grid.ColumnSpan="2" Style="{StaticResource FieldTextBoxStyle}"/>
+
+                                <StackPanel Grid.Row="5" Grid.ColumnSpan="3" Orientation="Horizontal" HorizontalAlignment="Right">
+                                    <TextBlock x:Name="DiskRuleStatusTextBlock"
+                                               VerticalAlignment="Center"
+                                               Foreground="{DynamicResource HintForegroundBrush}"
+                                               Margin="0,0,12,0"/>
+                                    <Button Content="删除规则" Width="84" Margin="0,0,8,0" Style="{StaticResource DangerButtonStyle}" Click="OnDeleteDiskRuleClick"/>
+                                    <Button Content="保存规则" Width="84" Style="{StaticResource PrimaryButtonStyle}" Click="OnSaveDiskRuleClick"/>
+                                </StackPanel>
+                            </Grid>
+                        </Border>
+
+                        <Border Style="{StaticResource SectionCardStyle}">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="110"/>
+                                    <ColumnDefinition Width="110"/>
+                                </Grid.ColumnDefinitions>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
+                                </Grid.RowDefinitions>
+
+                                <TextBlock Grid.Row="0" Grid.ColumnSpan="3"
+                                           Text="默认应用预警"
+                                           Style="{StaticResource SectionTitleStyle}"/>
+                                <CheckBox x:Name="DefaultApplicationRulesEnabledCheckBox"
+                                          Grid.Row="1" Grid.ColumnSpan="3"
+                                          Content="启用默认应用级预警"
+                                          Margin="0,0,0,8"/>
+
+                                <TextBlock Grid.Row="2" Grid.Column="0" Text="持续读写阈值 (MB/s)" VerticalAlignment="Center" Margin="0,0,10,8"/>
+                                <TextBox x:Name="DefaultApplicationWriteMbpsTextBox" Grid.Row="2" Grid.Column="1" Style="{StaticResource FieldTextBoxStyle}" Margin="0,0,8,8"/>
+                                <TextBox x:Name="DefaultApplicationReadMbpsTextBox" Grid.Row="2" Grid.Column="2" Style="{StaticResource FieldTextBoxStyle}"/>
+
+                                <TextBlock Grid.Row="3" Grid.Column="0" Text="持续时间 (分钟)" VerticalAlignment="Center" Margin="0,0,10,8"/>
+                                <TextBox x:Name="DefaultApplicationSustainedMinutesTextBox" Grid.Row="3" Grid.Column="1" Grid.ColumnSpan="2" Style="{StaticResource FieldTextBoxStyle}"/>
+
+                                <TextBlock Grid.Row="4" Grid.Column="0" Text="近 1 小时累计量 (GB)" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                                <TextBox x:Name="DefaultApplicationLastHourWriteGbTextBox" Grid.Row="4" Grid.Column="1" Style="{StaticResource FieldTextBoxStyle}" Margin="0,0,8,0"/>
+                                <TextBox x:Name="DefaultApplicationLastHourReadGbTextBox" Grid.Row="4" Grid.Column="2" Style="{StaticResource FieldTextBoxStyle}" Margin="0"/>
+                            </Grid>
+                        </Border>
+
+                        <Border Style="{StaticResource SectionCardStyle}">
+                            <Grid>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
+                                </Grid.RowDefinitions>
+
+                                <Grid Grid.Row="0" Margin="0,0,0,10">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="应用专属规则"
+                                               Style="{StaticResource SectionTitleStyle}"
+                                               Margin="0"/>
+                                    <TextBlock x:Name="ApplicationRuleStatusTextBlock"
+                                               Grid.Column="1"
+                                               Foreground="{DynamicResource HintForegroundBrush}"
+                                               VerticalAlignment="Center"/>
+                                </Grid>
+
+                                <ListView x:Name="ApplicationRulesListView"
+                                          Grid.Row="1"
+                                          Height="190"
+                                          SelectionChanged="OnApplicationRuleSelectionChanged"
+                                          MouseDoubleClick="OnEditApplicationRuleClick"
+                                          BorderThickness="1"
+                                          BorderBrush="{DynamicResource CardBorderBrush}"
+                                          Background="{DynamicResource WindowBackgroundBrush}">
+                                    <ListView.Style>
+                                        <Style TargetType="ListView" BasedOn="{StaticResource {x:Type ListView}}">
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding HasItems, RelativeSource={RelativeSource Self}}" Value="False">
+                                                    <Setter Property="Visibility" Value="Collapsed"/>
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </ListView.Style>
+                                    <ListView.View>
+                                        <GridView>
+                                            <GridViewColumn Header="状态" Width="54" DisplayMemberBinding="{Binding EnabledText}"/>
+                                            <GridViewColumn Header="应用" Width="110" DisplayMemberBinding="{Binding ProcessName}"/>
+                                            <GridViewColumn Header="写入 MB/s" Width="80" DisplayMemberBinding="{Binding WriteLimitText}"/>
+                                            <GridViewColumn Header="读取 MB/s" Width="80" DisplayMemberBinding="{Binding ReadLimitText}"/>
+                                            <GridViewColumn Header="持续分钟" Width="72" DisplayMemberBinding="{Binding SustainedMinutesText}"/>
+                                            <GridViewColumn Header="近1h写 GB" Width="82" DisplayMemberBinding="{Binding LastHourWriteText}"/>
+                                            <GridViewColumn Header="近1h读 GB" Width="82" DisplayMemberBinding="{Binding LastHourReadText}"/>
+                                            <GridViewColumn Header="路径" Width="180" DisplayMemberBinding="{Binding ExecutablePathText}"/>
+                                        </GridView>
+                                    </ListView.View>
+                                </ListView>
+
+                                <!-- 空状态:暂无应用规则(列表为空时覆盖原 ListView 区域) -->
+                                <Border Grid.Row="1"
+                                        Height="190"
+                                        BorderThickness="1"
+                                        BorderBrush="{DynamicResource CardBorderBrush}"
+                                        Background="{DynamicResource WindowBackgroundBrush}">
+                                    <Border.Style>
+                                        <Style TargetType="Border">
+                                            <Setter Property="Visibility" Value="Collapsed"/>
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding HasItems, ElementName=ApplicationRulesListView}" Value="False">
+                                                    <Setter Property="Visibility" Value="Visible"/>
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Border.Style>
+                                    <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" MaxWidth="380">
+                                        <TextBlock Text="暂无应用规则"
+                                                   FontSize="15" FontWeight="Normal"
+                                                   HorizontalAlignment="Center"/>
+                                        <TextBlock Text="可在应用排行页右键应用选择“为此应用设置预警规则”,或在此页编辑后保存。"
+                                                   Style="{StaticResource HintTextStyle}"
+                                                   Margin="0,8,0,0"
+                                                   TextAlignment="Center"/>
+                                    </StackPanel>
+                                </Border>
+
+                                <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,10,0,0">
+                                    <Button x:Name="ToggleApplicationRuleButton"
+                                            Content="启用/停用"
+                                            Width="86"
+                                            Margin="0,0,8,0"
+                                            Style="{StaticResource ShellButtonStyle}"
+                                            Click="OnToggleApplicationRuleClick"/>
+                                    <Button x:Name="EditApplicationRuleButton"
+                                            Content="编辑"
+                                            Width="72"
+                                            Margin="0,0,8,0"
+                                            Style="{StaticResource ShellButtonStyle}"
+                                            Click="OnEditApplicationRuleClick"/>
+                                    <Button x:Name="DeleteApplicationRuleButton"
+                                            Content="删除"
+                                            Width="72"
+                                            Style="{StaticResource DangerButtonStyle}"
+                                            Click="OnDeleteApplicationRuleClick"/>
+                                </StackPanel>
+                            </Grid>
+                        </Border>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+
+            <TabItem Header="通知">
+                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" HorizontalContentAlignment="Stretch">
+                    <StackPanel Margin="18,0,0,0">
+                        <Border Style="{StaticResource SectionCardStyle}">
+                            <StackPanel>
+                                <TextBlock Text="预警通知" Style="{StaticResource SectionTitleStyle}"/>
+                                <TextBlock Text="选择异常发生时的通知渠道。事件处理支持本次忽略、暂停一段时间和永久信任。"
+                                           Style="{StaticResource HintTextStyle}"
+                                           Margin="0,4,0,12"/>
+
+                                <!-- WP4:状态栏通知已实现,恢复可见与可用。
+                                     Windows Toast 保持隐藏并从渠道判断中移除。 -->
+                                <CheckBox x:Name="NotifyInStatusBarCheckBox"
+                                          Content="主界面状态条提示"
+                                          Margin="0,0,0,8"/>
+                                <CheckBox x:Name="NotifyByTrayBalloonCheckBox"
+                                          Content="托盘气泡通知"
+                                          Margin="0,0,0,8"/>
+                                <CheckBox x:Name="NotifyByWindowsToastCheckBox"
+                                          Content="Windows 通知中心(当前版本暂不支持)"
+                                          IsEnabled="False"
+                                          Visibility="Collapsed"
+                                          ToolTip="当前版本暂不支持"
+                                          Margin="0,0,0,12"/>
+
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="180"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="同一事件通知冷却(秒)"
+                                               VerticalAlignment="Center"
+                                               Margin="0,0,12,0"/>
+                                    <TextBox x:Name="NotificationCooldownTextBox"
+                                             Grid.Column="1"/>
+                                </Grid>
+                                <TextBlock Text="冷却时间内同一异常事件不重复通知,避免频繁打扰。建议 60-600 秒。"
+                                           Style="{StaticResource HintTextStyle}"
+                                           Margin="0,10,0,0"/>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- P2-11c:已暂停/已信任规则管理 -->
+                        <Border Style="{StaticResource SectionCardStyle}" Margin="0,12,0,0">
+                            <StackPanel>
+                                <TextBlock Text="已暂停 / 已信任规则" Style="{StaticResource SectionTitleStyle}"/>
+                                <TextBlock Text="管理已暂停(暂停 1 小时)和已信任(永久)的抑制规则。撤销后该目标的异常将重新产生提醒。"
+                                           Style="{StaticResource HintTextStyle}"
+                                           Margin="0,4,0,12"/>
+
+                                <Grid>
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto"/>
+                                        <RowDefinition Height="Auto"/>
+                                        <RowDefinition Height="Auto"/>
+                                    </Grid.RowDefinitions>
+
+                                    <ListView x:Name="SuppressionRulesListView"
+                                              Grid.Row="1"
+                                              Height="160"
+                                              BorderThickness="1"
+                                              BorderBrush="{DynamicResource CardBorderBrush}"
+                                              Background="{DynamicResource WindowBackgroundBrush}">
+                                        <ListView.Style>
+                                            <Style TargetType="ListView" BasedOn="{StaticResource {x:Type ListView}}">
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding HasItems, RelativeSource={RelativeSource Self}}" Value="False">
+                                                        <Setter Property="Visibility" Value="Collapsed"/>
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </ListView.Style>
+                                        <ListView.View>
+                                            <GridView>
+                                                <GridViewColumn Header="类型" Width="72" DisplayMemberBinding="{Binding TargetTypeText}"/>
+                                                <GridViewColumn Header="目标" Width="180" DisplayMemberBinding="{Binding TargetValueText}"/>
+                                                <GridViewColumn Header="方向" Width="54" DisplayMemberBinding="{Binding DirectionText}"/>
+                                                <GridViewColumn Header="到期" Width="140" DisplayMemberBinding="{Binding ExpiresAtText}"/>
+                                                <GridViewColumn Header="操作" Width="60">
+                                                    <GridViewColumn.CellTemplate>
+                                                        <DataTemplate>
+                                                            <Button Content="撤销"
+                                                                    FontSize="11"
+                                                                    Width="52"
+                                                                    Style="{StaticResource ShellButtonStyle}"
+                                                                    Click="OnRemoveSuppressionRuleClick"
+                                                                    Tag="{Binding Id}"/>
+                                                        </DataTemplate>
+                                                    </GridViewColumn.CellTemplate>
+                                                </GridViewColumn>
+                                            </GridView>
+                                        </ListView.View>
+                                    </ListView>
+
+                                    <!-- 空状态 -->
+                                    <Border Grid.Row="1"
+                                            Height="160"
+                                            BorderThickness="1"
+                                            BorderBrush="{DynamicResource CardBorderBrush}"
+                                            Background="{DynamicResource WindowBackgroundBrush}">
+                                        <Border.Style>
+                                            <Style TargetType="Border">
+                                                <Setter Property="Visibility" Value="Collapsed"/>
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding HasItems, ElementName=SuppressionRulesListView}" Value="False">
+                                                        <Setter Property="Visibility" Value="Visible"/>
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Border.Style>
+                                        <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" MaxWidth="380">
+                                            <TextBlock Text="暂无暂停或信任的规则"
+                                                       FontSize="15" FontWeight="Normal"
+                                                       HorizontalAlignment="Center"/>
+                                            <TextBlock Text="在异常事件中点击暂停或信任后,规则会显示在此处,可随时撤销。"
+                                                       Style="{StaticResource HintTextStyle}"
+                                                       Margin="0,8,0,0"
+                                                       TextAlignment="Center"/>
+                                        </StackPanel>
+                                    </Border>
+                                </Grid>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+
+            <TabItem Header="CSV 导出">
+                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" HorizontalContentAlignment="Stretch">
+                    <StackPanel Margin="18,0,0,0">
+                        <Border Style="{StaticResource SectionCardStyle}">
+                            <StackPanel>
+                            <Grid>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
+                                </Grid.RowDefinitions>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="160"/>
+                                </Grid.ColumnDefinitions>
+
+                                <TextBlock Grid.Row="0" Grid.ColumnSpan="2"
+                                           Text="逻辑卷实时 CSV"
+                                           Style="{StaticResource SectionTitleStyle}"/>
+
+                                <CheckBox x:Name="CsvEnabledCheckBox"
+                                          Grid.Row="1"
+                                          Grid.ColumnSpan="2"
+                                          Content="启用逻辑卷实时 CSV 日志"
+                                          Margin="0,0,0,10"/>
+
+                                <!-- C7:CSV 目录配置入口。空则用默认 %AppData%\DiskIoStats\logs。
+                                     R-22:支持"浏览..."选择目录,也可手动粘贴。运行时 CsvExporter 会自动创建目录。 -->
+                                <TextBlock Grid.Row="2" Grid.Column="0"
+                                           Text="CSV 目录(留空用默认)"
+                                           VerticalAlignment="Center"
+                                           Margin="0,0,10,0"/>
+                                <Grid Grid.Row="2" Grid.Column="1">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBox x:Name="CsvDirectoryTextBox"
+                                             Grid.Column="0"
+                                             Style="{StaticResource FieldTextBoxStyle}"
+                                             Margin="0,0,6,0"/>
+                                    <Button x:Name="BrowseCsvDirectoryButton"
+                                            Grid.Column="1"
+                                            Content="浏览..."
+                                            Padding="10,4"
+                                            Style="{StaticResource ShellButtonStyle}"
+                                            Click="OnBrowseCsvDirectoryClick"
+                                            ToolTip="选择 CSV 文件存放目录"/>
+                                </Grid>
+                                <TextBlock Grid.Row="3" Grid.ColumnSpan="2"
+                                           Text="指定 CSV 文件存放目录。留空则使用 %AppData%\DiskIoStats\logs。建议放在非系统盘以减少对监控目标的写入干扰。"
+                                           Style="{StaticResource HintTextStyle}"
+                                           Margin="0,6,0,10"/>
+
+                                <TextBlock Grid.Row="4" Grid.Column="0"
+                                           Text="每 N 次采样刷新到文件"
+                                           VerticalAlignment="Center"
+                                           Margin="0,0,10,0"/>
+                                <TextBox x:Name="CsvFlushIntervalTextBox"
+                                         Grid.Row="4"
+                                         Grid.Column="1"
+                                         Style="{StaticResource FieldTextBoxStyle}"
+                                         Margin="0"/>
+                            </Grid>
+                            <TextBlock Text="填入 N:每 N 次采样把缓冲刷新到磁盘一次。N 越小记录越及时,但工具自身写盘越频繁。"
+                                       Style="{StaticResource HintTextStyle}"
+                                       Margin="0,10,0,0"/>
+                            <TextBlock Text="实时 CSV 保持原逻辑卷字段合同（时间/磁盘/读速/写速/累计读写），不含物理盘设备行；物理盘趋势与报表请在历史页导出各自 CSV。"
+                                       Style="{StaticResource HintTextStyle}"
+                                       Margin="0,6,0,0"
+                                       TextWrapping="Wrap"/>
+                            <!-- C10:FileShare.Read 与 Excel 独占模式不兼容的文档提示。
+                                 WP5:使用 StatusLightCautionBrush 语义 token 而非硬编码 #CA8A04;
+                                 Light=#CA8A04 保持与原行为一致,Dark=#FACC15 在深背景上可读。 -->
+                            <TextBlock Text="提示:查看 CSV 文件请用记事本或 VS Code,避免用 Excel 打开(Excel 默认独占锁定会导致本工具写入失败)。"
+                                       Style="{StaticResource HintTextStyle}"
+                                       Foreground="{DynamicResource StatusLightCautionBrush}"
+                                       Margin="0,6,0,0"
+                                       TextWrapping="Wrap"/>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+
+            <TabItem Header="字段显示">
+                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" HorizontalContentAlignment="Stretch">
+                    <StackPanel Margin="18,0,0,0">
+                        <Border Style="{StaticResource SectionCardStyle}">
+                            <StackPanel>
+                                <TextBlock Text="应用排行字段（进程 I/O，高级列来自 ETW 文件请求）" Style="{StaticResource SectionTitleStyle}"/>
+                                <TextBlock Text="勾选显示列,用上移/下移调整顺序。应用/实例/操作为固定列,不可移动或隐藏。"
+                                           Style="{StaticResource HintTextStyle}" Margin="0,4,0,8"/>
+                                <ListBox x:Name="ColumnLayoutListBox"
+                                         BorderThickness="0" Background="Transparent"
+                                         Padding="0" MaxHeight="320">
+                                    <ListBox.ItemContainerStyle>
+                                        <Style TargetType="ListBoxItem">
+                                            <Setter Property="Padding" Value="0"/>
+                                            <Setter Property="Margin" Value="0,0,0,4"/>
+                                            <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+                                            <Setter Property="Template">
+                                                <Setter.Value>
+                                                    <ControlTemplate TargetType="ListBoxItem">
+                                                        <ContentPresenter HorizontalAlignment="Stretch"/>
+                                                    </ControlTemplate>
+                                                </Setter.Value>
+                                            </Setter>
+                                        </Style>
+                                    </ListBox.ItemContainerStyle>
+                                    <ListBox.ItemTemplate>
+                                        <DataTemplate DataType="vm:ColumnConfig">
+                                            <Grid>
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                    <ColumnDefinition Width="*"/>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                </Grid.ColumnDefinitions>
+                                                <CheckBox IsChecked="{Binding Visible, Mode=TwoWay}"
+                                                          IsEnabled="{Binding IsMovable}"
+                                                          VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                                    <TextBlock Text="{Binding Header}"/>
+                                                    <TextBlock Text="文件请求目标卷（ETW），需高级精准定位"
+                                                               FontSize="10"
+                                                               Foreground="{DynamicResource HintForegroundBrush}"
+                                                               Margin="0,2,0,0">
+                                                        <TextBlock.Style>
+                                                            <Style TargetType="TextBlock">
+                                                                <Setter Property="Visibility" Value="Collapsed"/>
+                                                                <Style.Triggers>
+                                                                    <DataTrigger Binding="{Binding IsAdvancedOnly}" Value="True">
+                                                                        <Setter Property="Visibility" Value="Visible"/>
+                                                                    </DataTrigger>
+                                                                </Style.Triggers>
+                                                            </Style>
+                                                        </TextBlock.Style>
+                                                    </TextBlock>
+                                                </StackPanel>
+                                                <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                                                    <Button Content="↑" Width="26" Height="26" Padding="0" Margin="0,0,4,0"
+                                                            Click="OnMoveColumnUp" ToolTip="上移"
+                                                            IsEnabled="{Binding IsMovable}"/>
+                                                    <Button Content="↓" Width="26" Height="26" Padding="0"
+                                                            Click="OnMoveColumnDown" ToolTip="下移"
+                                                            IsEnabled="{Binding IsMovable}"/>
+                                                </StackPanel>
+                                            </Grid>
+                                        </DataTemplate>
+                                    </ListBox.ItemTemplate>
+                                </ListBox>
+                                <TextBlock Text="“程序盘”来自可执行文件路径；“实际写入/读取盘”来自 ETW 文件请求目标卷，需启用高级精准定位。低开销模式不提供目标卷列；物理盘读写见磁盘页。"
+                                           Style="{StaticResource HintTextStyle}"
+                                           Margin="0,4,0,0" TextWrapping="Wrap"/>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+
+        </TabControl>
+
+        <Grid Grid.Row="2"
+              Margin="0,14,0,0">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="*"/>
+            </Grid.ColumnDefinitions>
+            <!-- N-30:恢复默认。仅重置内存中的 _settings 克隆,点击"确定"保存后才落盘;点击"取消"可放弃。 -->
+            <Button Grid.Column="0"
+                    Content="恢复默认"
+                    Width="84"
+                    Padding="10,5"
+                    Style="{StaticResource ShellButtonStyle}"
+                    Click="OnRestoreDefaultsClick"
+                    ToolTip="将所有设置恢复为默认值(点击确定后才会写入磁盘)"/>
+            <StackPanel Grid.Column="1"
+                        Orientation="Horizontal"
+                        HorizontalAlignment="Right">
+                <!-- 生效提示:除主题外所有修改需点"确定"才落盘 -->
+                <TextBlock Text="修改将在点击'确定'后生效，点击'取消'放弃更改。"
+                           FontSize="11"
+                           Foreground="{DynamicResource HintForegroundBrush}"
+                           VerticalAlignment="Center"
+                           Margin="0,0,16,0"/>
+                <!-- P2:IsDefault 使回车键直接提交(与 Esc=取消 对称),不必鼠标点击 -->
+                <Button Content="确定"
+                        Width="76"
+                        Padding="10,5"
+                        Margin="0,0,8,0"
+                        Style="{StaticResource PrimaryButtonStyle}"
+                        IsDefault="True"
+                        Click="OnOkClick"/>
+                <Button Content="取消"
+                        Width="76"
+                        Padding="10,5"
+                        Style="{StaticResource ShellButtonStyle}"
+                        IsCancel="True"/>
+            </StackPanel>
+        </Grid>
+    </Grid>
+</Window>

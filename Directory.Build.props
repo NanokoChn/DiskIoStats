@@ -1,0 +1,17 @@
+<Project>
+  <PropertyGroup>
+    <Version>0.9.0</Version>
+    <AssemblyVersion>0.9.0.0</AssemblyVersion>
+    <FileVersion>0.9.0.0</FileVersion>
+    <InformationalVersion>0.9.0-beta.2</InformationalVersion>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+    <DiskIoStatsBuild>2</DiskIoStatsBuild>
+    <!-- Release and CI restores must resolve the same dependency graph. -->
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+    <!-- Keep the supported publish RID in the lock graph for both Debug restore and Release publish. -->
+    <RuntimeIdentifiers>win-x64</RuntimeIdentifiers>
+  </PropertyGroup>
+  <ItemGroup>
+    <AssemblyMetadata Include="DiskIoStats.Build" Value="$(DiskIoStatsBuild)" />
+  </ItemGroup>
+</Project>

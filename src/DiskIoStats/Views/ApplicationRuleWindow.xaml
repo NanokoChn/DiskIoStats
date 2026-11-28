@@ -1,0 +1,123 @@
+<Window x:Class="DiskIoStats.Views.ApplicationRuleWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="应用预警规则"
+        Width="620"
+        Height="620"
+        MinWidth="560"
+        MinHeight="560"
+        ResizeMode="CanResize"
+        WindowStartupLocation="CenterOwner"
+        Background="{DynamicResource ControlBackgroundBrush}"
+        Foreground="{DynamicResource ForegroundBrush}"
+        FontFamily="Microsoft YaHei UI"
+        TextOptions.TextFormattingMode="Display"
+        TextOptions.TextRenderingMode="Auto"
+        UseLayoutRounding="True">
+    <Window.Resources>
+        <!-- WP7-R2(T16/W1):SectionCardStyle/SectionTitleStyle 已上收至 SharedStyles(规则窗标题不再塌陷为正文大小);
+             W2:窗口背景与设置/反馈/详情窗统一 ControlBackgroundBrush -->
+        <Style x:Key="HintTextStyle" TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}">
+            <Setter Property="Foreground" Value="{DynamicResource HintForegroundBrush}"/>
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="TextWrapping" Value="Wrap"/>
+        </Style>
+    </Window.Resources>
+
+    <Grid Margin="18">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <ScrollViewer Grid.Row="0" VerticalScrollBarVisibility="Auto">
+            <StackPanel>
+                <Border Style="{StaticResource SectionCardStyle}">
+                    <StackPanel>
+                        <!-- WP7-R2(T7/G13/W1):标题层级不再塌陷为正文大小,统一 WindowTitleStyle(20 SemiBold) -->
+                        <TextBlock x:Name="ProcessNameTextBlock"
+                                   Style="{StaticResource WindowTitleStyle}"/>
+                        <TextBlock x:Name="ExecutablePathTextBlock"
+                                   Margin="0,6,0,0"
+                                   FontSize="12"
+                                   Foreground="{DynamicResource HintForegroundBrush}"
+                                   TextTrimming="CharacterEllipsis"/>
+                    </StackPanel>
+                </Border>
+
+                <Border Style="{StaticResource SectionCardStyle}">
+                    <StackPanel>
+                        <TextBlock Text="规则状态" Style="{StaticResource SectionTitleStyle}"/>
+                        <CheckBox x:Name="EnabledCheckBox"
+                                  Content="启用此应用规则"/>
+                    </StackPanel>
+                </Border>
+
+                <Border Style="{StaticResource SectionCardStyle}">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="130"/>
+                            <ColumnDefinition Width="130"/>
+                        </Grid.ColumnDefinitions>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                        </Grid.RowDefinitions>
+
+                        <TextBlock Grid.Row="0" Grid.ColumnSpan="3"
+                                   Text="持续速度上限"
+                                   Style="{StaticResource SectionTitleStyle}"/>
+
+                        <TextBlock Grid.Row="1" Grid.Column="1" Text="写入" HorizontalAlignment="Center" FontSize="12" Foreground="{DynamicResource HintForegroundBrush}"/>
+                        <TextBlock Grid.Row="1" Grid.Column="2" Text="读取" HorizontalAlignment="Center" FontSize="12" Foreground="{DynamicResource HintForegroundBrush}"/>
+
+                        <TextBlock Grid.Row="2" Grid.Column="0" Text="速度上限 (MB/s)" VerticalAlignment="Center" Margin="0,0,12,8"/>
+                        <TextBox x:Name="WriteLimitTextBox" Grid.Row="2" Grid.Column="1" Margin="0,0,8,8"/>
+                        <TextBox x:Name="ReadLimitTextBox" Grid.Row="2" Grid.Column="2" Margin="0,0,0,8"/>
+
+                        <TextBlock Grid.Row="3" Grid.Column="0" Text="持续时间 (分钟)" VerticalAlignment="Center"/>
+                        <TextBox x:Name="SustainedMinutesTextBox" Grid.Row="3" Grid.Column="1" Grid.ColumnSpan="2"/>
+                    </Grid>
+                </Border>
+
+                <Border Style="{StaticResource SectionCardStyle}">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="130"/>
+                            <ColumnDefinition Width="130"/>
+                        </Grid.ColumnDefinitions>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                        </Grid.RowDefinitions>
+
+                        <TextBlock Grid.Row="0" Grid.ColumnSpan="3"
+                                   Text="最近 1 小时进程 I/O 累计上限"
+                                   Style="{StaticResource SectionTitleStyle}"/>
+
+                        <TextBlock Grid.Row="1" Grid.Column="1" Text="写入" HorizontalAlignment="Center" FontSize="12" Foreground="{DynamicResource HintForegroundBrush}"/>
+                        <TextBlock Grid.Row="1" Grid.Column="2" Text="读取" HorizontalAlignment="Center" FontSize="12" Foreground="{DynamicResource HintForegroundBrush}"/>
+
+                        <TextBlock Grid.Row="2" Grid.Column="0" Text="累计上限 (GB)" VerticalAlignment="Center"/>
+                        <TextBox x:Name="LastHourWriteLimitTextBox" Grid.Row="2" Grid.Column="1" Margin="0,0,8,0"/>
+                        <TextBox x:Name="LastHourReadLimitTextBox" Grid.Row="2" Grid.Column="2"/>
+                    </Grid>
+                </Border>
+
+                <TextBlock Text="应用规则按进程 I/O 指标匹配进程名和可执行路径。权限不足或进程退出时，应用排行采样会跳过对应进程。"
+                           Style="{StaticResource HintTextStyle}"
+                           Margin="2,0,2,0"/>
+            </StackPanel>
+        </ScrollViewer>
+
+        <StackPanel Grid.Row="1" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,16,0,0">
+            <Button Content="取消" Width="76" Padding="10,5" Margin="0,0,8,0" IsCancel="True"/>
+            <Button Content="保存" Width="76" Padding="10,5" Style="{StaticResource PrimaryButtonStyle}" IsDefault="True" Click="OnSaveClick"/>
+        </StackPanel>
+    </Grid>
+</Window>

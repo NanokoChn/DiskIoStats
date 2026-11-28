@@ -1,0 +1,187 @@
+<Window x:Class="DiskIoStats.Views.AppDetailWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="clr-namespace:DiskIoStats.ViewModels"
+        Title="应用详情"
+        Width="640"
+        SizeToContent="Height"
+        WindowStartupLocation="CenterOwner"
+        ResizeMode="CanResize"
+        MinWidth="520"
+        Background="{DynamicResource ControlBackgroundBrush}"
+        Foreground="{DynamicResource ForegroundBrush}"
+        FontFamily="Microsoft YaHei UI"
+        TextOptions.TextFormattingMode="Display"
+        TextOptions.TextRenderingMode="Auto"
+        UseLayoutRounding="True">
+    <Grid Margin="16">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+        </Grid.RowDefinitions>
+
+        <!-- 标题 -->
+        <StackPanel Grid.Row="0" Margin="0,0,0,12">
+            <!-- WP7-R2(T7/G13):窗口标题统一 20 SemiBold(WindowTitleStyle) -->
+            <TextBlock Text="{Binding ApplicationName}" Style="{StaticResource WindowTitleStyle}"/>
+            <TextBlock Text="运行期临时数据：进程实例展示进程 I/O，文件页展示 ETW 文件读写请求，均按采样窗口实时刷新。"
+                       FontSize="11" Foreground="{DynamicResource HintForegroundBrush}" Margin="0,4,0,0"/>
+        </StackPanel>
+
+        <TabControl Grid.Row="1"
+                    Foreground="{DynamicResource ForegroundBrush}">
+            <!-- 进程实例页签 -->
+            <TabItem Header="进程实例（进程 I/O）">
+                <Grid Margin="4,8,4,4">
+                    <!-- 列标题 -->
+                    <Grid Margin="0,0,0,6">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="90"/>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Text="PID" Style="{StaticResource MetricLabelStyle}" FontSize="11"/>
+                        <TextBlock Grid.Column="1" Text="写入速度" Style="{StaticResource MetricLabelStyle}" TextAlignment="Right" FontSize="11"/>
+                        <TextBlock Grid.Column="2" Text="读取速度" Style="{StaticResource MetricLabelStyle}" TextAlignment="Right" FontSize="11"/>
+                        <TextBlock Grid.Column="3" Text="运行时长" Style="{StaticResource MetricLabelStyle}" Margin="8,0,0,0" FontSize="11"/>
+                    </Grid>
+                    <ListView ItemsSource="{Binding Instances}" Margin="0,20,0,0"
+                              BorderThickness="0" Background="Transparent"
+                              ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                              ScrollViewer.VerticalScrollBarVisibility="Auto"
+                              MaxHeight="400"
+                              VirtualizingPanel.IsVirtualizing="True"
+                              VirtualizingPanel.VirtualizationMode="Recycling">
+                        <ListView.ItemContainerStyle>
+                            <Style TargetType="ListViewItem">
+                                <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+                                <Setter Property="Padding" Value="0"/>
+                                <Setter Property="Margin" Value="0,0,0,3"/>
+                            </Style>
+                        </ListView.ItemContainerStyle>
+                        <ListView.ItemTemplate>
+                            <DataTemplate>
+                                <Grid Margin="0,3,0,0">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="90"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="{Binding Pid, StringFormat='PID {0}'}" FontFamily="Consolas" FontSize="11"/>
+                                    <TextBlock Grid.Column="1" Text="{Binding WriteSpeedText}" TextAlignment="Right"
+                                               FontFamily="Consolas" FontSize="11" Foreground="{DynamicResource WriteMetricBrush}"/>
+                                    <TextBlock Grid.Column="2" Text="{Binding ReadSpeedText}" TextAlignment="Right"
+                                               FontFamily="Consolas" FontSize="11" Foreground="{DynamicResource ReadMetricBrush}"/>
+                                    <TextBlock Grid.Column="3" Text="{Binding RunningDurationText}"
+                                               FontSize="11" Foreground="{DynamicResource HintForegroundBrush}" Margin="8,0,0,0"/>
+                                </Grid>
+                            </DataTemplate>
+                        </ListView.ItemTemplate>
+                    </ListView>
+                </Grid>
+            </TabItem>
+
+            <!-- 实际读写文件页签(仅高级模式) -->
+            <TabItem Header="文件读写请求（ETW）">
+                <TabItem.Style>
+                    <Style TargetType="TabItem">
+                        <Setter Property="Visibility" Value="Collapsed"/>
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding IsActualDiskAttributionRunning}" Value="True">
+                                <Setter Property="Visibility" Value="Visible"/>
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </TabItem.Style>
+                <!-- WP7-R2(T17/W3):原单格 Grid 靠 Margin 0,28/56/60 魔数避让,hint 换行会与表头重叠;改为行布局 -->
+                <Grid Margin="4,8,4,4">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
+                    </Grid.RowDefinitions>
+                    <TextBlock Grid.Row="0" Text="最近 30 秒滚动窗口内的文件读写请求（ETW），最多 100 条，按请求字节合计降序。仅高级精准定位模式可用。"
+                               FontSize="11" Foreground="{DynamicResource HintForegroundBrush}" Margin="0,0,0,8" TextWrapping="Wrap"/>
+                    <!-- 列标题 -->
+                    <Grid Grid.Row="1" Margin="0,0,0,6">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="70"/>
+                            <ColumnDefinition Width="70"/>
+                            <ColumnDefinition Width="70"/>
+                            <ColumnDefinition Width="70"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Text="文件路径" Style="{StaticResource MetricLabelStyle}" FontSize="11"/>
+                        <TextBlock Grid.Column="1" Text="读取" Style="{StaticResource MetricLabelStyle}" TextAlignment="Right" FontSize="11"/>
+                        <TextBlock Grid.Column="2" Text="写入" Style="{StaticResource MetricLabelStyle}" TextAlignment="Right" FontSize="11"/>
+                        <TextBlock Grid.Column="3" Text="合计" Style="{StaticResource MetricLabelStyle}" TextAlignment="Right" FontSize="11"/>
+                        <TextBlock Grid.Column="4" Text="最后访问" Style="{StaticResource MetricLabelStyle}" TextAlignment="Right" FontSize="11"/>
+                        <TextBlock Grid.Column="5" Text="操作" Style="{StaticResource MetricLabelStyle}" Margin="8,0,0,0" FontSize="11"/>
+                    </Grid>
+                    <!-- 无数据占位 -->
+                    <TextBlock Grid.Row="2" Text="暂无文件级归因数据"
+                               FontSize="11" Foreground="{DynamicResource HintForegroundBrush}"
+                               HorizontalAlignment="Center" VerticalAlignment="Center">
+                        <TextBlock.Style>
+                            <Style TargetType="TextBlock">
+                                <Setter Property="Visibility" Value="Collapsed"/>
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding Files.Count}" Value="0">
+                                        <Setter Property="Visibility" Value="Visible"/>
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </TextBlock.Style>
+                    </TextBlock>
+                    <!-- 文件列表(虚拟化 + 滚动) -->
+                    <ListView Grid.Row="2" ItemsSource="{Binding Files}"
+                              BorderThickness="0" Background="Transparent"
+                              ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                              ScrollViewer.VerticalScrollBarVisibility="Auto"
+                              VirtualizingPanel.IsVirtualizing="True"
+                              VirtualizingPanel.VirtualizationMode="Recycling">
+                        <ListView.ItemContainerStyle>
+                            <Style TargetType="ListViewItem">
+                                <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+                                <Setter Property="Padding" Value="0"/>
+                                <Setter Property="Margin" Value="0,0,0,3"/>
+                            </Style>
+                        </ListView.ItemContainerStyle>
+                        <ListView.ItemTemplate>
+                            <DataTemplate DataType="vm:RollingFileEntry">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="70"/>
+                                        <ColumnDefinition Width="70"/>
+                                        <ColumnDefinition Width="70"/>
+                                        <ColumnDefinition Width="70"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="{Binding DisplayPath}" TextTrimming="CharacterEllipsis"
+                                               ToolTip="{Binding DisplayPath}" VerticalAlignment="Center" FontSize="11"/>
+                                    <TextBlock Grid.Column="1" Text="{Binding ReadBytes, StringFormat='N0'}" TextAlignment="Right"
+                                               FontFamily="Consolas" FontSize="11" Foreground="{DynamicResource ReadMetricBrush}"/>
+                                    <TextBlock Grid.Column="2" Text="{Binding WriteBytes, StringFormat='N0'}" TextAlignment="Right"
+                                               FontFamily="Consolas" FontSize="11" Foreground="{DynamicResource WriteMetricBrush}"/>
+                                    <TextBlock Grid.Column="3" Text="{Binding TotalBytes, StringFormat='N0'}" TextAlignment="Right"
+                                               FontFamily="Consolas" FontSize="11"/>
+                                    <TextBlock Grid.Column="4" Text="{Binding LastSeenText}" TextAlignment="Right"
+                                               FontFamily="Consolas" FontSize="11" Foreground="{DynamicResource HintForegroundBrush}"/>
+                                    <Button Grid.Column="5" Content="打开" Padding="8,2" Margin="8,0,0,0" FontSize="11"
+                                            Command="{Binding DataContext.OpenFileLocationCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                            CommandParameter="{Binding}"
+                                            IsEnabled="{Binding CanOpenLocation}"
+                                            ToolTip="在资源管理器中定位文件"/>
+                                </Grid>
+                            </DataTemplate>
+                        </ListView.ItemTemplate>
+                    </ListView>
+                </Grid>
+            </TabItem>
+        </TabControl>
+    </Grid>
+</Window>

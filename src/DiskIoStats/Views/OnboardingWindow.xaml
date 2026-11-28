@@ -1,0 +1,303 @@
+<Window x:Class="DiskIoStats.Views.OnboardingWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:controls="clr-namespace:DiskIoStats.Controls"
+        Title="欢迎使用 DiskIoStats"
+        Height="620" Width="760" MinHeight="560" MinWidth="680"
+        WindowStartupLocation="CenterScreen" ResizeMode="CanResizeWithGrip"
+        Background="{DynamicResource ControlBackgroundBrush}"
+        Foreground="{DynamicResource ForegroundBrush}"
+        FontFamily="Microsoft YaHei UI"
+        TextOptions.TextFormattingMode="Display"
+        TextOptions.TextRenderingMode="Auto"
+        UseLayoutRounding="True">
+    <Window.Resources>
+        <Style x:Key="PageTitleStyle" TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}">
+            <Setter Property="FontSize" Value="24"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="LineHeight" Value="34"/>
+            <Setter Property="TextWrapping" Value="Wrap"/>
+        </Style>
+        <Style x:Key="BodyTextStyle" TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}">
+            <Setter Property="FontSize" Value="13"/>
+            <Setter Property="LineHeight" Value="22"/>
+            <Setter Property="TextWrapping" Value="Wrap"/>
+            <Setter Property="Foreground" Value="{DynamicResource MutedForegroundBrush}"/>
+        </Style>
+        <Style x:Key="TagStyle" TargetType="Border">
+            <Setter Property="Background" Value="{DynamicResource AccentSoftBrush}"/>
+            <Setter Property="CornerRadius" Value="12"/>
+            <Setter Property="Padding" Value="9,4"/>
+        </Style>
+        <Style x:Key="PrimaryActionButtonStyle" TargetType="Button" BasedOn="{StaticResource ShellButtonStyle}">
+            <Setter Property="MinWidth" Value="104"/>
+            <Setter Property="Background" Value="{DynamicResource AccentBrush}"/>
+            <Setter Property="Foreground" Value="{DynamicResource PrimaryButtonForegroundBrush}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Chrome"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="6"
+                                SnapsToDevicePixels="True">
+                            <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                              VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
+                                              Margin="{TemplateBinding Padding}"
+                                              RecognizesAccessKey="True"
+                                              TextElement.Foreground="{DynamicResource PrimaryButtonForegroundBrush}">
+                                <ContentPresenter.Resources>
+                                    <Style TargetType="TextBlock">
+                                        <Setter Property="Foreground" Value="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
+                                    </Style>
+                                </ContentPresenter.Resources>
+                            </ContentPresenter>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Chrome" Property="Background" Value="{DynamicResource AccentHoverBrush}"/>
+                                <Setter TargetName="Chrome" Property="BorderBrush" Value="{DynamicResource AccentHoverBrush}"/>
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="Chrome" Property="Background" Value="{DynamicResource AccentPressedBrush}"/>
+                                <Setter TargetName="Chrome" Property="BorderBrush" Value="{DynamicResource AccentPressedBrush}"/>
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="Chrome" Property="BorderBrush" Value="{DynamicResource FocusBrush}"/>
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter Property="Opacity" Value="0.45"/>
+                                <Setter Property="Cursor" Value="Arrow"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="PresetChoiceStyle" TargetType="RadioButton">
+            <Setter Property="Margin" Value="0,0,10,0"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="RadioButton">
+                        <Border x:Name="ChoiceBorder" Padding="12,11"
+                                Background="{DynamicResource SurfaceBrush}"
+                                BorderBrush="{DynamicResource CardBorderBrush}"
+                                BorderThickness="1" CornerRadius="8">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="18"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <Grid Width="14" Height="14" VerticalAlignment="Center">
+                                    <Ellipse Stroke="{DynamicResource ControlBorderBrush}" StrokeThickness="1.5"/>
+                                    <Ellipse x:Name="ChoiceDot" Width="7" Height="7"
+                                             Fill="{DynamicResource AccentBrush}" Visibility="Collapsed"/>
+                                </Grid>
+                                <ContentPresenter Grid.Column="1" Margin="8,0,0,0" VerticalAlignment="Center"/>
+                            </Grid>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="ChoiceBorder" Property="BorderBrush" Value="{DynamicResource AccentBrush}"/>
+                            </Trigger>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="ChoiceBorder" Property="Background" Value="{DynamicResource AccentSoftBrush}"/>
+                                <Setter TargetName="ChoiceBorder" Property="BorderBrush" Value="{DynamicResource AccentBrush}"/>
+                                <Setter TargetName="ChoiceDot" Property="Visibility" Value="Visible"/>
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="ChoiceBorder" Property="BorderBrush" Value="{DynamicResource FocusBrush}"/>
+                                <Setter TargetName="ChoiceBorder" Property="BorderThickness" Value="2"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </Window.Resources>
+
+    <Grid Margin="24,18,24,16">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <!-- 固定页头：时间标签使用独立列，避免与产品名挤在一起。 -->
+        <Grid Grid.Row="0" Margin="0,0,0,16">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
+            </Grid.RowDefinitions>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+            <StackPanel Grid.Row="0" Grid.Column="0">
+                <TextBlock Text="DiskIoStats" FontSize="20" FontWeight="SemiBold"/>
+                <TextBlock Text="先看清发生了什么，再决定要不要处理。"
+                           Style="{StaticResource BodyTextStyle}" Margin="0,3,0,0"/>
+            </StackPanel>
+            <Border Grid.Row="0" Grid.Column="1" Style="{StaticResource TagStyle}"
+                    VerticalAlignment="Top" Margin="16,2,0,0">
+                <TextBlock Text="约 30 秒 · 可跳过" FontSize="12"
+                           Foreground="{DynamicResource AccentBrush}"/>
+            </Border>
+            <Grid Grid.Row="1" Grid.ColumnSpan="2" Margin="0,14,0,0">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <UniformGrid Grid.Column="0" Rows="1" Margin="0,0,16,0">
+                    <Border x:Name="ProgressIndicator1" Height="3" Margin="0,0,6,0"
+                            CornerRadius="2" Background="{DynamicResource AccentBrush}"
+                            AutomationProperties.Name="第 1 步"/>
+                    <Border x:Name="ProgressIndicator2" Height="3" Margin="0,0,6,0"
+                            CornerRadius="2" Background="{DynamicResource DividerBrush}"
+                            AutomationProperties.Name="第 2 步"/>
+                    <Border x:Name="ProgressIndicator3" Height="3" CornerRadius="2"
+                            Background="{DynamicResource DividerBrush}"
+                            AutomationProperties.Name="第 3 步"/>
+                </UniformGrid>
+                <TextBlock Grid.Column="1" x:Name="PageProgressText"
+                           Text="第 1 / 3 步" FontSize="12"
+                           Foreground="{DynamicResource HintForegroundBrush}"/>
+            </Grid>
+        </Grid>
+
+        <!-- 第 1 页：一句价值主张 + 一张专属插画。 -->
+        <ScrollViewer Grid.Row="1" x:Name="Page1ScrollViewer"
+                      VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <Grid x:Name="Page1Panel" Margin="0,4,8,0">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="0.9*"/>
+                    <ColumnDefinition Width="1.1*"/>
+                </Grid.ColumnDefinitions>
+                <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,20,0">
+                    <TextBlock Text="磁盘忙，先看是谁在读写" Style="{StaticResource PageTitleStyle}"/>
+                    <TextBlock Text="后台记录物理盘读写变化，快速找到异常磁盘和关联应用的进程 I/O。"
+                               Style="{StaticResource BodyTextStyle}" Margin="0,12,0,18"/>
+                    <WrapPanel>
+                        <Border Style="{StaticResource TagStyle}" Margin="0,0,8,8"><TextBlock Text="实时读写" FontSize="12"/></Border>
+                        <Border Style="{StaticResource TagStyle}" Margin="0,0,8,8"><TextBlock Text="进程 I/O 来源" FontSize="12"/></Border>
+                        <Border Style="{StaticResource TagStyle}" Margin="0,0,8,8"><TextBlock Text="异常回看" FontSize="12"/></Border>
+                    </WrapPanel>
+                </StackPanel>
+                <Border Grid.Column="1" Background="{DynamicResource SurfaceBrush}"
+                        CornerRadius="12" Padding="10" MinHeight="290">
+                    <Image Source="/DiskIoStats;component/Assets/onboarding-hero.png"
+                           Stretch="Uniform" SnapsToDevicePixels="True"
+                           AutomationProperties.Name="从应用追踪磁盘读写活动的示意图"/>
+                </Border>
+            </Grid>
+        </ScrollViewer>
+
+        <!-- 第 2 页：用真实界面截图解释最短排查路径。 -->
+        <ScrollViewer Grid.Row="1" x:Name="Page2ScrollViewer"
+                      VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                      Visibility="Collapsed">
+            <Grid x:Name="Page2Panel" Margin="0,4,8,0">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="*"/>
+                </Grid.RowDefinitions>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="1.45*"/>
+                    <ColumnDefinition Width="0.75*"/>
+                </Grid.ColumnDefinitions>
+                <StackPanel Grid.Row="0" Grid.ColumnSpan="2" Margin="0,0,0,14">
+                    <TextBlock Text="一次排查，只看三处" Style="{StaticResource PageTitleStyle}"/>
+                    <TextBlock Text="从概览开始，按顺序缩小范围。" Style="{StaticResource BodyTextStyle}" Margin="0,5,0,0"/>
+                </StackPanel>
+                <Border Grid.Row="1" Grid.Column="0" Margin="0,0,20,0"
+                        BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="1"
+                        CornerRadius="10" ClipToBounds="True" Background="{DynamicResource SurfaceBrush}">
+                    <Image Source="/DiskIoStats;component/Assets/onboarding-overview.png"
+                           Stretch="UniformToFill" VerticalAlignment="Center"
+                           AutomationProperties.Name="DiskIoStats 概览页示例"/>
+                </Border>
+                <StackPanel Grid.Row="1" Grid.Column="1" VerticalAlignment="Center">
+                    <Grid Margin="0,0,0,20">
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="32"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                        <TextBlock Text="1" FontSize="18" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}"/>
+                        <StackPanel Grid.Column="1"><TextBlock Text="先看哪块盘" FontWeight="SemiBold" FontSize="14"/><TextBlock Text="读还是写，是否持续" Style="{StaticResource BodyTextStyle}" Margin="0,3,0,0"/></StackPanel>
+                    </Grid>
+                    <Grid Margin="0,0,0,20">
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="32"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                        <TextBlock Text="2" FontSize="18" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}"/>
+                        <StackPanel Grid.Column="1"><TextBlock Text="再看哪个应用" FontWeight="SemiBold" FontSize="14"/><TextBlock Text="对照同一时间段的进程 I/O" Style="{StaticResource BodyTextStyle}" Margin="0,3,0,0"/></StackPanel>
+                    </Grid>
+                    <Grid>
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="32"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                        <TextBlock Text="3" FontSize="18" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}"/>
+                        <StackPanel Grid.Column="1"><TextBlock Text="需要时再回看" FontWeight="SemiBold" FontSize="14"/><TextBlock Text="历史会留下线索" Style="{StaticResource BodyTextStyle}" Margin="0,3,0,0"/></StackPanel>
+                    </Grid>
+                </StackPanel>
+            </Grid>
+        </ScrollViewer>
+
+        <!-- 第 3 页：只做一个必要选择，并以一段话交代边界。 -->
+        <ScrollViewer Grid.Row="1" x:Name="Page3ScrollViewer"
+                      VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                      Visibility="Collapsed">
+            <StackPanel x:Name="Page3Panel" Margin="0,4,8,0">
+                <Grid>
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                    <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,20,0">
+                        <TextBlock Text="选一个提醒强度，就可以开始" Style="{StaticResource PageTitleStyle}"/>
+                        <TextBlock Text="推荐档适合大多数用户，之后随时能改。" Style="{StaticResource BodyTextStyle}" Margin="0,7,0,0"/>
+                    </StackPanel>
+                    <Image Grid.Column="1" Source="/DiskIoStats;component/Assets/disk-system.png"
+                           Width="118" Height="90" Stretch="Uniform" AutomationProperties.Name="系统磁盘示意图"/>
+                </Grid>
+                <UniformGrid Columns="3" Margin="0,22,0,10">
+                    <RadioButton x:Name="RelaxedRadio" GroupName="Preset" Style="{StaticResource PresetChoiceStyle}" AutomationProperties.Name="宽松，较少打扰">
+                        <StackPanel><TextBlock Text="宽松" FontWeight="SemiBold" FontSize="14"/><TextBlock Text="较少打扰" Style="{StaticResource BodyTextStyle}" Margin="0,2,0,0"/></StackPanel>
+                    </RadioButton>
+                    <RadioButton x:Name="RecommendedRadio" GroupName="Preset" IsChecked="True" Style="{StaticResource PresetChoiceStyle}" AutomationProperties.Name="推荐，平衡提醒">
+                        <StackPanel><TextBlock Text="推荐" FontWeight="SemiBold" FontSize="14"/><TextBlock Text="平衡提醒" Style="{StaticResource BodyTextStyle}" Margin="0,2,0,0"/></StackPanel>
+                    </RadioButton>
+                    <RadioButton x:Name="StrictRadio" GroupName="Preset" Style="{StaticResource PresetChoiceStyle}" Margin="0" AutomationProperties.Name="严格，更早提醒">
+                        <StackPanel><TextBlock Text="严格" FontWeight="SemiBold" FontSize="14"/><TextBlock Text="更早提醒" Style="{StaticResource BodyTextStyle}" Margin="0,2,0,0"/></StackPanel>
+                    </RadioButton>
+                </UniformGrid>
+                <TextBlock Text="可在 设置 → 预警规则 中修改" FontSize="12" Foreground="{DynamicResource HintForegroundBrush}"/>
+                <Border Margin="0,24,0,0" Padding="14,12" Background="{DynamicResource SurfaceBrush}"
+                        BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="1" CornerRadius="10">
+                    <Grid>
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="36"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                        <controls:VectorIcon Data="{StaticResource IconShieldGeometry}" Width="22" Height="22"
+                                             Foreground="{DynamicResource AccentBrush}" Focusable="False" VerticalAlignment="Top"/>
+                        <StackPanel Grid.Column="1">
+                            <TextBlock Text="使用边界" FontWeight="SemiBold" FontSize="13"/>
+                            <TextBlock Margin="0,4,0,0" Style="{StaticResource BodyTextStyle}"
+                                       Text="数据仅供排查参考，可能受权限和采样影响；不会清理、修复或杀毒。重要数据请保持独立备份。"/>
+                        </StackPanel>
+                    </Grid>
+                </Border>
+            </StackPanel>
+        </ScrollViewer>
+
+        <Grid Grid.Row="2" Margin="0,14,0,0">
+            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+            <Button Grid.Column="0" x:Name="SkipButton" Content="跳过引导" Padding="12,6"
+                    HorizontalAlignment="Left" Style="{DynamicResource ShellButtonStyle}"
+                    Click="OnLaterClick" AutomationProperties.Name="跳过引导"
+                    ToolTip="跳过引导，保持默认值，之后可在设置中调整"/>
+            <StackPanel Grid.Column="1" Orientation="Horizontal">
+                <Button x:Name="PreviousButton" Content="上一步" Width="84" Padding="10,6"
+                        Margin="0,0,8,0" IsEnabled="False" Style="{DynamicResource ShellButtonStyle}"
+                        Click="OnPreviousClick" AutomationProperties.Name="上一步" ToolTip="返回上一步"/>
+                <Button x:Name="PrimaryButton" Padding="12,6" IsDefault="True"
+                        Style="{StaticResource PrimaryActionButtonStyle}" Click="OnPrimaryClick"
+                        AutomationProperties.Name="下一步" ToolTip="进入下一步">
+                    <TextBlock x:Name="PrimaryButtonText" Text="下一步" Foreground="{DynamicResource PrimaryButtonForegroundBrush}"/>
+                </Button>
+            </StackPanel>
+        </Grid>
+    </Grid>
+</Window>

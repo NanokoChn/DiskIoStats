@@ -1,0 +1,38 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <RootNamespace>DiskIoStats.TraceHost</RootNamespace>
+    <AssemblyName>DiskIoStats.TraceHost</AssemblyName>
+    <IsPackable>false</IsPackable>
+    <!-- 方案 A:TraceHost 是按需 UAC 提权的辅助进程,不是 Windows 服务。
+         WPF 以 asInvoker 启动 TraceHost.exe(需管理员),通过 Named Pipe 通信。
+         app.manifest 申请 requireAdministrator,UAC 弹窗由 Windows 触发。 -->
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- TraceHost 不直接引用 TraceEvent,通过 Core 间接使用 EtwDiskIoAttributor -->
+    <ProjectReference Include="..\DiskIoStats.Attribution.Core\DiskIoStats.Attribution.Core.csproj" />
+    <ProjectReference Include="..\DiskIoStats.Attribution.Contracts\DiskIoStats.Attribution.Contracts.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- 命名管道显式 DACL(ADR §六:NamedPipeServerStreamAcl.Create + PipeSecurity)。
+         用户已批准新增此包(WP-F 方案1)。官方包,.NET Core 3.0+ 标准拆分包,长期维护。 -->
+    <PackageReference Include="System.IO.Pipes.AccessControl" Version="5.0.0" />
+    <!-- SMART 物理盘枚举:WMI Win32_DiskDrive 查询物理盘序列号/型号/总线类型。
+         .NET 标准包,仅 Windows 可用,TraceHost 本身仅 Windows 运行。 -->
+    <PackageReference Include="System.Management" Version="8.0.0" />
+  </ItemGroup>
+
+  <!-- 测试项目访问 internal seam(快照存储/引擎诊断) -->
+  <ItemGroup>
+    <InternalsVisibleTo Include="DiskIoStats.Tests" />
+  </ItemGroup>
+
+</Project>
