@@ -6,7 +6,8 @@
         xmlns:anomaly="clr-namespace:DiskIoStats.Anomaly"
         xmlns:views="clr-namespace:DiskIoStats.Views"
         xmlns:controls="clr-namespace:DiskIoStats.Controls"
-        Title="DiskIoStats - 磁盘读写周期统计"
+        xmlns:loc="clr-namespace:DiskIoStats.Localization"
+        Title="{loc:Tr MainWindow.Title}"
         Height="760"
         Width="1120"
         MinHeight="640"
@@ -14,7 +15,7 @@
         WindowStartupLocation="CenterScreen"
         Background="{DynamicResource ControlBackgroundBrush}"
         Foreground="{DynamicResource ForegroundBrush}"
-        FontFamily="Microsoft YaHei UI"
+        FontFamily="{DynamicResource AppFontFamily}"
         TextOptions.TextFormattingMode="Display"
         TextOptions.TextRenderingMode="Auto"
         UseLayoutRounding="True">
@@ -175,8 +176,8 @@
 
     <Grid>
         <Grid.ColumnDefinitions>
-            <!-- WP6-P2: 侧栏支持折叠到 56px(仅图标),默认 204px。由 SidebarCollapsed 状态驱动。 -->
-            <ColumnDefinition x:Name="SidebarColumn" Width="204"/>
+            <!-- WP6-P2: 侧栏支持折叠到 56px(仅图标),默认 220px(吸收英文导航文字膨胀)。由 SidebarCollapsed 状态驱动。 -->
+            <ColumnDefinition x:Name="SidebarColumn" Width="220"/>
             <ColumnDefinition Width="*"/>
         </Grid.ColumnDefinitions>
 
@@ -207,8 +208,8 @@
                         <!-- WP6-P2: 固定 24px，避免品牌文字挤压折叠按钮变形。 -->
                         <Button x:Name="SidebarToggle" Grid.Column="1" Click="OnSidebarToggleClick"
                                 Width="24" Height="24" MinWidth="24" MinHeight="24" Padding="0" Cursor="Hand" Margin="8,0,0,0"
-                                Style="{StaticResource ShellButtonStyle}" ToolTip="折叠/展开侧栏"
-                                AutomationProperties.Name="折叠侧栏"
+                                Style="{StaticResource ShellButtonStyle}" ToolTip="{loc:Tr Shell.Sidebar.ToggleTooltip}"
+                                AutomationProperties.Name="{loc:Tr Shell.Sidebar.Collapse}"
                                 VerticalAlignment="Center">
                             <controls:VectorIcon x:Name="SidebarToggleIcon" Data="{StaticResource IconChevronRightGeometry}" Width="12" Height="12">
                                 <controls:VectorIcon.LayoutTransform>
@@ -218,7 +219,7 @@
                         </Button>
                     </Grid>
                     <Border x:Name="SidebarHeaderDivider" Height="1" Background="{DynamicResource DividerBrush}" Margin="0,10,0,0"/>
-                    <TextBlock x:Name="SidebarSubtitle" Text="磁盘读写周期监控"
+                    <TextBlock x:Name="SidebarSubtitle" Text="{loc:Tr Shell.Sidebar.Subtitle}"
                                Margin="0,10,0,0"
                                FontSize="12"
                                FontWeight="Normal"
@@ -226,43 +227,43 @@
                 </StackPanel>
 
                 <StackPanel Grid.Row="1">
-                    <Button x:Name="OverviewNavButton" Style="{StaticResource NavButtonStyle}" Tag="0" Click="OnNavigateClick" ToolTip="概览" AutomationProperties.Name="概览">
+                    <Button x:Name="OverviewNavButton" Style="{StaticResource NavButtonStyle}" Tag="0" Click="OnNavigateClick" ToolTip="{loc:Tr Nav.Overview}" AutomationProperties.Name="{loc:Tr Nav.Overview}">
                         <StackPanel Orientation="Horizontal">
                             <controls:VectorIcon Data="{StaticResource IconHomeGeometry}"/>
-                            <TextBlock x:Name="OverviewNavLabel" Text="概览" Margin="8,0,0,0" VerticalAlignment="Center"/>
+                            <TextBlock x:Name="OverviewNavLabel" Text="{loc:Tr Nav.Overview}" Margin="8,0,0,0" VerticalAlignment="Center"/>
                         </StackPanel>
                     </Button>
-                    <Button x:Name="DiskNavButton" Style="{StaticResource NavButtonStyle}" Tag="1" Click="OnNavigateClick" ToolTip="磁盘" AutomationProperties.Name="磁盘">
+                    <Button x:Name="DiskNavButton" Style="{StaticResource NavButtonStyle}" Tag="1" Click="OnNavigateClick" ToolTip="{loc:Tr Nav.Disks}" AutomationProperties.Name="{loc:Tr Nav.Disks}">
                         <StackPanel Orientation="Horizontal">
                             <controls:VectorIcon Data="{StaticResource IconDriveGeometry}"/>
-                            <TextBlock x:Name="DiskNavLabel" Text="磁盘" Margin="8,0,0,0" VerticalAlignment="Center"/>
+                            <TextBlock x:Name="DiskNavLabel" Text="{loc:Tr Nav.Disks}" Margin="8,0,0,0" VerticalAlignment="Center"/>
                         </StackPanel>
                     </Button>
-                    <Button x:Name="AppNavButton" Style="{StaticResource NavButtonStyle}" Tag="2" Click="OnNavigateClick" ToolTip="应用排行" AutomationProperties.Name="应用排行">
+                    <Button x:Name="AppNavButton" Style="{StaticResource NavButtonStyle}" Tag="2" Click="OnNavigateClick" ToolTip="{loc:Tr Nav.AppRanking}" AutomationProperties.Name="{loc:Tr Nav.AppRanking}">
                         <StackPanel Orientation="Horizontal">
                             <controls:VectorIcon Data="{StaticResource IconAppsGeometry}"/>
-                            <TextBlock x:Name="AppNavLabel" Text="应用排行" Margin="8,0,0,0" VerticalAlignment="Center"/>
+                            <TextBlock x:Name="AppNavLabel" Text="{loc:Tr Nav.AppRanking}" Margin="8,0,0,0" VerticalAlignment="Center"/>
                         </StackPanel>
                     </Button>
-                    <Button x:Name="EventNavButton" Style="{StaticResource NavButtonStyle}" Tag="3" Click="OnNavigateClick" ToolTip="异常事件" AutomationProperties.Name="异常事件">
+                    <Button x:Name="EventNavButton" Style="{StaticResource NavButtonStyle}" Tag="3" Click="OnNavigateClick" ToolTip="{loc:Tr Nav.Anomalies}" AutomationProperties.Name="{loc:Tr Nav.Anomalies}">
                         <StackPanel Orientation="Horizontal">
                             <controls:VectorIcon Data="{StaticResource IconAlertGeometry}"/>
-                            <TextBlock x:Name="EventNavLabel" Text="异常事件" Margin="8,0,0,0" VerticalAlignment="Center"/>
+                            <TextBlock x:Name="EventNavLabel" Text="{loc:Tr Nav.Anomalies}" Margin="8,0,0,0" VerticalAlignment="Center"/>
                         </StackPanel>
                     </Button>
-                    <Button x:Name="HistoryNavButton" Style="{StaticResource NavButtonStyle}" Tag="4" Click="OnNavigateClick" ToolTip="历史" AutomationProperties.Name="历史">
+                    <Button x:Name="HistoryNavButton" Style="{StaticResource NavButtonStyle}" Tag="4" Click="OnNavigateClick" ToolTip="{loc:Tr Nav.History}" AutomationProperties.Name="{loc:Tr Nav.History}">
                         <StackPanel Orientation="Horizontal">
                             <controls:VectorIcon Data="{StaticResource IconHistoryGeometry}"/>
-                            <TextBlock x:Name="HistoryNavLabel" Text="历史" Margin="8,0,0,0" VerticalAlignment="Center"/>
+                            <TextBlock x:Name="HistoryNavLabel" Text="{loc:Tr Nav.History}" Margin="8,0,0,0" VerticalAlignment="Center"/>
                         </StackPanel>
                     </Button>
                 </StackPanel>
 
                 <StackPanel Grid.Row="2" Margin="0,0,0,16">
-                    <Button x:Name="SettingsNavButton" Style="{StaticResource NavButtonStyle}" Click="OnOpenSettingsNavClick" ToolTip="打开设置窗口" AutomationProperties.Name="打开设置窗口">
+                    <Button x:Name="SettingsNavButton" Style="{StaticResource NavButtonStyle}" Click="OnOpenSettingsNavClick" ToolTip="{loc:Tr Nav.SettingsTooltip}" AutomationProperties.Name="{loc:Tr Nav.SettingsTooltip}">
                         <StackPanel Orientation="Horizontal">
                             <controls:VectorIcon Data="{StaticResource IconSettingsGeometry}"/>
-                            <TextBlock x:Name="SettingsNavLabel" Text="设置…" Margin="8,0,0,0" VerticalAlignment="Center"/>
+                            <TextBlock x:Name="SettingsNavLabel" Text="{loc:Tr Nav.Settings}" Margin="8,0,0,0" VerticalAlignment="Center"/>
                         </StackPanel>
                     </Button>
                 </StackPanel>
@@ -334,7 +335,7 @@
                                    Foreground="{DynamicResource MutedForegroundBrush}"
                                    VerticalAlignment="Center"
                                    Margin="16,0,0,0"
-                                   MaxWidth="180"
+                                   MaxWidth="220"
                                    TextTrimming="CharacterEllipsis"
                                    ToolTip="{Binding AppRunningTimeText}"/>
                         <!-- 持续警告/通知独占次行,窄窗口下不再挤掉运行时长 -->
@@ -426,7 +427,7 @@
                         <Button Command="{Binding EnterHistoryReviewCommand}"
                                 Click="OnEnterHistoryReviewClick"
                                 IsEnabled="{Binding HasLastSession, Mode=OneWay}"
-                                ToolTip="加载上一次运行至结束时的读写趋势与异常事件"
+                                ToolTip="{loc:Tr Shell.ReviewLastRunTooltip}"
                                 Margin="0,0,8,0">
                             <Button.Style>
                                 <Style TargetType="Button" BasedOn="{StaticResource ShellButtonStyle}">
@@ -442,7 +443,7 @@
                             </Button.Style>
                             <StackPanel Orientation="Horizontal">
                                 <controls:VectorIcon Data="{StaticResource IconHistoryGeometry}"/>
-                                <TextBlock Text="上次运行回顾" Margin="6,0,0,0"/>
+                                <TextBlock Text="{loc:Tr Shell.ReviewLastRun}" Margin="6,0,0,0"/>
                             </StackPanel>
                         </Button>
                         <!-- 需求10:暂停/继续按钮,暂停态持续蓝色背景+边框+白色文字+图标切换 -->
@@ -494,36 +495,36 @@
                                 <TextBlock Text="{Binding ResetButtonText}" Margin="6,0,0,0"/>
                             </StackPanel>
                         </Button>
-                        <TextBlock Text="采样周期" VerticalAlignment="Center" Margin="8,0,8,0" Foreground="{DynamicResource MutedForegroundBrush}"/>
+                        <TextBlock Text="{loc:Tr Shell.SampleInterval}" VerticalAlignment="Center" Margin="8,0,8,0" Foreground="{DynamicResource MutedForegroundBrush}"/>
                         <ComboBox ItemsSource="{Binding SampleIntervalOptions}"
                                   SelectedItem="{Binding SelectedSampleInterval}"
                                   Width="88"
                                   VerticalAlignment="Center"
                                   Margin="0,0,8,0"
-                                  AutomationProperties.Name="磁盘采样周期">
+                                  AutomationProperties.Name="{loc:Tr Shell.SampleIntervalAutomation}">
                             <ComboBox.ItemTemplate>
                                 <DataTemplate>
-                                    <TextBlock Text="{Binding StringFormat={}{0} 秒}"/>
+                                    <TextBlock Text="{Binding StringFormat={loc:Tr Shell.SecondsFormat}}"/>
                                 </DataTemplate>
                             </ComboBox.ItemTemplate>
                         </ComboBox>
                         <!-- 应用排行采样周期(独立于磁盘采样,默认5秒)。修改后立即重启应用采样 Timer,不影响磁盘采样 -->
-                        <TextBlock Text="应用采样" VerticalAlignment="Center" Margin="0,0,8,0" Foreground="{DynamicResource MutedForegroundBrush}"/>
+                        <TextBlock Text="{loc:Tr Shell.ProcessSampleInterval}" VerticalAlignment="Center" Margin="0,0,8,0" Foreground="{DynamicResource MutedForegroundBrush}"/>
                         <ComboBox ItemsSource="{Binding ProcessSampleIntervalOptions}"
                                   SelectedItem="{Binding SelectedProcessSampleInterval}"
                                   Width="88"
                                   VerticalAlignment="Center"
                                   Margin="0,0,8,0"
-                                  AutomationProperties.Name="应用排行采样周期"
-                                  ToolTip="应用排行独立采样周期,不影响磁盘实时采样">
+                                  AutomationProperties.Name="{loc:Tr Shell.ProcessSampleIntervalAutomation}"
+                                  ToolTip="{loc:Tr Shell.ProcessSampleIntervalTooltip}">
                             <ComboBox.ItemTemplate>
                                 <DataTemplate>
-                                    <TextBlock Text="{Binding StringFormat={}{0} 秒}"/>
+                                    <TextBlock Text="{Binding StringFormat={loc:Tr Shell.SecondsFormat}}"/>
                                 </DataTemplate>
                             </ComboBox.ItemTemplate>
                         </ComboBox>
                         <Button Style="{StaticResource SubtleIconButtonStyle}" Click="OnMinimizeToTrayClick"
-                                AutomationProperties.Name="最小化到托盘" ToolTip="最小化到托盘">
+                                AutomationProperties.Name="{loc:Tr Shell.MinimizeToTray}" ToolTip="{loc:Tr Shell.MinimizeToTray}">
                             <controls:VectorIcon Data="{StaticResource IconMinimizeGeometry}"/>
                         </Button>
                     </StackPanel>
@@ -576,7 +577,7 @@
                                             <controls:VectorIcon Data="{StaticResource IconActivityGeometry}" Width="22" Height="22" Foreground="{DynamicResource AccentBrush}"/>
                                         </Border>
                                         <StackPanel Grid.Column="1">
-                                            <TextBlock Text="当前状态" Style="{StaticResource MetricLabelStyle}"/>
+                                            <TextBlock Text="{loc:Tr Overview.Card.CurrentState}" Style="{StaticResource MetricLabelStyle}"/>
                                             <TextBlock Text="{Binding OverviewCurrentStateText}" Style="{StaticResource CardTitleTextStyle}" Margin="0,4,0,0" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"/>
                                             <TextBlock Text="{Binding OverviewCurrentStateSubtitle}" Margin="0,3,0,0" FontSize="12" Foreground="{DynamicResource HintForegroundBrush}"/>
                                         </StackPanel>
@@ -593,7 +594,7 @@
                                             <controls:VectorIcon Data="{StaticResource IconUploadGeometry}" Width="22" Height="22" Foreground="{DynamicResource WriteMetricBrush}"/>
                                         </Border>
                                         <StackPanel Grid.Column="1">
-                                            <TextBlock Text="最高写入（当前）" Style="{StaticResource MetricLabelStyle}" ToolTip="当前各盘瞬时最高,不是历史峰值"/>
+                                            <TextBlock Text="{loc:Tr Overview.Card.HighestWrite}" Style="{StaticResource MetricLabelStyle}" ToolTip="{loc:Tr Overview.Card.HighestTooltip}"/>
                                             <TextBlock Text="{Binding OverviewHighestWriteRateText}" Style="{StaticResource CardTitleTextStyle}" Foreground="{DynamicResource WriteMetricBrush}" Margin="0,4,0,0" TextWrapping="NoWrap"/>
                                             <TextBlock Text="{Binding OverviewHighestWriteName}" Margin="0,3,0,0" FontSize="12" Foreground="{DynamicResource HintForegroundBrush}"
                                                        TextTrimming="CharacterEllipsis" ToolTip="{Binding OverviewHighestWriteName}"/>
@@ -611,7 +612,7 @@
                                             <controls:VectorIcon Data="{StaticResource IconDownloadGeometry}" Width="22" Height="22" Foreground="{DynamicResource ReadMetricBrush}"/>
                                         </Border>
                                         <StackPanel Grid.Column="1">
-                                            <TextBlock Text="最高读取（当前）" Style="{StaticResource MetricLabelStyle}" ToolTip="当前各盘瞬时最高,不是历史峰值"/>
+                                            <TextBlock Text="{loc:Tr Overview.Card.HighestRead}" Style="{StaticResource MetricLabelStyle}" ToolTip="{loc:Tr Overview.Card.HighestTooltip}"/>
                                             <TextBlock Text="{Binding OverviewHighestReadRateText}" Style="{StaticResource CardTitleTextStyle}" Foreground="{DynamicResource ReadMetricBrush}" Margin="0,4,0,0" TextWrapping="NoWrap"/>
                                             <TextBlock Text="{Binding OverviewHighestReadName}" Margin="0,3,0,0" FontSize="12" Foreground="{DynamicResource HintForegroundBrush}"
                                                        TextTrimming="CharacterEllipsis" ToolTip="{Binding OverviewHighestReadName}"/>
@@ -655,9 +656,9 @@
                                             </Grid>
                                         </Border>
                                         <StackPanel Grid.Column="1">
-                                            <TextBlock Text="活跃应用" Style="{StaticResource MetricLabelStyle}"/>
+                                            <TextBlock Text="{loc:Tr Overview.Card.ActiveApp}" Style="{StaticResource MetricLabelStyle}"/>
                                             <TextBlock Text="{Binding OverviewTopAppName}" Style="{StaticResource CardTitleTextStyle}" Margin="0,4,0,0" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"/>
-                                            <TextBlock Text="{Binding OverviewTopAppSpeed, StringFormat=写入 {0}}" Margin="0,3,0,0" FontSize="12" Foreground="{DynamicResource HintForegroundBrush}"/>
+                                            <TextBlock Text="{Binding OverviewTopAppSpeedLineText}" Margin="0,3,0,0" FontSize="12" Foreground="{DynamicResource HintForegroundBrush}"/>
                                         </StackPanel>
                                     </Grid>
                                 </Border>
@@ -669,22 +670,22 @@
                                     <ColumnDefinition Width="Auto"/>
                                 </Grid.ColumnDefinitions>
                                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                    <TextBlock Text="磁盘状态" FontSize="17" FontWeight="Normal"/>
-                                    <TextBlock Text="{Binding PhysicalDisks.Count, StringFormat=（{0} 块物理盘）}" Margin="6,2,0,0" Foreground="{DynamicResource MutedForegroundBrush}"/>
-                                    <TextBlock Text="物理盘设备读写" FontSize="11" Margin="8,3,0,0"
+                                    <TextBlock Text="{loc:Tr Overview.Disks.Title}" FontSize="17" FontWeight="Normal"/>
+                                    <TextBlock Text="{Binding PhysicalDiskCountLabelText}" Margin="6,2,0,0" Foreground="{DynamicResource MutedForegroundBrush}"/>
+                                    <TextBlock Text="{loc:Tr Overview.Disks.Subtitle}" FontSize="11" Margin="8,3,0,0"
                                                Foreground="{DynamicResource HintForegroundBrush}"
-                                               ToolTip="来自 Windows PhysicalDisk 设备计数，不是应用进程 I/O，也不是 ETW 文件请求"/>
+                                               ToolTip="{loc:Tr Overview.Disks.SubtitleTooltip}"/>
                                 </StackPanel>
                                 <StackPanel Grid.Column="1" Orientation="Horizontal">
-                                    <TextBlock Text="视图:" Style="{StaticResource MetricLabelStyle}" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                    <TextBlock Text="{loc:Tr Overview.View.Label}" Style="{StaticResource MetricLabelStyle}" VerticalAlignment="Center" Margin="0,0,8,0"/>
                                     <!-- WP7-R2(T8):统一为共享 SegmentPillStyle,选中态由"当前视图==本项"驱动 -->
                                     <StackPanel Orientation="Horizontal">
-                                        <RadioButton Content="卡片" Tag="卡片视图" GroupName="OverviewDiskView"
+                                        <RadioButton Content="{loc:Tr Overview.ViewMode.CardsShort}" Tag="Cards" GroupName="OverviewDiskView"
                                                      Style="{StaticResource SegmentPillStyle}"
-                                                     IsChecked="{Binding SelectedOverviewDiskView, Converter={StaticResource StringEqualsToBoolConverter}, ConverterParameter=卡片视图, Mode=TwoWay}"/>
-                                        <RadioButton Content="紧凑" Tag="紧凑视图" GroupName="OverviewDiskView"
+                                                     IsChecked="{Binding SelectedOverviewDiskView, Converter={StaticResource StringEqualsToBoolConverter}, ConverterParameter=Cards, Mode=TwoWay}"/>
+                                        <RadioButton Content="{loc:Tr Overview.ViewMode.CompactShort}" Tag="Compact" GroupName="OverviewDiskView"
                                                      Style="{StaticResource SegmentPillStyle}" Margin="0"
-                                                     IsChecked="{Binding SelectedOverviewDiskView, Converter={StaticResource StringEqualsToBoolConverter}, ConverterParameter=紧凑视图, Mode=TwoWay}"/>
+                                                     IsChecked="{Binding SelectedOverviewDiskView, Converter={StaticResource StringEqualsToBoolConverter}, ConverterParameter=Compact, Mode=TwoWay}"/>
                                     </StackPanel>
                                 </StackPanel>
                             </Grid>
@@ -735,22 +736,22 @@
                                                     </StackPanel>
                                                     <StackPanel Grid.Column="1" VerticalAlignment="Center">
                                                         <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-                                                            <TextBlock Text="峰值" FontSize="11" Foreground="{DynamicResource HintForegroundBrush}"/>
+                                                            <TextBlock Text="{loc:Tr Disk.Card.Peak}" FontSize="11" Foreground="{DynamicResource HintForegroundBrush}"/>
                                                             <TextBlock Text="{Binding MaxValue, ElementName=MiniChart, Converter={StaticResource BpsConverter}}"
                                                                        Margin="5,0,0,0" FontSize="11" Foreground="{DynamicResource MutedForegroundBrush}"/>
                                                         </StackPanel>
                                                         <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,3,0,0">
                                                             <Ellipse Width="6" Height="6" Fill="{DynamicResource WriteMetricBrush}" VerticalAlignment="Center"/>
-                                                            <TextBlock Text="写入" FontSize="11" Foreground="{DynamicResource HintForegroundBrush}" Margin="3,0,8,0"/>
+                                                            <TextBlock Text="{loc:Tr Common.Write}" FontSize="11" Foreground="{DynamicResource HintForegroundBrush}" Margin="3,0,8,0"/>
                                                             <Ellipse Width="6" Height="6" Fill="{DynamicResource ReadMetricBrush}" VerticalAlignment="Center"/>
-                                                            <TextBlock Text="读取" FontSize="11" Foreground="{DynamicResource HintForegroundBrush}" Margin="3,0,0,0"/>
+                                                            <TextBlock Text="{loc:Tr Common.Read}" FontSize="11" Foreground="{DynamicResource HintForegroundBrush}" Margin="3,0,0,0"/>
                                                         </StackPanel>
                                                     </StackPanel>
                                                     <Border Grid.Row="1" Grid.ColumnSpan="2" HorizontalAlignment="Left" Margin="0,4,0,0">
                                                         <Border.Style>
                                                             <Style TargetType="Border" BasedOn="{StaticResource StatusPillStyle}">
                                                                 <Style.Triggers>
-                                                                    <DataTrigger Binding="{Binding StatusText}" Value="正常">
+                                                                    <DataTrigger Binding="{Binding IsStatusNormal}" Value="True">
                                                                         <Setter Property="Visibility" Value="Collapsed"/>
                                                                     </DataTrigger>
                                                                 </Style.Triggers>
@@ -768,7 +769,7 @@
                                                         <ColumnDefinition Width="*"/>
                                                     </Grid.ColumnDefinitions>
                                                     <StackPanel VerticalAlignment="Center">
-                                                        <TextBlock Text="写入" Style="{StaticResource MetricLabelStyle}"/>
+                                                        <TextBlock Text="{loc:Tr Common.Write}" Style="{StaticResource MetricLabelStyle}"/>
                                                         <TextBlock Text="{Binding WriteSpeedText}" FontSize="20" FontWeight="SemiBold" Margin="0,2,0,0"
                                                                    TextTrimming="CharacterEllipsis" ToolTip="{Binding WriteSpeedText}">
                                                             <TextBlock.Foreground>
@@ -778,7 +779,7 @@
                                                     </StackPanel>
                                                     <Border Grid.Column="1" Background="{DynamicResource DividerBrush}" Width="1"/>
                                                     <StackPanel Grid.Column="2" VerticalAlignment="Center" Margin="12,0,0,0">
-                                                        <TextBlock Text="读取" Style="{StaticResource MetricLabelStyle}"/>
+                                                        <TextBlock Text="{loc:Tr Common.Read}" Style="{StaticResource MetricLabelStyle}"/>
                                                         <TextBlock Text="{Binding ReadSpeedText}" FontSize="20" FontWeight="SemiBold" Margin="0,2,0,0"
                                                                    TextTrimming="CharacterEllipsis" ToolTip="{Binding ReadSpeedText}">
                                                             <TextBlock.Foreground>
@@ -800,9 +801,9 @@
                                                             <ColumnDefinition Width="*"/>
                                                             <ColumnDefinition Width="*"/>
                                                         </Grid.ColumnDefinitions>
-                                                        <TextBlock Text="60 秒" FontSize="10" Foreground="{DynamicResource HintForegroundBrush}"/>
-                                                        <TextBlock Grid.Column="1" Text="30 秒" FontSize="10" Foreground="{DynamicResource HintForegroundBrush}" HorizontalAlignment="Center"/>
-                                                        <TextBlock Grid.Column="2" Text="现在" FontSize="10" Foreground="{DynamicResource HintForegroundBrush}" HorizontalAlignment="Right"/>
+                                                        <TextBlock Text="{loc:Tr Chart.Axis.Seconds60}" FontSize="10" Foreground="{DynamicResource HintForegroundBrush}"/>
+                                                        <TextBlock Grid.Column="1" Text="{loc:Tr Chart.Axis.Seconds30}" FontSize="10" Foreground="{DynamicResource HintForegroundBrush}" HorizontalAlignment="Center"/>
+                                                        <TextBlock Grid.Column="2" Text="{loc:Tr Chart.Axis.Now}" FontSize="10" Foreground="{DynamicResource HintForegroundBrush}" HorizontalAlignment="Right"/>
                                                     </Grid>
                                                 </Grid>
 
@@ -816,21 +817,21 @@
                                                         <ColumnDefinition Width="*"/>
                                                     </Grid.ColumnDefinitions>
                                                     <StackPanel Grid.Column="0" HorizontalAlignment="Center">
-                                                        <TextBlock Text="本次启动后" FontSize="11" Foreground="{DynamicResource HintForegroundBrush}" HorizontalAlignment="Center"/>
-                                                        <TextBlock Text="{Binding SinceStartWriteText, StringFormat=写 {0}}" Foreground="{DynamicResource WriteMetricBrush}" FontSize="12" Margin="0,2,0,0" TextTrimming="CharacterEllipsis"/>
-                                                        <TextBlock Text="{Binding SinceStartReadText, StringFormat=读 {0}}" Foreground="{DynamicResource ReadMetricBrush}" FontSize="12" Margin="0,1,0,0" TextTrimming="CharacterEllipsis"/>
+                                                        <TextBlock Text="{loc:Tr Common.Range.SinceStart}" FontSize="11" Foreground="{DynamicResource HintForegroundBrush}" HorizontalAlignment="Center"/>
+                                                        <TextBlock Text="{Binding SinceStartWriteLineText}" Foreground="{DynamicResource WriteMetricBrush}" FontSize="12" Margin="0,2,0,0" TextTrimming="CharacterEllipsis"/>
+                                                        <TextBlock Text="{Binding SinceStartReadLineText}" Foreground="{DynamicResource ReadMetricBrush}" FontSize="12" Margin="0,1,0,0" TextTrimming="CharacterEllipsis"/>
                                                     </StackPanel>
                                                     <Border Grid.Column="1" Background="{DynamicResource DividerBrush}" Margin="0,2"/>
                                                     <StackPanel Grid.Column="2" HorizontalAlignment="Center">
-                                                        <TextBlock Text="近 1 小时" FontSize="11" Foreground="{DynamicResource HintForegroundBrush}" HorizontalAlignment="Center"/>
-                                                        <TextBlock Text="{Binding LastHourWriteText, StringFormat=写 {0}}" Foreground="{DynamicResource WriteMetricBrush}" FontSize="12" Margin="0,2,0,0" TextTrimming="CharacterEllipsis"/>
-                                                        <TextBlock Text="{Binding LastHourReadText, StringFormat=读 {0}}" Foreground="{DynamicResource ReadMetricBrush}" FontSize="12" Margin="0,1,0,0" TextTrimming="CharacterEllipsis"/>
+                                                        <TextBlock Text="{loc:Tr Common.Range.LastHour}" FontSize="11" Foreground="{DynamicResource HintForegroundBrush}" HorizontalAlignment="Center"/>
+                                                        <TextBlock Text="{Binding LastHourWriteLineText}" Foreground="{DynamicResource WriteMetricBrush}" FontSize="12" Margin="0,2,0,0" TextTrimming="CharacterEllipsis"/>
+                                                        <TextBlock Text="{Binding LastHourReadLineText}" Foreground="{DynamicResource ReadMetricBrush}" FontSize="12" Margin="0,1,0,0" TextTrimming="CharacterEllipsis"/>
                                                     </StackPanel>
                                                     <Border Grid.Column="3" Background="{DynamicResource DividerBrush}" Margin="0,2"/>
                                                     <StackPanel Grid.Column="4" HorizontalAlignment="Center">
-                                                        <TextBlock Text="今天" FontSize="11" Foreground="{DynamicResource HintForegroundBrush}" HorizontalAlignment="Center"/>
-                                                        <TextBlock Text="{Binding TodayWriteText, StringFormat=写 {0}}" Foreground="{DynamicResource WriteMetricBrush}" FontSize="12" Margin="0,2,0,0" TextTrimming="CharacterEllipsis"/>
-                                                        <TextBlock Text="{Binding TodayReadText, StringFormat=读 {0}}" Foreground="{DynamicResource ReadMetricBrush}" FontSize="12" Margin="0,1,0,0" TextTrimming="CharacterEllipsis"/>
+                                                        <TextBlock Text="{loc:Tr Common.Range.Today}" FontSize="11" Foreground="{DynamicResource HintForegroundBrush}" HorizontalAlignment="Center"/>
+                                                        <TextBlock Text="{Binding TodayWriteLineText}" Foreground="{DynamicResource WriteMetricBrush}" FontSize="12" Margin="0,2,0,0" TextTrimming="CharacterEllipsis"/>
+                                                        <TextBlock Text="{Binding TodayReadLineText}" Foreground="{DynamicResource ReadMetricBrush}" FontSize="12" Margin="0,1,0,0" TextTrimming="CharacterEllipsis"/>
                                                     </StackPanel>
                                                 </Grid>
 
@@ -845,7 +846,7 @@
                                                             Content="{Binding VolumeEventButtonText}"
                                                             IsEnabled="{Binding IsVolumeEventEnabled}"/>
                                                     <Button Grid.Column="2" Style="{StaticResource SubtleIconButtonStyle}" Click="OnOpenSettingsNavClick" Tag="2"
-                                                            AutomationProperties.Name="磁盘规则" ToolTip="磁盘规则">
+                                                            AutomationProperties.Name="{loc:Tr Disk.Card.DiskRules}" ToolTip="{loc:Tr Disk.Card.DiskRules}">
                                                         <controls:VectorIcon Data="{StaticResource IconDriveGeometry}"/>
                                                     </Button>
                                                 </Grid>
@@ -893,7 +894,7 @@
                                                         <Border.Style>
                                                             <Style TargetType="Border" BasedOn="{StaticResource StatusPillStyle}">
                                                                 <Style.Triggers>
-                                                                    <DataTrigger Binding="{Binding StatusText}" Value="正常">
+                                                                    <DataTrigger Binding="{Binding IsStatusNormal}" Value="True">
                                                                         <Setter Property="Visibility" Value="Collapsed"/>
                                                                     </DataTrigger>
                                                                 </Style.Triggers>
@@ -903,21 +904,21 @@
                                                     </Border>
                                                 </Grid>
                                                 <StackPanel Grid.Column="1">
-                                                    <TextBlock Text="写入速度" Style="{StaticResource MetricLabelStyle}"/>
+                                                    <TextBlock Text="{loc:Tr Common.WriteSpeed}" Style="{StaticResource MetricLabelStyle}"/>
                                                     <TextBlock Text="{Binding WriteSpeedText}" FontSize="16" FontWeight="Normal" Foreground="{DynamicResource WriteMetricBrush}"
                                                                TextTrimming="CharacterEllipsis" ToolTip="{Binding WriteSpeedText}"/>
                                                 </StackPanel>
                                                 <StackPanel Grid.Column="2">
-                                                    <TextBlock Text="读取速度" Style="{StaticResource MetricLabelStyle}"/>
+                                                    <TextBlock Text="{loc:Tr Common.ReadSpeed}" Style="{StaticResource MetricLabelStyle}"/>
                                                     <TextBlock Text="{Binding ReadSpeedText}" FontSize="16" FontWeight="Normal" Foreground="{DynamicResource ReadMetricBrush}"
                                                                TextTrimming="CharacterEllipsis" ToolTip="{Binding ReadSpeedText}"/>
                                                 </StackPanel>
                                                 <StackPanel Grid.Column="3">
-                                                    <TextBlock Text="近 1 小时" Style="{StaticResource MetricLabelStyle}"/>
-                                                    <TextBlock Text="{Binding LastHourWriteText, StringFormat=写 {0}}"
+                                                    <TextBlock Text="{loc:Tr Common.Range.LastHour}" Style="{StaticResource MetricLabelStyle}"/>
+                                                    <TextBlock Text="{Binding LastHourWriteLineText}"
                                                                Foreground="{DynamicResource WriteMetricBrush}" FontSize="12"
                                                                ToolTip="{Binding LastHourWriteText}"/>
-                                                    <TextBlock Text="{Binding LastHourReadText, StringFormat=读 {0}}"
+                                                    <TextBlock Text="{Binding LastHourReadLineText}"
                                                                Foreground="{DynamicResource ReadMetricBrush}" FontSize="12"
                                                                Margin="0,1,0,0" ToolTip="{Binding LastHourReadText}"/>
                                                 </StackPanel>
@@ -932,7 +933,7 @@
                                                     <Button Style="{StaticResource ShellButtonStyle}" Click="OnOpenSettingsNavClick" Tag="2" Margin="0">
                                                         <StackPanel Orientation="Horizontal">
                                                             <controls:VectorIcon Data="{StaticResource IconSettingsGeometry}"/>
-                                                            <TextBlock Text="卷规则" Margin="6,0,0,0"/>
+                                                            <TextBlock Text="{loc:Tr Disk.Card.VolumeRules}" Margin="6,0,0,0"/>
                                                         </StackPanel>
                                                     </Button>
                                                 </StackPanel>
@@ -962,7 +963,7 @@
                                     <TextBlock Text="{Binding PhysicalDiskEmptyStateText}" FontSize="14"
                                                Foreground="{DynamicResource MutedForegroundBrush}"
                                                HorizontalAlignment="Center" Margin="0,12,0,4"/>
-                                    <TextBlock Text="如长时间未检测到磁盘，请检查系统性能计数器服务是否运行" FontSize="11"
+                                    <TextBlock Text="{loc:Tr Overview.DiskEmpty.Hint}" FontSize="11"
                                                Foreground="{DynamicResource HintForegroundBrush}"
                                                HorizontalAlignment="Center" TextWrapping="Wrap" MaxWidth="400"
                                                TextAlignment="Center"/>
@@ -1025,7 +1026,7 @@
                                                     </controls:VectorIcon.Style>
                                                 </controls:VectorIcon>
                                                 <StackPanel>
-                                                <TextBlock Text="当前异常" FontSize="13" FontWeight="Normal" Foreground="{DynamicResource MutedForegroundBrush}"/>
+                                                <TextBlock Text="{loc:Tr Overview.Anomaly.Title}" FontSize="13" FontWeight="Normal" Foreground="{DynamicResource MutedForegroundBrush}"/>
                                                 <TextBlock Text="{Binding GlobalStatusTitle}" FontSize="19" FontWeight="Normal" Margin="0,4,0,0">
                                                     <TextBlock.Style>
                                                         <Style TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}">
@@ -1130,7 +1131,7 @@
                                             <!-- 当前嫌疑应用:大字居中(拨盘中心) -->
                                             <Grid Grid.Row="1" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,2">
                                                 <StackPanel HorizontalAlignment="Center">
-                                                    <TextBlock Text="疑似应用" FontSize="11" HorizontalAlignment="Center"
+                                                    <TextBlock Text="{loc:Tr Overview.Anomaly.SuspectLabel}" FontSize="11" HorizontalAlignment="Center"
                                                                Foreground="{DynamicResource MutedForegroundBrush}" Margin="0,0,0,3"/>
                                                     <TextBlock Text="{Binding CurrentAnomalySuspect.ProcessName}"
                                                                FontSize="20" FontWeight="Bold"
@@ -1149,10 +1150,10 @@
                                                         </TextBlock.Style>
                                                     </TextBlock>
                                                     <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,5,0,0">
-                                                        <TextBlock Text="{Binding CurrentAnomalySuspect.ReadDisplayText, StringFormat=读 {0}}"
+                                                        <TextBlock Text="{Binding CurrentAnomalySuspect.ReadLineText}"
                                                                    FontSize="12" Margin="0,0,10,0"
                                                                    Foreground="{DynamicResource ReadMetricBrush}"/>
-                                                        <TextBlock Text="{Binding CurrentAnomalySuspect.WriteDisplayText, StringFormat=写 {0}}"
+                                                        <TextBlock Text="{Binding CurrentAnomalySuspect.WriteLineText}"
                                                                    FontSize="12"
                                                                    Foreground="{DynamicResource WriteMetricBrush}"/>
                                                     </StackPanel>
@@ -1202,19 +1203,20 @@
                                                        Visibility="{Binding HasOverviewSuspectCaveat, Converter={StaticResource BooleanToVisibilityConverter}}"/>
                                         </Grid>
                                         </Grid>
-                                        <UniformGrid Grid.Row="2" Columns="4" Rows="1" Margin="0,8,0,0">
-                                            <Button Style="{StaticResource ShellButtonStyle}" Tag="3" Click="OnNavigateClick" Content="查看事件" HorizontalAlignment="Stretch" Margin="0,0,4,0"
-                                                    ToolTip="打开异常页查看全部事件"/>
-                                            <Button Style="{StaticResource ShellButtonStyle}" Click="OnAcknowledgeAnomalyClick" Content="确认" HorizontalAlignment="Stretch" Margin="4,0,4,0"
+                                        <!-- 窄宽度下按钮按内容自适应并在必要时换行,避免 View Events / Acknowledge / Snooze 1h / Ignore Once 被截断或挤成两行。 -->
+                                        <WrapPanel Grid.Row="2" Margin="0,8,0,0">
+                                            <Button Style="{StaticResource ShellButtonStyle}" Tag="3" Click="OnNavigateClick" Content="{loc:Tr Overview.Anomaly.Action.View}" MinWidth="96" Padding="10,5" Margin="0,0,8,6"
+                                                    ToolTip="{loc:Tr Overview.Anomaly.Action.ViewTooltip}"/>
+                                            <Button Style="{StaticResource ShellButtonStyle}" Click="OnAcknowledgeAnomalyClick" Content="{loc:Tr Overview.Anomaly.Action.Ack}" MinWidth="96" Padding="10,5" Margin="0,0,8,6"
                                                     IsEnabled="{Binding HasActiveAnomalies}"
-                                                    ToolTip="标记为已知，当前过程不再显示为持续中"/>
-                                            <Button Style="{StaticResource ShellButtonStyle}" Click="OnPauseAnomalyOneHourClick" Content="暂停一小时" HorizontalAlignment="Stretch" Margin="4,0,4,0"
+                                                    ToolTip="{loc:Tr Overview.Anomaly.Action.AckTooltip}"/>
+                                            <Button Style="{StaticResource ShellButtonStyle}" Click="OnPauseAnomalyOneHourClick" Content="{loc:Tr Overview.Anomaly.Action.Snooze}" MinWidth="96" Padding="10,5" Margin="0,0,8,6"
                                                     IsEnabled="{Binding HasActiveAnomalies}"
-                                                    ToolTip="1 小时内不再提示同类事件"/>
-                                            <Button Style="{StaticResource ShellButtonStyle}" Click="OnIgnoreAnomalyOnceClick" Content="本次忽略" HorizontalAlignment="Stretch" Margin="4,0,0,0"
+                                                    ToolTip="{loc:Tr Overview.Anomaly.Action.SnoozeTooltip}"/>
+                                            <Button Style="{StaticResource ShellButtonStyle}" Click="OnIgnoreAnomalyOnceClick" Content="{loc:Tr Overview.Anomaly.Action.Ignore}" MinWidth="96" Padding="10,5" Margin="0,0,0,6"
                                                     IsEnabled="{Binding HasActiveAnomalies}"
-                                                    ToolTip="忽略当前这次异常过程；恢复后若再偏高仍会提醒"/>
-                                        </UniformGrid>
+                                                    ToolTip="{loc:Tr Overview.Anomaly.Action.IgnoreTooltip}"/>
+                                        </WrapPanel>
                                     </Grid>
                                 </Border>
 
@@ -1229,10 +1231,10 @@
                                         <Border Grid.Row="0" Background="{DynamicResource TableHeaderBrush}" CornerRadius="4" Padding="8,6">
                                             <StackPanel>
                                                 <StackPanel Orientation="Horizontal">
-                                                    <TextBlock Text="最近高 IO 应用" FontSize="15" FontWeight="Normal"/>
-                                                    <TextBlock Text="（进程 I/O · 按总速度）" Margin="6,2,0,0" FontSize="12" Foreground="{DynamicResource HintForegroundBrush}"/>
+                                                    <TextBlock Text="{loc:Tr Overview.TopApp.Title}" FontSize="15" FontWeight="Normal"/>
+                                                    <TextBlock Text="{loc:Tr Overview.TopApp.Subtitle}" Margin="6,2,0,0" FontSize="12" Foreground="{DynamicResource HintForegroundBrush}"/>
                                                 </StackPanel>
-                                                <TextBlock Text="应用量为进程 I/O，可能含网络/管道；文件请求见目标卷。物理盘读写见磁盘页，应用与文件统计用于排查来源。"
+                                                <TextBlock Text="{loc:Tr Overview.TopApp.Caveat}"
                                                            FontSize="11" TextWrapping="Wrap" Margin="0,4,0,0"
                                                            Foreground="{DynamicResource HintForegroundBrush}"/>
                                                 <Grid Margin="0,6,0,0">
@@ -1243,11 +1245,11 @@
                                                         <ColumnDefinition Width="*"/>
                                                         <ColumnDefinition Width="*"/>
                                                     </Grid.ColumnDefinitions>
-                                                    <TextBlock Text="应用名" Style="{StaticResource CompactDataListHeaderStyle}"/>
-                                                    <TextBlock Grid.Column="1" Text="写入速度" Style="{StaticResource CompactDataListHeaderStyle}" TextAlignment="Center"/>
-                                                    <TextBlock Grid.Column="2" Text="近 1 小时写入" Style="{StaticResource CompactDataListHeaderStyle}" TextAlignment="Center"/>
-                                                    <TextBlock Grid.Column="3" Text="读取速度" Style="{StaticResource CompactDataListHeaderStyle}" TextAlignment="Center"/>
-                                                    <TextBlock Grid.Column="4" Text="总速度" Style="{StaticResource CompactDataListHeaderStyle}" TextAlignment="Center"/>
+                                                    <TextBlock Text="{loc:Tr Overview.TopApp.Column.App}" Style="{StaticResource CompactDataListHeaderStyle}"/>
+                                                    <TextBlock Grid.Column="1" Text="{loc:Tr Common.WriteSpeed}" Style="{StaticResource CompactDataListHeaderStyle}" TextAlignment="Center"/>
+                                                    <TextBlock Grid.Column="2" Text="{loc:Tr Overview.TopApp.Column.LastHourWrite}" Style="{StaticResource CompactDataListHeaderStyle}" TextAlignment="Center"/>
+                                                    <TextBlock Grid.Column="3" Text="{loc:Tr Common.ReadSpeed}" Style="{StaticResource CompactDataListHeaderStyle}" TextAlignment="Center"/>
+                                                    <TextBlock Grid.Column="4" Text="{loc:Tr Common.TotalSpeed}" Style="{StaticResource CompactDataListHeaderStyle}" TextAlignment="Center"/>
                                                 </Grid>
                                             </StackPanel>
                                         </Border>
@@ -1287,7 +1289,7 @@
                                         </ItemsControl>
                                         <Button Grid.Row="2" Style="{StaticResource ShellButtonStyle}" Tag="2" Click="OnNavigateClick" HorizontalAlignment="Left" Margin="0,4,0,0">
                                             <StackPanel Orientation="Horizontal">
-                                                <TextBlock Text="查看完整应用排行"/>
+                                                <TextBlock Text="{loc:Tr Overview.TopApp.ViewAll}"/>
                                                 <controls:VectorIcon Data="{StaticResource IconChevronRightGeometry}" Margin="4,0,0,0"/>
                                             </StackPanel>
                                         </Button>
@@ -1297,7 +1299,7 @@
 
                             <Border Style="{StaticResource CardBorderStyle}" Padding="12,10" Margin="0,0,0,16">
                                 <StackPanel>
-                                    <TextBlock Text="快速操作" FontSize="13" FontWeight="Normal" Foreground="{DynamicResource MutedForegroundBrush}" Margin="0,0,0,10"/>
+                                    <TextBlock Text="{loc:Tr Overview.QuickActions.Title}" FontSize="13" FontWeight="Normal" Foreground="{DynamicResource MutedForegroundBrush}" Margin="0,0,0,10"/>
                                     <Grid>
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="*"/>
@@ -1306,31 +1308,31 @@
                                             <ColumnDefinition Width="*"/>
                                         </Grid.ColumnDefinitions>
                                         <Button Grid.Column="0" Command="{Binding OpenSettingsTabCommand}" CommandParameter="5" Margin="0,0,4,0" Padding="8,10"
-                                                AutomationProperties.Name="字段显示">
+                                                AutomationProperties.Name="{loc:Tr Overview.QuickActions.Fields}">
                                             <StackPanel HorizontalAlignment="Center">
                                                 <controls:VectorIcon Data="{StaticResource IconEditGeometry}" HorizontalAlignment="Center"/>
-                                                <TextBlock Text="字段显示" Margin="0,6,0,0" FontSize="12" HorizontalAlignment="Center"/>
+                                                <TextBlock Text="{loc:Tr Overview.QuickActions.Fields}" Margin="0,6,0,0" FontSize="12" HorizontalAlignment="Center"/>
                                             </StackPanel>
                                         </Button>
                                         <Button Grid.Column="1" Command="{Binding OpenSettingsTabCommand}" CommandParameter="2" Margin="4,0" Padding="8,10"
-                                                AutomationProperties.Name="预警规则" ToolTip="设置磁盘与应用的预警规则">
+                                                AutomationProperties.Name="{loc:Tr Overview.QuickActions.Rules}" ToolTip="{loc:Tr Overview.QuickActions.RulesTooltip}">
                                             <StackPanel HorizontalAlignment="Center">
                                                 <controls:VectorIcon Data="{StaticResource IconShieldGeometry}" HorizontalAlignment="Center"/>
-                                                <TextBlock Text="预警规则" Margin="0,6,0,0" FontSize="12" HorizontalAlignment="Center"/>
+                                                <TextBlock Text="{loc:Tr Overview.QuickActions.Rules}" Margin="0,6,0,0" FontSize="12" HorizontalAlignment="Center"/>
                                             </StackPanel>
                                         </Button>
                                         <Button Grid.Column="2" Command="{Binding OpenSettingsTabCommand}" CommandParameter="4" Margin="4,0" Padding="8,10"
-                                                AutomationProperties.Name="日志设置">
+                                                AutomationProperties.Name="{loc:Tr Overview.QuickActions.Logs}">
                                             <StackPanel HorizontalAlignment="Center">
                                                 <controls:VectorIcon Data="{StaticResource IconFileGeometry}" HorizontalAlignment="Center"/>
-                                                <TextBlock Text="日志设置" Margin="0,6,0,0" FontSize="12" HorizontalAlignment="Center"/>
+                                                <TextBlock Text="{loc:Tr Overview.QuickActions.Logs}" Margin="0,6,0,0" FontSize="12" HorizontalAlignment="Center"/>
                                             </StackPanel>
                                         </Button>
                                         <Button Grid.Column="3" Command="{Binding OpenSettingsTabCommand}" CommandParameter="3" Margin="4,0,0,0" Padding="8,10"
-                                                AutomationProperties.Name="通知设置">
+                                                AutomationProperties.Name="{loc:Tr Overview.QuickActions.Notifications}">
                                             <StackPanel HorizontalAlignment="Center">
                                                 <controls:VectorIcon Data="{StaticResource IconBellGeometry}" HorizontalAlignment="Center"/>
-                                                <TextBlock Text="通知设置" Margin="0,6,0,0" FontSize="12" HorizontalAlignment="Center"/>
+                                                <TextBlock Text="{loc:Tr Overview.QuickActions.Notifications}" Margin="0,6,0,0" FontSize="12" HorizontalAlignment="Center"/>
                                             </StackPanel>
                                         </Button>
                                     </Grid>
@@ -1365,7 +1367,7 @@
                                                      Foreground="{DynamicResource AccentBrush}"
                                                      Margin="0,0,10,0"/>
                                 <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                                    <TextBlock Text="历史回看模式" FontSize="14" FontWeight="Normal"
+                                    <TextBlock Text="{loc:Tr HistoryReview.Mode.Title}" FontSize="14" FontWeight="Normal"
                                                Foreground="{DynamicResource AccentBrush}"/>
                                     <TextBlock Text="{Binding HistoryReviewSessionText}" FontSize="11"
                                                Foreground="{DynamicResource HintForegroundBrush}" Margin="0,2,0,0"/>
@@ -1388,10 +1390,10 @@
                                             </Style>
                                         </TextBlock.Style>
                                         <Run Text="{Binding ReviewCountdownSeconds}"/>
-                                        <Run Text=" 秒后自动返回"/>
+                                        <Run Text="{loc:Tr HistoryReview.Countdown.Suffix}"/>
                                     </TextBlock>
                                     <Button Style="{StaticResource ShellButtonStyle}"
-                                            Command="{Binding ExitHistoryReviewCommand}" Content="返回实时"/>
+                                            Command="{Binding ExitHistoryReviewCommand}" Content="{loc:Tr HistoryReview.BackToLive}"/>
                                 </StackPanel>
                             </Grid>
                         </Border>
@@ -1410,28 +1412,28 @@
                                     </Grid.ColumnDefinitions>
                                     <Border Grid.Column="0" Style="{StaticResource CardBorderStyle}" Padding="14,12" Margin="0,0,12,0">
                                         <StackPanel>
-                                            <TextBlock Text="物理盘总读取" FontSize="11" Foreground="{DynamicResource HintForegroundBrush}"/>
+                                            <TextBlock Text="{loc:Tr HistoryReview.TotalRead}" FontSize="11" Foreground="{DynamicResource HintForegroundBrush}"/>
                                             <TextBlock Text="{Binding HistoryReviewTotalReadText}" FontSize="18" FontWeight="Normal"
                                                        Foreground="{DynamicResource AccentBrush}" Margin="0,4,0,0" TextTrimming="CharacterEllipsis"/>
                                         </StackPanel>
                                     </Border>
                                     <Border Grid.Column="1" Style="{StaticResource CardBorderStyle}" Padding="14,12" Margin="0,0,12,0">
                                         <StackPanel>
-                                            <TextBlock Text="物理盘总写入" FontSize="11" Foreground="{DynamicResource HintForegroundBrush}"/>
+                                            <TextBlock Text="{loc:Tr HistoryReview.TotalWrite}" FontSize="11" Foreground="{DynamicResource HintForegroundBrush}"/>
                                             <TextBlock Text="{Binding HistoryReviewTotalWriteText}" FontSize="18" FontWeight="Normal"
                                                        Foreground="{DynamicResource WriteMetricBrush}" Margin="0,4,0,0" TextTrimming="CharacterEllipsis"/>
                                         </StackPanel>
                                     </Border>
                                     <Border Grid.Column="2" Style="{StaticResource CardBorderStyle}" Padding="14,12" Margin="0,0,12,0">
                                         <StackPanel>
-                                            <TextBlock Text="异常事件" FontSize="11" Foreground="{DynamicResource HintForegroundBrush}"/>
+                                            <TextBlock Text="{loc:Tr HistoryReview.AnomalyCount}" FontSize="11" Foreground="{DynamicResource HintForegroundBrush}"/>
                                             <TextBlock Text="{Binding HistoryReviewAnomalyCountText}" FontSize="18" FontWeight="Normal"
                                                        Foreground="{DynamicResource ForegroundBrush}" Margin="0,4,0,0"/>
                                         </StackPanel>
                                     </Border>
                                     <Border Grid.Column="3" Style="{StaticResource CardBorderStyle}" Padding="14,12">
                                         <StackPanel>
-                                            <TextBlock Text="物理盘峰值写速" FontSize="11" Foreground="{DynamicResource HintForegroundBrush}"/>
+                                            <TextBlock Text="{loc:Tr HistoryReview.PeakWrite}" FontSize="11" Foreground="{DynamicResource HintForegroundBrush}"/>
                                             <TextBlock Text="{Binding HistoryReviewPeakWriteText}" FontSize="18" FontWeight="Normal"
                                                        Foreground="{DynamicResource WriteMetricBrush}" Margin="0,4,0,0" TextTrimming="CharacterEllipsis"/>
                                         </StackPanel>
@@ -1446,14 +1448,14 @@
                                     </Grid.ColumnDefinitions>
                                     <Border Grid.Column="0" Style="{StaticResource CardBorderStyle}" Padding="14,10" Margin="0,0,12,0">
                                         <StackPanel>
-                                            <TextBlock Text="物理盘读取" FontSize="11" Foreground="{DynamicResource HintForegroundBrush}"/>
+                                            <TextBlock Text="{loc:Tr HistoryReview.DiskReadBreakdown}" FontSize="11" Foreground="{DynamicResource HintForegroundBrush}"/>
                                             <TextBlock Text="{Binding HistoryReviewDiskReadBreakdownText}" FontSize="13" FontWeight="Normal"
                                                        Foreground="{DynamicResource AccentBrush}" Margin="0,4,0,0" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"/>
                                         </StackPanel>
                                     </Border>
                                     <Border Grid.Column="1" Style="{StaticResource CardBorderStyle}" Padding="14,10">
                                         <StackPanel>
-                                            <TextBlock Text="物理盘写入" FontSize="11" Foreground="{DynamicResource HintForegroundBrush}"/>
+                                            <TextBlock Text="{loc:Tr HistoryReview.DiskWriteBreakdown}" FontSize="11" Foreground="{DynamicResource HintForegroundBrush}"/>
                                             <TextBlock Text="{Binding HistoryReviewDiskWriteBreakdownText}" FontSize="13" FontWeight="Normal"
                                                        Foreground="{DynamicResource WriteMetricBrush}" Margin="0,4,0,0" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"/>
                                         </StackPanel>
@@ -1484,7 +1486,7 @@
                                 <!-- 读写趋势曲线 -->
                                 <Border Style="{StaticResource CardBorderStyle}" Margin="0,0,0,14">
                                     <StackPanel>
-                                        <TextBlock Text="物理盘分钟均速趋势（Windows 设备计数）" FontSize="13" FontWeight="Normal"
+                                        <TextBlock Text="{loc:Tr HistoryReview.TrendTitle}" FontSize="13" FontWeight="Normal"
                                                    Foreground="{DynamicResource MutedForegroundBrush}" Margin="0,0,0,10"/>
                                         <Grid Height="240">
                                             <controls:MiniLineChart ReadValues="{Binding HistoryReviewReadSeries}"
@@ -1501,25 +1503,33 @@
                                 <!-- 异常事件列表 -->
                                 <Border Style="{StaticResource CardBorderStyle}">
                                     <StackPanel>
-                                        <TextBlock Text="异常事件(最近 20 条)" FontSize="13" FontWeight="Normal"
+                                        <TextBlock Text="{loc:Tr HistoryReview.AnomalyListTitle}" FontSize="13" FontWeight="Normal"
                                                    Foreground="{DynamicResource MutedForegroundBrush}" Margin="0,0,0,10"/>
                                         <ListView ItemsSource="{Binding HistoryReviewAnomalies}"
                                                   Background="Transparent" BorderThickness="0">
                                             <ListView.View>
                                                 <GridView>
-                                                    <GridViewColumn Header="开始时间" Width="140"
+                                                    <GridViewColumn Header="{loc:Tr HistoryReview.Column.StartedAt}" Width="140"
                                                                     DisplayMemberBinding="{Binding StartedAtText}"/>
-                                                    <GridViewColumn Header="磁盘" Width="70"
+                                                    <GridViewColumn Header="{loc:Tr Common.Disk}" Width="70"
                                                                     DisplayMemberBinding="{Binding DiskId}"/>
-                                                    <GridViewColumn Header="类型" Width="110"
-                                                                    DisplayMemberBinding="{Binding TypeText}"/>
-                                                    <GridViewColumn Header="峰值来源" Width="90"
+                                                    <GridViewColumn Header="{loc:Tr Common.Type}" Width="150">
+                                                        <GridViewColumn.CellTemplate>
+                                                            <!-- 类型列 150 + 省略号 + ToolTip,吸收英文类型文案膨胀 -->
+                                                            <DataTemplate>
+                                                                <TextBlock Text="{Binding TypeText}"
+                                                                           TextTrimming="CharacterEllipsis"
+                                                                           ToolTip="{Binding TypeText}"/>
+                                                            </DataTemplate>
+                                                        </GridViewColumn.CellTemplate>
+                                                    </GridViewColumn>
+                                                    <GridViewColumn Header="{loc:Tr HistoryReview.Column.PeakSource}" Width="90"
                                                                     DisplayMemberBinding="{Binding PeakSourceText}"/>
-                                                    <GridViewColumn Header="峰值" Width="90"
+                                                    <GridViewColumn Header="{loc:Tr HistoryReview.Column.Peak}" Width="90"
                                                                     DisplayMemberBinding="{Binding PeakText}"/>
-                                                    <GridViewColumn Header="疑似应用" Width="140"
+                                                    <GridViewColumn Header="{loc:Tr HistoryReview.Column.Suspect}" Width="140"
                                                                     DisplayMemberBinding="{Binding SuspectedProcessText}"/>
-                                                    <GridViewColumn Header="持续" Width="80"
+                                                    <GridViewColumn Header="{loc:Tr HistoryReview.Column.Duration}" Width="80"
                                                                     DisplayMemberBinding="{Binding DurationText}"/>
                                                 </GridView>
                                             </ListView.View>
@@ -1543,37 +1553,37 @@
                                         <ColumnDefinition Width="Auto"/>
                                     </Grid.ColumnDefinitions>
                                     <StackPanel>
-                                        <TextBlock Text="磁盘" Style="{StaticResource PageTitleStyle}"/>
-                                        <TextBlock Text="查看每块物理硬盘的物理盘设备读写速度、趋势和周期累计;盘符只作卷映射参考。"
+                                        <TextBlock Text="{loc:Tr Disk.Page.Title}" Style="{StaticResource PageTitleStyle}"/>
+                                        <TextBlock Text="{loc:Tr Disk.Page.Subtitle}"
                                                    Style="{StaticResource PageSubtitleStyle}"
                                                    Margin="0,4,0,0"
 />
                                     </StackPanel>
                                     <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Top">
-                                        <TextBlock Text="显示方式:" Style="{StaticResource MetricLabelStyle}" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                        <TextBlock Text="{loc:Tr Disk.Page.DisplayMode}" Style="{StaticResource MetricLabelStyle}" VerticalAlignment="Center" Margin="0,0,8,0"/>
                                     <!-- WP7-R2(T8):共享 SegmentPillStyle,与概览视图切换同一组件语言 -->
-                                    <RadioButton Tag="卡片视图" GroupName="DiskPageView"
-                                                 AutomationProperties.Name="卡片视图" ToolTip="卡片视图"
+                                    <RadioButton Tag="Cards" GroupName="DiskPageView"
+                                                 AutomationProperties.Name="{loc:Tr Disk.Page.View.Cards}" ToolTip="{loc:Tr Disk.Page.View.Cards}"
                                                  Style="{StaticResource SegmentPillStyle}"
-                                                 IsChecked="{Binding SelectedOverviewDiskView, Converter={StaticResource StringEqualsToBoolConverter}, ConverterParameter=卡片视图, Mode=TwoWay}">
+                                                 IsChecked="{Binding SelectedOverviewDiskView, Converter={StaticResource StringEqualsToBoolConverter}, ConverterParameter=Cards, Mode=TwoWay}">
                                         <StackPanel Orientation="Horizontal">
                                             <controls:VectorIcon Data="{StaticResource IconGridGeometry}" Height="16" Width="16"/>
-                                            <TextBlock Text="卡片" Margin="6,0,0,0"/>
+                                            <TextBlock Text="{loc:Tr Disk.Page.View.CardsShort}" Margin="6,0,0,0"/>
                                         </StackPanel>
                                     </RadioButton>
-                                    <RadioButton Tag="紧凑视图" Margin="0,0,14,0" GroupName="DiskPageView"
-                                                 AutomationProperties.Name="列表视图" ToolTip="列表视图"
+                                    <RadioButton Tag="Compact" Margin="0,0,14,0" GroupName="DiskPageView"
+                                                 AutomationProperties.Name="{loc:Tr Disk.Page.View.List}" ToolTip="{loc:Tr Disk.Page.View.List}"
                                                  Style="{StaticResource SegmentPillStyle}"
-                                                 IsChecked="{Binding SelectedOverviewDiskView, Converter={StaticResource StringEqualsToBoolConverter}, ConverterParameter=紧凑视图, Mode=TwoWay}">
+                                                 IsChecked="{Binding SelectedOverviewDiskView, Converter={StaticResource StringEqualsToBoolConverter}, ConverterParameter=Compact, Mode=TwoWay}">
                                         <StackPanel Orientation="Horizontal">
                                             <controls:VectorIcon Data="{StaticResource IconListGeometry}" Height="16" Width="16"/>
-                                            <TextBlock Text="列表" Margin="6,0,0,0"/>
+                                            <TextBlock Text="{loc:Tr Disk.Page.View.ListShort}" Margin="6,0,0,0"/>
                                         </StackPanel>
                                     </RadioButton>
                                     <Button Command="{Binding RefreshCommand}" Style="{StaticResource ShellButtonStyle}" Margin="0">
                                         <StackPanel Orientation="Horizontal">
                                             <controls:VectorIcon Data="{StaticResource IconRefreshGeometry}" Height="16" Width="16"/>
-                                            <TextBlock Text="刷新" Margin="6,0,0,0"/>
+                                            <TextBlock Text="{loc:Tr Common.Refresh}" Margin="6,0,0,0"/>
                                         </StackPanel>
                                     </Button>
                                 </StackPanel>
@@ -1594,28 +1604,28 @@
                                     <!-- 在线磁盘 -->
                                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Center">
                                         <controls:VectorIcon Data="{StaticResource IconDriveGeometry}" Height="16" Foreground="{DynamicResource MutedForegroundBrush}" Width="16"/>
-                                        <TextBlock Text="在线" FontSize="12" Foreground="{DynamicResource HintForegroundBrush}" Margin="6,0,4,0" VerticalAlignment="Center"/>
+                                        <TextBlock Text="{loc:Tr Disk.Summary.Online}" FontSize="12" Foreground="{DynamicResource HintForegroundBrush}" Margin="6,0,4,0" VerticalAlignment="Center"/>
                                         <TextBlock Text="{Binding DiskSummaryOnlineText}" FontSize="13" FontWeight="Normal" Foreground="{DynamicResource ForegroundBrush}" VerticalAlignment="Center"/>
                                     </StackPanel>
                                     <Border Grid.Column="1" Background="{DynamicResource DividerBrush}" Width="1" HorizontalAlignment="Left" Height="20" VerticalAlignment="Center"/>
                                     <!-- 异常磁盘 -->
                                     <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Center">
                                         <controls:VectorIcon Data="{StaticResource IconAlertGeometry}" Height="16" Foreground="{DynamicResource AlertForegroundBrush}" Width="16"/>
-                                        <TextBlock Text="缺测" FontSize="12" Foreground="{DynamicResource HintForegroundBrush}" Margin="6,0,4,0" VerticalAlignment="Center"/>
+                                        <TextBlock Text="{loc:Tr Disk.Summary.Missing}" FontSize="12" Foreground="{DynamicResource HintForegroundBrush}" Margin="6,0,4,0" VerticalAlignment="Center"/>
                                         <TextBlock Text="{Binding DiskSummaryAlertText}" FontSize="13" FontWeight="Normal" Foreground="{DynamicResource ForegroundBrush}" VerticalAlignment="Center"/>
                                     </StackPanel>
                                     <Border Grid.Column="2" Background="{DynamicResource DividerBrush}" Width="1" HorizontalAlignment="Left" Height="20" VerticalAlignment="Center"/>
                                     <!-- 总写入 -->
                                     <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Center">
                                         <controls:VectorIcon Data="{StaticResource IconUploadGeometry}" Height="16" Foreground="{DynamicResource WriteMetricBrush}" Width="16"/>
-                                        <TextBlock Text="总写入" FontSize="12" Foreground="{DynamicResource HintForegroundBrush}" Margin="6,0,4,0" VerticalAlignment="Center"/>
+                                        <TextBlock Text="{loc:Tr Disk.Summary.TotalWrite}" FontSize="12" Foreground="{DynamicResource HintForegroundBrush}" Margin="6,0,4,0" VerticalAlignment="Center"/>
                                         <TextBlock Text="{Binding DiskTotalWriteSpeedText}" FontSize="13" FontWeight="Normal" Foreground="{DynamicResource WriteMetricBrush}" VerticalAlignment="Center"/>
                                     </StackPanel>
                                     <Border Grid.Column="3" Background="{DynamicResource DividerBrush}" Width="1" HorizontalAlignment="Left" Height="20" VerticalAlignment="Center"/>
                                     <!-- 总读取 -->
                                     <StackPanel Grid.Column="3" Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Center">
                                         <controls:VectorIcon Data="{StaticResource IconDownloadGeometry}" Height="16" Foreground="{DynamicResource ReadMetricBrush}" Width="16"/>
-                                        <TextBlock Text="总读取" FontSize="12" Foreground="{DynamicResource HintForegroundBrush}" Margin="6,0,4,0" VerticalAlignment="Center"/>
+                                        <TextBlock Text="{loc:Tr Disk.Summary.TotalRead}" FontSize="12" Foreground="{DynamicResource HintForegroundBrush}" Margin="6,0,4,0" VerticalAlignment="Center"/>
                                         <TextBlock Text="{Binding DiskTotalReadSpeedText}" FontSize="13" FontWeight="Normal" Foreground="{DynamicResource ReadMetricBrush}" VerticalAlignment="Center"/>
                                     </StackPanel>
                                 </Grid>
@@ -1695,11 +1705,11 @@
                                                             <TextBlock FontSize="11" FontWeight="Normal" HorizontalAlignment="Center" VerticalAlignment="Center">
                                                                 <TextBlock.Style>
                                                                     <Style TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}">
-                                                                        <Setter Property="Text" Value="空闲"/>
+                                                                        <Setter Property="Text" Value="{loc:Tr Disk.State.Idle}"/>
                                                                         <Setter Property="Foreground" Value="{DynamicResource HintForegroundBrush}"/>
                                                                         <Style.Triggers>
                                                                             <DataTrigger Binding="{Binding IsActive}" Value="True">
-                                                                                <Setter Property="Text" Value="活跃"/>
+                                                                                <Setter Property="Text" Value="{loc:Tr Disk.State.Active}"/>
                                                                                 <Setter Property="Foreground" Value="{DynamicResource AccentBrush}"/>
                                                                             </DataTrigger>
                                                                         </Style.Triggers>
@@ -1715,7 +1725,7 @@
                                                                     <Setter Property="BorderBrush" Value="{DynamicResource NormalBorderBrush}"/>
                                                                     <Setter Property="BorderThickness" Value="1"/>
                                                                     <Style.Triggers>
-                                                                        <DataTrigger Binding="{Binding StatusText}" Value="读写偏高">
+                                                                        <DataTrigger Binding="{Binding IsStatusAlert}" Value="True">
                                                                             <Setter Property="Background" Value="{DynamicResource AlertBackgroundBrush}"/>
                                                                             <Setter Property="BorderBrush" Value="{DynamicResource AlertBorderBrush}"/>
                                                                         </DataTrigger>
@@ -1727,7 +1737,7 @@
                                                                     <Style TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}">
                                                                         <Setter Property="Foreground" Value="{DynamicResource NormalForegroundBrush}"/>
                                                                         <Style.Triggers>
-                                                                            <DataTrigger Binding="{Binding StatusText}" Value="读写偏高">
+                                                                            <DataTrigger Binding="{Binding IsStatusAlert}" Value="True">
                                                                                 <Setter Property="Foreground" Value="{DynamicResource AlertForegroundBrush}"/>
                                                                             </DataTrigger>
                                                                         </Style.Triggers>
@@ -1740,7 +1750,7 @@
                                                         <Button Content="{Binding VolumeEventButtonText}" Style="{StaticResource ShellButtonStyle}"
                                                                 Click="OnViewDiskEventsClick" IsEnabled="{Binding IsVolumeEventEnabled}" Margin="0,0,6,0"/>
                                                         <Button Style="{StaticResource SubtleIconButtonStyle}" Click="OnDiskMenuOpenRulesClick"
-                                                                AutomationProperties.Name="磁盘规则" ToolTip="磁盘规则">
+                                                                AutomationProperties.Name="{loc:Tr Disk.Card.DiskRules}" ToolTip="{loc:Tr Disk.Card.DiskRules}">
                                                             <controls:VectorIcon Data="{StaticResource IconDriveGeometry}"/>
                                                         </Button>
                                                     </StackPanel>
@@ -1756,7 +1766,7 @@
                                                         <ColumnDefinition Width="*"/>
                                                     </Grid.ColumnDefinitions>
                                                     <StackPanel>
-                                                        <TextBlock Text="写入速度" Style="{StaticResource MetricLabelStyle}"/>
+                                                        <TextBlock Text="{loc:Tr Common.WriteSpeed}" Style="{StaticResource MetricLabelStyle}"/>
                                                         <TextBlock Text="{Binding WriteSpeedText}" Style="{StaticResource MetricHeroStyle}" TextTrimming="CharacterEllipsis" Margin="0,2,0,0">
                                                             <TextBlock.Foreground>
                                                                 <Binding Path="WriteBytesPerSec" Converter="{StaticResource SpeedColorConverter}"/>
@@ -1765,7 +1775,7 @@
                                                     </StackPanel>
                                                     <Border Grid.Column="1" Background="{DynamicResource DividerBrush}" Width="1"/>
                                                     <StackPanel Grid.Column="2" Margin="16,0,0,0">
-                                                        <TextBlock Text="读取速度" Style="{StaticResource MetricLabelStyle}"/>
+                                                        <TextBlock Text="{loc:Tr Common.ReadSpeed}" Style="{StaticResource MetricLabelStyle}"/>
                                                         <TextBlock Text="{Binding ReadSpeedText}" Style="{StaticResource MetricHeroStyle}" TextTrimming="CharacterEllipsis" Margin="0,2,0,0">
                                                             <TextBlock.Foreground>
                                                                 <Binding Path="ReadBytesPerSec" Converter="{StaticResource SpeedColorConverter}"/>
@@ -1774,7 +1784,7 @@
                                                     </StackPanel>
                                                     <Border Grid.Column="3" Background="{DynamicResource DividerBrush}" Width="1"/>
                                                     <StackPanel Grid.Column="4" Margin="16,0,0,0">
-                                                        <TextBlock Text="总速度" Style="{StaticResource MetricLabelStyle}"/>
+                                                        <TextBlock Text="{loc:Tr Common.TotalSpeed}" Style="{StaticResource MetricLabelStyle}"/>
                                                         <TextBlock Text="{Binding TotalSpeedText}" FontSize="20" FontWeight="Normal" Foreground="{DynamicResource MutedForegroundBrush}" TextTrimming="CharacterEllipsis" Margin="0,8,0,0"/>
                                                     </StackPanel>
                                                 </Grid>
@@ -1789,12 +1799,12 @@
 
                                                     <!-- 左:趋势图 -->
                                                     <StackPanel>
-                                                        <TextBlock Text="最近 60 秒读写趋势" FontWeight="Normal" FontSize="13"/>
+                                                        <TextBlock Text="{loc:Tr Disk.Trend.Title}" FontWeight="Normal" FontSize="13"/>
                                                         <StackPanel Orientation="Horizontal" Margin="0,6,0,0">
                                                             <Ellipse Width="7" Height="7" Fill="{DynamicResource WriteMetricBrush}" VerticalAlignment="Center"/>
-                                                            <TextBlock Text="写入" FontSize="11" Foreground="{DynamicResource MutedForegroundBrush}" Margin="4,0,12,0"/>
+                                                            <TextBlock Text="{loc:Tr Common.Write}" FontSize="11" Foreground="{DynamicResource MutedForegroundBrush}" Margin="4,0,12,0"/>
                                                             <Ellipse Width="7" Height="7" Fill="{DynamicResource ReadMetricBrush}" VerticalAlignment="Center"/>
-                                                            <TextBlock Text="读取" FontSize="11" Foreground="{DynamicResource MutedForegroundBrush}" Margin="4,0,0,0"/>
+                                                            <TextBlock Text="{loc:Tr Common.Read}" FontSize="11" Foreground="{DynamicResource MutedForegroundBrush}" Margin="4,0,0,0"/>
                                                         </StackPanel>
                                                         <Grid Margin="0,8,0,0" Height="150">
                                                             <Grid.RowDefinitions>
@@ -1822,10 +1832,10 @@
                                                                 <ColumnDefinition Width="*"/>
                                                                 <ColumnDefinition Width="Auto"/>
                                                             </Grid.ColumnDefinitions>
-                                                            <TextBlock Text="60 秒" FontSize="10" Foreground="{DynamicResource HintForegroundBrush}"/>
-                                                            <TextBlock Grid.Column="1" Text="45 秒" FontSize="10" Foreground="{DynamicResource HintForegroundBrush}" HorizontalAlignment="Center"/>
-                                                            <TextBlock Grid.Column="2" Text="15 秒" FontSize="10" Foreground="{DynamicResource HintForegroundBrush}" HorizontalAlignment="Center"/>
-                                                            <TextBlock Grid.Column="3" Text="现在" FontSize="10" Foreground="{DynamicResource HintForegroundBrush}"/>
+                                                            <TextBlock Text="{loc:Tr Chart.Axis.Seconds60}" FontSize="10" Foreground="{DynamicResource HintForegroundBrush}"/>
+                                                            <TextBlock Grid.Column="1" Text="{loc:Tr Chart.Axis.Seconds45}" FontSize="10" Foreground="{DynamicResource HintForegroundBrush}" HorizontalAlignment="Center"/>
+                                                            <TextBlock Grid.Column="2" Text="{loc:Tr Chart.Axis.Seconds15}" FontSize="10" Foreground="{DynamicResource HintForegroundBrush}" HorizontalAlignment="Center"/>
+                                                            <TextBlock Grid.Column="3" Text="{loc:Tr Chart.Axis.Now}" FontSize="10" Foreground="{DynamicResource HintForegroundBrush}"/>
                                                         </Grid>
                                                     </StackPanel>
 
@@ -1833,7 +1843,7 @@
 
                                                     <!-- 右:累计数据 -->
                                                     <StackPanel Grid.Column="2" Margin="16,0,0,0">
-                                                        <TextBlock Text="累计数据" FontWeight="Normal" FontSize="13"/>
+                                                        <TextBlock Text="{loc:Tr Disk.Cumulative.Title}" FontWeight="Normal" FontSize="13"/>
                                                         <Grid Margin="0,14,0,0">
                                                             <Grid.ColumnDefinitions>
                                                                 <ColumnDefinition Width="50"/>
@@ -1841,9 +1851,9 @@
                                                                 <ColumnDefinition Width="*"/>
                                                                 <ColumnDefinition Width="*"/>
                                                             </Grid.ColumnDefinitions>
-                                                            <TextBlock Grid.Column="1" Text="本次启动后" Style="{StaticResource MetricLabelStyle}" HorizontalAlignment="Right" Margin="6,0,0,0"/>
-                                                            <TextBlock Grid.Column="2" Text="近 1 小时" Style="{StaticResource MetricLabelStyle}" HorizontalAlignment="Right" Margin="6,0,0,0"/>
-                                                            <TextBlock Grid.Column="3" Text="今天" Style="{StaticResource MetricLabelStyle}" HorizontalAlignment="Right" Margin="6,0,0,0"/>
+                                                            <TextBlock Grid.Column="1" Text="{loc:Tr Common.Range.SinceStart}" Style="{StaticResource MetricLabelStyle}" HorizontalAlignment="Right" Margin="6,0,0,0"/>
+                                                            <TextBlock Grid.Column="2" Text="{loc:Tr Common.Range.LastHour}" Style="{StaticResource MetricLabelStyle}" HorizontalAlignment="Right" Margin="6,0,0,0"/>
+                                                            <TextBlock Grid.Column="3" Text="{loc:Tr Common.Range.Today}" Style="{StaticResource MetricLabelStyle}" HorizontalAlignment="Right" Margin="6,0,0,0"/>
                                                         </Grid>
                                                         <Grid Margin="0,12,0,0">
                                                             <Grid.ColumnDefinitions>
@@ -1852,7 +1862,7 @@
                                                                 <ColumnDefinition Width="*"/>
                                                                 <ColumnDefinition Width="*"/>
                                                             </Grid.ColumnDefinitions>
-                                                            <TextBlock Text="写入" FontSize="12" Foreground="{DynamicResource MutedForegroundBrush}"/>
+                                                            <TextBlock Text="{loc:Tr Common.Write}" FontSize="12" Foreground="{DynamicResource MutedForegroundBrush}"/>
                                                             <TextBlock Grid.Column="1" Text="{Binding SinceStartWriteText}" Foreground="{DynamicResource WriteMetricBrush}" FontSize="12" FontWeight="Normal" HorizontalAlignment="Right" Margin="6,0,0,0" TextTrimming="CharacterEllipsis"/>
                                                             <TextBlock Grid.Column="2" Text="{Binding LastHourWriteText}" Foreground="{DynamicResource WriteMetricBrush}" FontSize="12" FontWeight="Normal" HorizontalAlignment="Right" Margin="6,0,0,0" TextTrimming="CharacterEllipsis">
                                                                 <TextBlock.Style>
@@ -1884,7 +1894,7 @@
                                                                 <ColumnDefinition Width="*"/>
                                                                 <ColumnDefinition Width="*"/>
                                                             </Grid.ColumnDefinitions>
-                                                            <TextBlock Text="读取" FontSize="12" Foreground="{DynamicResource MutedForegroundBrush}"/>
+                                                            <TextBlock Text="{loc:Tr Common.Read}" FontSize="12" Foreground="{DynamicResource MutedForegroundBrush}"/>
                                                             <TextBlock Grid.Column="1" Text="{Binding SinceStartReadText}" Foreground="{DynamicResource ReadMetricBrush}" FontSize="12" FontWeight="Normal" HorizontalAlignment="Right" Margin="6,0,0,0" TextTrimming="CharacterEllipsis"/>
                                                             <TextBlock Grid.Column="2" Text="{Binding LastHourReadText}" Foreground="{DynamicResource ReadMetricBrush}" FontSize="12" FontWeight="Normal" HorizontalAlignment="Right" Margin="6,0,0,0" TextTrimming="CharacterEllipsis">
                                                                 <TextBlock.Style>
@@ -1917,7 +1927,7 @@
                                                                 <ColumnDefinition Width="*"/>
                                                                 <ColumnDefinition Width="*"/>
                                                             </Grid.ColumnDefinitions>
-                                                            <TextBlock Text="总计" FontSize="12" Foreground="{DynamicResource MutedForegroundBrush}"/>
+                                                            <TextBlock Text="{loc:Tr Common.Total}" FontSize="12" Foreground="{DynamicResource MutedForegroundBrush}"/>
                                                             <TextBlock Grid.Column="1" Text="{Binding SinceStartTotalText}" FontSize="12" FontWeight="Normal" HorizontalAlignment="Right" TextTrimming="CharacterEllipsis" Margin="6,0,0,0"/>
                                                             <TextBlock Grid.Column="2" Text="{Binding LastHourTotalText}" FontSize="12" FontWeight="Normal" HorizontalAlignment="Right" TextTrimming="CharacterEllipsis" Margin="6,0,0,0">
                                                                 <TextBlock.Style>
@@ -1954,7 +1964,7 @@
                                                         <Style TargetType="Border">
                                                             <Setter Property="Visibility" Value="Collapsed"/>
                                                             <Style.Triggers>
-                                                                <DataTrigger Binding="{Binding StatusText}" Value="读写偏高">
+                                                                <DataTrigger Binding="{Binding IsStatusAlert}" Value="True">
                                                                     <Setter Property="Visibility" Value="Visible"/>
                                                                 </DataTrigger>
                                                             </Style.Triggers>
@@ -1963,12 +1973,13 @@
                                                     <StackPanel Orientation="Horizontal">
                                                         <Ellipse Width="7" Height="7" Fill="{DynamicResource AlertForegroundBrush}" VerticalAlignment="Center"/>
                                                         <TextBlock FontSize="13" FontWeight="Normal" Foreground="{DynamicResource AlertForegroundBrush}" Margin="8,0,0,0" VerticalAlignment="Center">
-                                                            <Run Text="写入速度超过阈值 "/>
+                                                            <Run Text="{loc:Tr Disk.Alert.ThresholdExceeded}"/>
+                                                            <Run Text=" "/>
                                                             <Run Text="{Binding StatusThresholdText, Mode=OneWay}"/>
                                                         </TextBlock>
                                                         <TextBlock FontSize="12" Foreground="{DynamicResource MutedForegroundBrush}" Margin="20,0,0,0" VerticalAlignment="Center">
                                                             <Run Text="{Binding StatusDurationText, Mode=OneWay}"/>
-                                                            <Run Text=" · 首次发生于 "/>
+                                                            <Run Text="{loc:Tr Disk.Alert.FirstOccurredAt}"/><Run Text=" "/>
                                                             <Run Text="{Binding StatusLastEventText, Mode=OneWay}"/>
                                                         </TextBlock>
                                                         <TextBlock FontSize="12" Foreground="{DynamicResource MutedForegroundBrush}" Margin="20,0,0,0" VerticalAlignment="Center">
@@ -2037,11 +2048,11 @@
                                                     <TextBlock Grid.Column="2" Text="{Binding DiskSubtitleText}" Foreground="{DynamicResource MutedForegroundBrush}" Margin="8,1,12,0" FontSize="12"
                                                                TextTrimming="CharacterEllipsis" ToolTip="{Binding DiskSubtitleText}"/>
                                                 </Grid>
-                                                <TextBlock Grid.Column="1" Text="{Binding WriteSpeedText, StringFormat=写入 {0}}" Foreground="{DynamicResource WriteMetricBrush}" FontWeight="Normal"
+                                                <TextBlock Grid.Column="1" Text="{Binding WriteSpeedLineText}" Foreground="{DynamicResource WriteMetricBrush}" FontWeight="Normal"
                                                            TextTrimming="CharacterEllipsis" ToolTip="{Binding WriteSpeedText}"/>
-                                                <TextBlock Grid.Column="2" Text="{Binding ReadSpeedText, StringFormat=读取 {0}}" Foreground="{DynamicResource ReadMetricBrush}" FontWeight="Normal"
+                                                <TextBlock Grid.Column="2" Text="{Binding ReadSpeedLineText}" Foreground="{DynamicResource ReadMetricBrush}" FontWeight="Normal"
                                                            TextTrimming="CharacterEllipsis" ToolTip="{Binding ReadSpeedText}"/>
-                                                <TextBlock Grid.Column="3" Text="{Binding TodayTotalText, StringFormat=今日 {0}}" Foreground="{DynamicResource MutedForegroundBrush}"/>
+                                                <TextBlock Grid.Column="3" Text="{Binding TodayTotalLineText}" Foreground="{DynamicResource MutedForegroundBrush}"/>
                                                 <Button Grid.Column="4" Content="{Binding VolumeEventButtonText}"
                                                         Style="{StaticResource ShellButtonStyle}" Click="OnViewDiskEventsClick"
                                                         IsEnabled="{Binding IsVolumeEventEnabled}" Margin="12,0,0,0"/>
@@ -2052,7 +2063,7 @@
                             </ItemsControl>
 
                             <!-- 逻辑卷只作参考:卷规则、旧卷历史和盘符事件仍从这里进入。 -->
-                            <Expander Header="逻辑卷明细（按盘符，供卷规则与旧历史参考）"
+                            <Expander Header="{loc:Tr Disk.LogicalVolumeDetails}"
                                       Margin="0,0,0,14" IsExpanded="False" HorizontalContentAlignment="Stretch">
                                 <ItemsControl ItemsSource="{Binding Disks}" Margin="0,8,0,0">
                                     <ItemsControl.ItemTemplate>
@@ -2084,20 +2095,20 @@
                                                         </Grid>
                                                     </StackPanel>
                                                     <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,12,0">
-                                                        <TextBlock Text="写入" Style="{StaticResource MetricLabelStyle}"/>
+                                                        <TextBlock Text="{loc:Tr Common.Write}" Style="{StaticResource MetricLabelStyle}"/>
                                                         <TextBlock Text="{Binding WriteSpeedText}" Margin="0,3,0,0" TextWrapping="Wrap"
                                                                    Foreground="{DynamicResource WriteMetricBrush}"/>
                                                     </StackPanel>
                                                     <StackPanel Grid.Column="2" VerticalAlignment="Center" Margin="0,0,12,0">
-                                                        <TextBlock Text="读取" Style="{StaticResource MetricLabelStyle}"/>
+                                                        <TextBlock Text="{loc:Tr Common.Read}" Style="{StaticResource MetricLabelStyle}"/>
                                                         <TextBlock Text="{Binding ReadSpeedText}" Margin="0,3,0,0" TextWrapping="Wrap"
                                                                    Foreground="{DynamicResource ReadMetricBrush}"/>
                                                     </StackPanel>
                                                     <StackPanel Grid.Column="3" VerticalAlignment="Center">
-                                                        <TextBlock Text="今日合计" Style="{StaticResource MetricLabelStyle}"/>
+                                                        <TextBlock Text="{loc:Tr Disk.LogicalVolume.TodayTotal}" Style="{StaticResource MetricLabelStyle}"/>
                                                         <TextBlock Text="{Binding TodayTotalText}" Margin="0,3,0,0" TextWrapping="Wrap"/>
                                                     </StackPanel>
-                                                    <Button Grid.Column="4" Content="查看事件" Style="{StaticResource ShellButtonStyle}"
+                                                    <Button Grid.Column="4" Content="{loc:Tr Disk.LogicalVolume.ViewEvents}" Style="{StaticResource ShellButtonStyle}"
                                                             Click="OnViewDiskEventsClick" Margin="12,0,0,0" VerticalAlignment="Center"/>
                                                 </Grid>
                                             </Border>
@@ -2125,7 +2136,7 @@
                                     <TextBlock Text="{Binding PhysicalDiskEmptyStateText}" FontSize="14"
                                                Foreground="{DynamicResource MutedForegroundBrush}"
                                                HorizontalAlignment="Center" Margin="0,12,0,4"/>
-                                    <TextBlock Text="如长时间未检测到磁盘，请检查系统性能计数器服务是否运行" FontSize="11"
+                                    <TextBlock Text="{loc:Tr Overview.DiskEmpty.Hint}" FontSize="11"
                                                Foreground="{DynamicResource HintForegroundBrush}"
                                                HorizontalAlignment="Center" TextWrapping="Wrap" MaxWidth="400"
                                                TextAlignment="Center"/>
@@ -2149,36 +2160,36 @@
                         <!-- 标题 + 页签 + 磁盘筛选 -->
                         <StackPanel Grid.Row="0" Margin="0,0,0,12">
                             <StackPanel Orientation="Horizontal">
-                                <TextBlock Text="异常事件" Style="{StaticResource PageTitleStyle}"/>
-                                <TextBlock Text="查看、确认和处理磁盘及应用的异常读写活动" Margin="12,0,0,0" VerticalAlignment="Bottom" Style="{StaticResource PageSubtitleStyle}"/>
+                                <TextBlock Text="{loc:Tr AnomalyPage.Title}" Style="{StaticResource PageTitleStyle}"/>
+                                <TextBlock Text="{loc:Tr AnomalyPage.Subtitle}" Margin="12,0,0,0" VerticalAlignment="Bottom" Style="{StaticResource PageSubtitleStyle}"/>
                             </StackPanel>
                             <!-- 页签:WP7-R2(T8)统一为共享 SegmentPillStyle,选中态由 SelectedAnomalyTab 驱动 -->
                             <StackPanel Orientation="Horizontal" Margin="0,14,0,0">
-                                <RadioButton Tag="当前异常" GroupName="AnomalyTabs"
+                                <RadioButton Tag="Active" GroupName="AnomalyTabs"
                                              Style="{StaticResource SegmentPillStyle}" Padding="12,6" Margin="0,0,8,0"
-                                             IsChecked="{Binding SelectedAnomalyTab, Converter={StaticResource StringEqualsToBoolConverter}, ConverterParameter=当前异常, Mode=TwoWay}">
+                                             IsChecked="{Binding SelectedAnomalyTab, Converter={StaticResource StringEqualsToBoolConverter}, ConverterParameter=Active, Mode=TwoWay}">
                                     <StackPanel Orientation="Horizontal">
-                                        <TextBlock Text="当前异常" VerticalAlignment="Center"/>
+                                        <TextBlock Text="{loc:Tr AnomalyPage.Tab.Active}" VerticalAlignment="Center"/>
                                         <Border Margin="6,0,0,0" Padding="6,1" CornerRadius="8" Background="{DynamicResource AccentSoftBrush}" VerticalAlignment="Center">
                                             <TextBlock Text="{Binding ActiveTabCount}" FontSize="11" Foreground="{DynamicResource AccentBrush}"/>
                                         </Border>
                                     </StackPanel>
                                 </RadioButton>
-                                <RadioButton Tag="历史事件" GroupName="AnomalyTabs"
+                                <RadioButton Tag="History" GroupName="AnomalyTabs"
                                              Style="{StaticResource SegmentPillStyle}" Padding="12,6" Margin="0,0,8,0"
-                                             IsChecked="{Binding SelectedAnomalyTab, Converter={StaticResource StringEqualsToBoolConverter}, ConverterParameter=历史事件, Mode=TwoWay}">
+                                             IsChecked="{Binding SelectedAnomalyTab, Converter={StaticResource StringEqualsToBoolConverter}, ConverterParameter=History, Mode=TwoWay}">
                                     <StackPanel Orientation="Horizontal">
-                                        <TextBlock Text="历史事件" VerticalAlignment="Center"/>
+                                        <TextBlock Text="{loc:Tr AnomalyPage.Tab.History}" VerticalAlignment="Center"/>
                                         <Border Margin="6,0,0,0" Padding="6,1" CornerRadius="8" Background="{DynamicResource AccentSoftBrush}" VerticalAlignment="Center">
                                             <TextBlock Text="{Binding HistoryTabCount}" FontSize="11" Foreground="{DynamicResource AccentBrush}"/>
                                         </Border>
                                     </StackPanel>
                                 </RadioButton>
-                                <RadioButton Tag="已忽略" GroupName="AnomalyTabs"
+                                <RadioButton Tag="Ignored" GroupName="AnomalyTabs"
                                              Style="{StaticResource SegmentPillStyle}" Padding="12,6" Margin="0,0,8,0"
-                                             IsChecked="{Binding SelectedAnomalyTab, Converter={StaticResource StringEqualsToBoolConverter}, ConverterParameter=已忽略, Mode=TwoWay}">
+                                             IsChecked="{Binding SelectedAnomalyTab, Converter={StaticResource StringEqualsToBoolConverter}, ConverterParameter=Ignored, Mode=TwoWay}">
                                     <StackPanel Orientation="Horizontal">
-                                        <TextBlock Text="已忽略" VerticalAlignment="Center"/>
+                                        <TextBlock Text="{loc:Tr AnomalyPage.Tab.Ignored}" VerticalAlignment="Center"/>
                                         <Border Margin="6,0,0,0" Padding="6,1" CornerRadius="8" Background="{DynamicResource AccentSoftBrush}" VerticalAlignment="Center">
                                             <TextBlock Text="{Binding IgnoredTabCount}" FontSize="11" Foreground="{DynamicResource AccentBrush}"/>
                                         </Border>
@@ -2201,7 +2212,7 @@
                                             <controls:VectorIcon Data="{StaticResource IconAlertGeometry}" Width="14" Height="14" Foreground="{DynamicResource StatusActiveForegroundBrush}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                                         </Border>
                                         <StackPanel VerticalAlignment="Center">
-                                            <TextBlock Text="当前异常" FontSize="11" Foreground="{DynamicResource MutedForegroundBrush}"/>
+                                            <TextBlock Text="{loc:Tr AnomalyPage.Stat.Active}" FontSize="11" Foreground="{DynamicResource MutedForegroundBrush}"/>
                                             <TextBlock Text="{Binding StatsActiveCount}" FontSize="24" FontWeight="Normal" Foreground="{DynamicResource StatusActiveForegroundBrush}"/>
                                         </StackPanel>
                                     </StackPanel>
@@ -2213,7 +2224,7 @@
                                             <controls:VectorIcon Data="{StaticResource IconCalendarGeometry}" Width="14" Height="14" Foreground="{DynamicResource StatusAcknowledgedForegroundBrush}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                                         </Border>
                                         <StackPanel VerticalAlignment="Center">
-                                            <TextBlock Text="今日事件" FontSize="11" Foreground="{DynamicResource MutedForegroundBrush}"/>
+                                            <TextBlock Text="{loc:Tr AnomalyPage.Stat.Today}" FontSize="11" Foreground="{DynamicResource MutedForegroundBrush}"/>
                                             <TextBlock Text="{Binding StatsTodayCount}" FontSize="24" FontWeight="Normal" Foreground="{DynamicResource ForegroundBrush}"/>
                                         </StackPanel>
                                     </StackPanel>
@@ -2225,7 +2236,7 @@
                                             <controls:VectorIcon Data="{StaticResource IconCheckGeometry}" Width="14" Height="14" Foreground="{DynamicResource StatusRecoveredForegroundBrush}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                                         </Border>
                                         <StackPanel VerticalAlignment="Center">
-                                            <TextBlock Text="已恢复" FontSize="11" Foreground="{DynamicResource MutedForegroundBrush}"/>
+                                            <TextBlock Text="{loc:Tr AnomalyPage.Stat.Recovered}" FontSize="11" Foreground="{DynamicResource MutedForegroundBrush}"/>
                                             <TextBlock Text="{Binding StatsRecoveredCount}" FontSize="24" FontWeight="Normal" Foreground="{DynamicResource ForegroundBrush}"/>
                                         </StackPanel>
                                     </StackPanel>
@@ -2237,7 +2248,7 @@
                                             <controls:VectorIcon Data="{StaticResource IconInfoGeometry}" Width="14" Height="14" Foreground="{DynamicResource SeverityWarningForegroundBrush}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                                         </Border>
                                         <StackPanel VerticalAlignment="Center">
-                                            <TextBlock Text="未确认" FontSize="11" Foreground="{DynamicResource MutedForegroundBrush}"/>
+                                            <TextBlock Text="{loc:Tr AnomalyPage.Stat.Unacknowledged}" FontSize="11" Foreground="{DynamicResource MutedForegroundBrush}"/>
                                             <TextBlock Text="{Binding StatsUnacknowledgedCount}" FontSize="24" FontWeight="Normal" Foreground="{DynamicResource ForegroundBrush}"/>
                                         </StackPanel>
                                     </StackPanel>
@@ -2249,7 +2260,7 @@
                                             <controls:VectorIcon Data="{StaticResource IconEyeOffGeometry}" Width="14" Height="14" Foreground="{DynamicResource StatusIgnoredForegroundBrush}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                                         </Border>
                                         <StackPanel VerticalAlignment="Center">
-                                            <TextBlock Text="已忽略" FontSize="11" Foreground="{DynamicResource MutedForegroundBrush}"/>
+                                            <TextBlock Text="{loc:Tr AnomalyPage.Stat.Ignored}" FontSize="11" Foreground="{DynamicResource MutedForegroundBrush}"/>
                                             <TextBlock Text="{Binding StatsIgnoredCount}" FontSize="24" FontWeight="Normal" Foreground="{DynamicResource ForegroundBrush}"/>
                                         </StackPanel>
                                     </StackPanel>
@@ -2260,15 +2271,15 @@
                              折叠到"更多筛选"Expander 中,减少初始视觉过载。 -->
                         <Border Grid.Row="1" Background="{DynamicResource SurfaceBrush}" CornerRadius="6" Padding="12,8" Margin="0,0,0,12">
                             <WrapPanel>
-                                <TextBlock Text="磁盘" VerticalAlignment="Center" FontSize="12" Foreground="{DynamicResource MutedForegroundBrush}"/>
-                                <ComboBox ItemsSource="{Binding AnomalyDiskFilterOptions}" SelectedItem="{Binding AnomalyDiskFilter}" Margin="6,0,16,8" MinWidth="70" FontSize="12" VerticalAlignment="Center"/>
-                                <TextBlock Text="时间" VerticalAlignment="Center" FontSize="12" Foreground="{DynamicResource MutedForegroundBrush}"/>
-                                <ComboBox ItemsSource="{Binding AnomalyTimeFilterOptions}" SelectedItem="{Binding AnomalyTimeFilter}" Margin="6,0,16,8" MinWidth="90" FontSize="12" VerticalAlignment="Center"/>
-                                <TextBlock Text="对象" VerticalAlignment="Center" FontSize="12" Foreground="{DynamicResource MutedForegroundBrush}"/>
-                                <ComboBox ItemsSource="{Binding AnomalyObjectFilterOptions}" SelectedItem="{Binding AnomalyObjectFilter}" Margin="6,0,16,8" MinWidth="90" FontSize="12" VerticalAlignment="Center"/>
+                                <TextBlock Text="{loc:Tr Common.Disk}" VerticalAlignment="Center" FontSize="12" Foreground="{DynamicResource MutedForegroundBrush}"/>
+                                <ComboBox ItemsSource="{Binding AnomalyDiskFilterOptions}" DisplayMemberPath="Label" SelectedValuePath="Key" SelectedValue="{Binding AnomalyDiskFilter}" Margin="6,0,16,8" MinWidth="70" FontSize="12" VerticalAlignment="Center"/>
+                                <TextBlock Text="{loc:Tr Anomaly.Filter.Time}" VerticalAlignment="Center" FontSize="12" Foreground="{DynamicResource MutedForegroundBrush}"/>
+                                <ComboBox ItemsSource="{Binding AnomalyTimeFilterOptions}" DisplayMemberPath="Label" SelectedValuePath="Key" SelectedValue="{Binding AnomalyTimeFilter}" Margin="6,0,16,8" MinWidth="90" FontSize="12" VerticalAlignment="Center"/>
+                                <TextBlock Text="{loc:Tr Anomaly.Filter.Object}" VerticalAlignment="Center" FontSize="12" Foreground="{DynamicResource MutedForegroundBrush}"/>
+                                <ComboBox ItemsSource="{Binding AnomalyObjectFilterOptions}" DisplayMemberPath="Label" SelectedValuePath="Key" SelectedValue="{Binding AnomalyObjectFilter}" Margin="6,0,16,8" MinWidth="90" FontSize="12" VerticalAlignment="Center"/>
                                 <!-- 高级筛选折叠到"更多筛选"ToggleButton+Popup,避免 Expander 展开挤压筛选栏导致换行跳动 -->
                                 <ToggleButton x:Name="MoreFiltersToggle"
-                                              Content="更多筛选"
+                                              Content="{loc:Tr Anomaly.Filter.More}"
                                               Margin="0,0,8,8"
                                               Padding="10,4"
                                               FontSize="12"
@@ -2292,20 +2303,20 @@
                                             <DropShadowEffect BlurRadius="10" ShadowDepth="2" Opacity="0.18" Color="{DynamicResource CardShadowColor}"/>
                                         </Border.Effect>
                                         <StackPanel Orientation="Horizontal">
-                                            <TextBlock Text="方向" VerticalAlignment="Center" FontSize="12" Foreground="{DynamicResource MutedForegroundBrush}"/>
-                                            <ComboBox ItemsSource="{Binding AnomalyDirectionFilterOptions}" SelectedItem="{Binding AnomalyDirectionFilter}" Margin="6,0,16,0" MinWidth="70" FontSize="12" VerticalAlignment="Center"/>
-                                            <TextBlock Text="状态" VerticalAlignment="Center" FontSize="12" Foreground="{DynamicResource MutedForegroundBrush}"/>
-                                            <ComboBox ItemsSource="{Binding AnomalyStatusFilterOptions}" SelectedItem="{Binding AnomalyStatusFilter}" Margin="6,0,16,0" MinWidth="80" FontSize="12" VerticalAlignment="Center"/>
-                                            <TextBlock Text="类型" VerticalAlignment="Center" FontSize="12" Foreground="{DynamicResource MutedForegroundBrush}"/>
-                                            <ComboBox ItemsSource="{Binding AnomalyTypeFilterOptions}" SelectedItem="{Binding AnomalyTypeFilter}" Margin="6,0,0,0" MinWidth="70" FontSize="12" VerticalAlignment="Center"/>
+                                            <TextBlock Text="{loc:Tr Anomaly.Filter.Direction}" VerticalAlignment="Center" FontSize="12" Foreground="{DynamicResource MutedForegroundBrush}"/>
+                                            <ComboBox ItemsSource="{Binding AnomalyDirectionFilterOptions}" DisplayMemberPath="Label" SelectedValuePath="Key" SelectedValue="{Binding AnomalyDirectionFilter}" Margin="6,0,16,0" MinWidth="70" FontSize="12" VerticalAlignment="Center"/>
+                                            <TextBlock Text="{loc:Tr Anomaly.Filter.Status}" VerticalAlignment="Center" FontSize="12" Foreground="{DynamicResource MutedForegroundBrush}"/>
+                                            <ComboBox ItemsSource="{Binding AnomalyStatusFilterOptions}" DisplayMemberPath="Label" SelectedValuePath="Key" SelectedValue="{Binding AnomalyStatusFilter}" Margin="6,0,16,0" MinWidth="80" FontSize="12" VerticalAlignment="Center"/>
+                                            <TextBlock Text="{loc:Tr Common.Type}" VerticalAlignment="Center" FontSize="12" Foreground="{DynamicResource MutedForegroundBrush}"/>
+                                            <ComboBox ItemsSource="{Binding AnomalyTypeFilterOptions}" DisplayMemberPath="Label" SelectedValuePath="Key" SelectedValue="{Binding AnomalyTypeFilter}" Margin="6,0,0,0" MinWidth="70" FontSize="12" VerticalAlignment="Center"/>
                                         </StackPanel>
                                     </Border>
                                 </Popup>
                                 <Border Width="1" Height="20" Background="{DynamicResource DividerBrush}" Margin="0,0,16,8" VerticalAlignment="Center"/>
                                 <Grid MinWidth="180" Margin="0,0,16,8" VerticalAlignment="Center">
                                     <controls:VectorIcon Data="{StaticResource IconSearchGeometry}" Width="12" Height="12" Foreground="{DynamicResource MutedForegroundBrush}" VerticalAlignment="Center" HorizontalAlignment="Left" Margin="8,0,0,0"/>
-                                    <TextBox x:Name="AnomalySearchBox" Text="{Binding AnomalySearchText, UpdateSourceTrigger=PropertyChanged, Delay=300}" Padding="26,3,6,3" FontSize="12" MinHeight="24" VerticalContentAlignment="Center" AutomationProperties.Name="搜索应用或磁盘名" ToolTip="搜索应用或磁盘名"/>
-                                    <TextBlock Text="搜索应用或磁盘名" FontSize="12" Foreground="{DynamicResource HintForegroundBrush}"
+                                    <TextBox x:Name="AnomalySearchBox" Text="{Binding AnomalySearchText, UpdateSourceTrigger=PropertyChanged, Delay=300}" Padding="26,3,6,3" FontSize="12" MinHeight="24" VerticalContentAlignment="Center" AutomationProperties.Name="{loc:Tr Anomaly.Search.Placeholder}" ToolTip="{loc:Tr Anomaly.Search.Placeholder}"/>
+                                    <TextBlock Text="{loc:Tr Anomaly.Search.Placeholder}" FontSize="12" Foreground="{DynamicResource HintForegroundBrush}"
                                                VerticalAlignment="Center" HorizontalAlignment="Left" Margin="26,0,0,0" IsHitTestVisible="False">
                                         <TextBlock.Style>
                                             <Style TargetType="TextBlock">
@@ -2320,8 +2331,8 @@
                                     </TextBlock>
                                 </Grid>
                                 <!-- WP6-P2: 清除筛选加 ToolTip 说明后果/可撤销 -->
-                                <Button Content="清除筛选" Command="{Binding ClearAnomalyFiltersCommand}" Margin="0,0,8,8" Padding="10,4" FontSize="12" Style="{StaticResource ShellButtonStyle}" VerticalAlignment="Center" ToolTip="重置所有筛选条件为默认值(可重新设置)"/>
-                                <Button Content="导出事件" Click="OnExportAnomalyEventsClick" Margin="0,0,0,8" Padding="10,4" FontSize="12" Style="{StaticResource ShellButtonStyle}" VerticalAlignment="Center" ToolTip="将当前筛选后的事件导出为 CSV 文件"/>
+                                <Button Content="{loc:Tr Anomaly.Filter.Clear}" Command="{Binding ClearAnomalyFiltersCommand}" Margin="0,0,8,8" Padding="10,4" FontSize="12" Style="{StaticResource ShellButtonStyle}" VerticalAlignment="Center" ToolTip="{loc:Tr Anomaly.Filter.ClearTooltip}"/>
+                                <Button Content="{loc:Tr Anomaly.Export.Button}" Click="OnExportAnomalyEventsClick" Margin="0,0,0,8" Padding="10,4" FontSize="12" Style="{StaticResource ShellButtonStyle}" VerticalAlignment="Center" ToolTip="{loc:Tr Anomaly.Export.ButtonTooltip}"/>
                             </WrapPanel>
                         </Border>
                         <!-- 表格 + 右侧详情抽屉 -->
@@ -2365,13 +2376,13 @@
                                             <ColumnDefinition Width="*" MinWidth="90" SharedSizeGroup="AECol5"/>
                                             <ColumnDefinition Width="Auto" SharedSizeGroup="AECol6"/>
                                         </Grid.ColumnDefinitions>
-                                        <TextBlock Text="时间" Style="{StaticResource DataListMetaTextStyle}" TextAlignment="Center"/>
-                                        <TextBlock Grid.Column="1" Text="事件对象" Style="{StaticResource DataListMetaTextStyle}" TextAlignment="Center"/>
-                                        <TextBlock Grid.Column="2" Text="异常类型" Style="{StaticResource DataListMetaTextStyle}" TextAlignment="Center"/>
-                                        <TextBlock Grid.Column="3" Text="关键指标" Style="{StaticResource DataListMetaTextStyle}" TextAlignment="Center"/>
-                                        <TextBlock Grid.Column="4" Text="状态" Style="{StaticResource DataListMetaTextStyle}" TextAlignment="Center"/>
-                                        <TextBlock Grid.Column="5" Text="关联应用" Style="{StaticResource DataListMetaTextStyle}" TextAlignment="Center"/>
-                                        <TextBlock Grid.Column="6" Text="操作" Style="{StaticResource DataListMetaTextStyle}" TextAlignment="Center"/>
+                                        <TextBlock Text="{loc:Tr Anomaly.Column.Time}" Style="{StaticResource DataListMetaTextStyle}" TextAlignment="Center"/>
+                                        <TextBlock Grid.Column="1" Text="{loc:Tr Anomaly.Column.Object}" Style="{StaticResource DataListMetaTextStyle}" TextAlignment="Center"/>
+                                        <TextBlock Grid.Column="2" Text="{loc:Tr Anomaly.Column.Type}" Style="{StaticResource DataListMetaTextStyle}" TextAlignment="Center"/>
+                                        <TextBlock Grid.Column="3" Text="{loc:Tr Anomaly.Column.Metrics}" Style="{StaticResource DataListMetaTextStyle}" TextAlignment="Center"/>
+                                        <TextBlock Grid.Column="4" Text="{loc:Tr Anomaly.Column.Status}" Style="{StaticResource DataListMetaTextStyle}" TextAlignment="Center"/>
+                                        <TextBlock Grid.Column="5" Text="{loc:Tr Anomaly.Column.Apps}" Style="{StaticResource DataListMetaTextStyle}" TextAlignment="Center"/>
+                                        <TextBlock Grid.Column="6" Text="{loc:Tr Anomaly.Column.Action}" Style="{StaticResource DataListMetaTextStyle}" TextAlignment="Center"/>
                                     </Grid>
                                 </Border>
                             </StackPanel>
@@ -2479,10 +2490,10 @@
                                                                 <Style TargetType="TextBlock" BasedOn="{StaticResource DataListMetaTextStyle}">
                                                                     <Setter Property="Foreground" Value="{DynamicResource MutedForegroundBrush}"/>
                                                                     <Style.Triggers>
-                                                                        <DataTrigger Binding="{Binding DirectionText}" Value="写入">
+                                                                        <DataTrigger Binding="{Binding Direction}" Value="{x:Static anomaly:AnomalyDirection.Write}">
                                                                             <Setter Property="Foreground" Value="{DynamicResource WriteMetricBrush}"/>
                                                                         </DataTrigger>
-                                                                        <DataTrigger Binding="{Binding DirectionText}" Value="读取">
+                                                                        <DataTrigger Binding="{Binding Direction}" Value="{x:Static anomaly:AnomalyDirection.Read}">
                                                                             <Setter Property="Foreground" Value="{DynamicResource ReadMetricBrush}"/>
                                                                         </DataTrigger>
                                                                     </Style.Triggers>
@@ -2493,17 +2504,17 @@
                                                     <!-- 关键指标:峰值/持续/累计(左对齐+等宽字体+前缀固定宽度) -->
                                                     <StackPanel Grid.Column="3" VerticalAlignment="Center" HorizontalAlignment="Center">
                                                         <DockPanel>
-                                                            <TextBlock Text="峰值" FontSize="11" Foreground="{DynamicResource MutedForegroundBrush}" DockPanel.Dock="Left" Width="32"/>
+                                                            <TextBlock Text="{loc:Tr Anomaly.Row.Peak}" FontSize="11" Foreground="{DynamicResource MutedForegroundBrush}" DockPanel.Dock="Left" Width="32"/>
                                                             <TextBlock Text="{Binding PeakSourceText}" FontSize="10" Margin="0,0,4,0"
                                                                        Foreground="{DynamicResource HintForegroundBrush}" VerticalAlignment="Center"/>
                                                             <TextBlock Text="{Binding PeakText}" Style="{StaticResource DataListBodyTextStyle}" TextAlignment="Left" FontFamily="Consolas"/>
                                                         </DockPanel>
                                                         <DockPanel Margin="0,1,0,0">
-                                                            <TextBlock Text="持续" FontSize="11" Foreground="{DynamicResource MutedForegroundBrush}" DockPanel.Dock="Left" Width="32"/>
+                                                            <TextBlock Text="{loc:Tr Anomaly.Row.Duration}" FontSize="11" Foreground="{DynamicResource MutedForegroundBrush}" DockPanel.Dock="Left" Width="32"/>
                                                             <TextBlock Text="{Binding DurationText}" Style="{StaticResource DataListBodyTextStyle}" TextAlignment="Left" FontFamily="Consolas"/>
                                                         </DockPanel>
                                                         <DockPanel Margin="0,1,0,0">
-                                                            <TextBlock Text="累计" FontSize="11" Foreground="{DynamicResource MutedForegroundBrush}" DockPanel.Dock="Left" Width="32"/>
+                                                            <TextBlock Text="{loc:Tr Anomaly.Row.Total}" FontSize="11" Foreground="{DynamicResource MutedForegroundBrush}" DockPanel.Dock="Left" Width="32"/>
                                                             <TextBlock Text="{Binding TotalDataText}" Style="{StaticResource DataListBodyTextStyle}" TextAlignment="Left" FontFamily="Consolas"/>
                                                         </DockPanel>
                                                     </StackPanel>
@@ -2580,7 +2591,7 @@
                                                     <Button Grid.Column="6" Tag="{Binding}" Click="OnActionMenuButtonClick" HorizontalAlignment="Center" VerticalAlignment="Center">
                                                         <Button.Style>
                                                             <Style TargetType="Button" BasedOn="{StaticResource ShellButtonStyle}">
-                                                                <Setter Property="Content" Value="查看详情"/>
+                                                                <Setter Property="Content" Value="{loc:Tr Anomaly.Row.ViewDetail}"/>
                                                                 <Setter Property="Padding" Value="4,2"/>
                                                                 <Setter Property="FontSize" Value="11"/>
                                                                 <Setter Property="Background" Value="Transparent"/>
@@ -2588,7 +2599,7 @@
                                                                 <Setter Property="Foreground" Value="{DynamicResource AccentBrush}"/>
                                                                 <Style.Triggers>
                                                                     <DataTrigger Binding="{Binding Status}" Value="Active">
-                                                                        <Setter Property="Content" Value="处理"/>
+                                                                        <Setter Property="Content" Value="{loc:Tr Anomaly.Row.Handle}"/>
                                                                         <Setter Property="Padding" Value="10,4"/>
                                                                         <Setter Property="Background" Value="{DynamicResource AccentBrush}"/>
                                                                         <Setter Property="Foreground" Value="{DynamicResource PrimaryButtonForegroundBrush}"/>
@@ -2608,20 +2619,20 @@
                                                         </Button.Style>
                                                         <Button.ContextMenu>
                                                             <ContextMenu>
-                                                                <MenuItem Header="确认此事件"
-                                                                          ToolTip="标记此事件为已知,不再在当前异常中显示。可在历史事件页签中查看。"
+                                                                <MenuItem Header="{loc:Tr Anomaly.Menu.Acknowledge}"
+                                                                          ToolTip="{loc:Tr Anomaly.Menu.AcknowledgeTooltip}"
                                                                           Command="{Binding Source={x:Reference RootWindow}, Path=DataContext.AcknowledgeAnomalyCommand}"
                                                                           CommandParameter="{Binding PlacementTarget.Tag, RelativeSource={RelativeSource AncestorType=ContextMenu}}"/>
-                                                                <MenuItem Header="本次忽略"
-                                                                          ToolTip="忽略当前这次异常过程；恢复正常后若再次偏高仍会提醒。"
+                                                                <MenuItem Header="{loc:Tr Anomaly.Menu.IgnoreOnce}"
+                                                                          ToolTip="{loc:Tr Anomaly.Menu.IgnoreOnceTooltip}"
                                                                           Command="{Binding Source={x:Reference RootWindow}, Path=DataContext.IgnoreAnomalyOnceCommand}"
                                                                           CommandParameter="{Binding PlacementTarget.Tag, RelativeSource={RelativeSource AncestorType=ContextMenu}}"/>
-                                                                <MenuItem Header="暂停此类提醒 1 小时"
-                                                                          ToolTip="1 小时内不再提示同类型事件。可在设置 &gt; 通知中提前撤销。"
+                                                                <MenuItem Header="{loc:Tr Anomaly.Menu.Snooze1h}"
+                                                                          ToolTip="{loc:Tr Anomaly.Menu.Snooze1hTooltip}"
                                                                           Command="{Binding Source={x:Reference RootWindow}, Path=DataContext.SnoozeAnomalyCommand}"
                                                                           CommandParameter="{Binding PlacementTarget.Tag, RelativeSource={RelativeSource AncestorType=ContextMenu}}"/>
-                                                                <MenuItem Header="信任关联应用"
-                                                                          ToolTip="永久信任该应用的此类读写行为。可在设置 &gt; 通知中撤销。"
+                                                                <MenuItem Header="{loc:Tr Anomaly.Menu.Trust}"
+                                                                          ToolTip="{loc:Tr Anomaly.Menu.TrustTooltip}"
                                                                           IsEnabled="{Binding HasSuspectedProcesses}"
                                                                           Command="{Binding Source={x:Reference RootWindow}, Path=DataContext.TrustAnomalyApplicationCommand}"
                                                                           CommandParameter="{Binding PlacementTarget.Tag, RelativeSource={RelativeSource AncestorType=ContextMenu}}"/>
@@ -2654,13 +2665,13 @@
                             <Style TargetType="{x:Type controls:VectorIcon}" BasedOn="{StaticResource {x:Type controls:VectorIcon}}">
                                 <Setter Property="Data" Value="{StaticResource IconHistoryGeometry}"/>
                                 <Style.Triggers>
-                                    <DataTrigger Binding="{Binding SelectedAnomalyTab}" Value="当前异常">
+                                    <DataTrigger Binding="{Binding SelectedAnomalyTab}" Value="Active">
                                         <Setter Property="Data" Value="{StaticResource IconActivityGeometry}"/>
                                     </DataTrigger>
-                                    <DataTrigger Binding="{Binding SelectedAnomalyTab}" Value="历史事件">
+                                    <DataTrigger Binding="{Binding SelectedAnomalyTab}" Value="History">
                                         <Setter Property="Data" Value="{StaticResource IconHistoryGeometry}"/>
                                     </DataTrigger>
-                                    <DataTrigger Binding="{Binding SelectedAnomalyTab}" Value="已忽略">
+                                    <DataTrigger Binding="{Binding SelectedAnomalyTab}" Value="Ignored">
                                         <Setter Property="Data" Value="{StaticResource IconEyeOffGeometry}"/>
                                     </DataTrigger>
                                 </Style.Triggers>
@@ -2671,16 +2682,16 @@
                                HorizontalAlignment="Center">
                         <TextBlock.Style>
                             <Style TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}">
-                                <Setter Property="Text" Value="暂无事件"/>
+                                <Setter Property="Text" Value="{loc:Tr Anomaly.Empty.Title.Default}"/>
                                 <Style.Triggers>
-                                    <DataTrigger Binding="{Binding SelectedAnomalyTab}" Value="当前异常">
-                                        <Setter Property="Text" Value="当前没有进行中的异常"/>
+                                    <DataTrigger Binding="{Binding SelectedAnomalyTab}" Value="Active">
+                                        <Setter Property="Text" Value="{loc:Tr Anomaly.Empty.Title.Active}"/>
                                     </DataTrigger>
-                                    <DataTrigger Binding="{Binding SelectedAnomalyTab}" Value="历史事件">
-                                        <Setter Property="Text" Value="暂无历史事件"/>
+                                    <DataTrigger Binding="{Binding SelectedAnomalyTab}" Value="History">
+                                        <Setter Property="Text" Value="{loc:Tr Anomaly.Empty.Title.History}"/>
                                     </DataTrigger>
-                                    <DataTrigger Binding="{Binding SelectedAnomalyTab}" Value="已忽略">
-                                        <Setter Property="Text" Value="暂无已忽略的事件"/>
+                                    <DataTrigger Binding="{Binding SelectedAnomalyTab}" Value="Ignored">
+                                        <Setter Property="Text" Value="{loc:Tr Anomaly.Empty.Title.Ignored}"/>
                                     </DataTrigger>
                                 </Style.Triggers>
                             </Style>
@@ -2691,16 +2702,16 @@
                                TextWrapping="Wrap" TextAlignment="Center" FontSize="13">
                         <TextBlock.Style>
                             <Style TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}">
-                                <Setter Property="Text" Value="调整筛选条件后可查看更多事件。"/>
+                                <Setter Property="Text" Value="{loc:Tr Anomaly.Empty.Body.Default}"/>
                                 <Style.Triggers>
-                                    <DataTrigger Binding="{Binding SelectedAnomalyTab}" Value="当前异常">
-                                        <Setter Property="Text" Value="所有磁盘读写正常。出现持续偏高、短时大量或低速长时间读写时,异常会在此实时显示。"/>
+                                    <DataTrigger Binding="{Binding SelectedAnomalyTab}" Value="Active">
+                                        <Setter Property="Text" Value="{loc:Tr Anomaly.Empty.Body.Active}"/>
                                     </DataTrigger>
-                                    <DataTrigger Binding="{Binding SelectedAnomalyTab}" Value="历史事件">
-                                        <Setter Property="Text" Value="已恢复或已确认的异常事件会出现在此,便于回溯排查。"/>
+                                    <DataTrigger Binding="{Binding SelectedAnomalyTab}" Value="History">
+                                        <Setter Property="Text" Value="{loc:Tr Anomaly.Empty.Body.History}"/>
                                     </DataTrigger>
-                                    <DataTrigger Binding="{Binding SelectedAnomalyTab}" Value="已忽略">
-                                        <Setter Property="Text" Value="被忽略或信任的异常事件会出现在此,不再产生提醒。"/>
+                                    <DataTrigger Binding="{Binding SelectedAnomalyTab}" Value="Ignored">
+                                        <Setter Property="Text" Value="{loc:Tr Anomaly.Empty.Body.Ignored}"/>
                                     </DataTrigger>
                                 </Style.Triggers>
                             </Style>
@@ -2730,10 +2741,10 @@
                                             <Button DockPanel.Dock="Right" Click="OnCloseAnomalyDetailDrawerClick"
                                                     Width="24" Height="24" Padding="0" Cursor="Hand"
                                                     Style="{StaticResource ShellButtonStyle}"
-                                                    AutomationProperties.Name="关闭事件详情" ToolTip="关闭事件详情">
+                                                    AutomationProperties.Name="{loc:Tr Anomaly.Detail.Close}" ToolTip="{loc:Tr Anomaly.Detail.Close}">
                                                 <controls:VectorIcon Data="{StaticResource IconCloseGeometry}" Width="12" Height="12"/>
                                             </Button>
-                                            <TextBlock Text="事件详情" FontSize="14" FontWeight="Normal" VerticalAlignment="Center"/>
+                                            <TextBlock Text="{loc:Tr Anomaly.Detail.Title}" FontSize="14" FontWeight="Normal" VerticalAlignment="Center"/>
                                         </DockPanel>
                                     </Border>
                                     <!-- 抽屉内容 -->
@@ -2772,41 +2783,41 @@
                                                 </Border>
                                             </StackPanel>
                                             <!-- 时间信息 -->
-                                            <TextBlock Text="时间信息" FontSize="12" FontWeight="Normal" Foreground="{DynamicResource MutedForegroundBrush}" Margin="0,0,0,8"/>
+                                            <TextBlock Text="{loc:Tr Anomaly.Detail.TimeInfo}" FontSize="12" FontWeight="Normal" Foreground="{DynamicResource MutedForegroundBrush}" Margin="0,0,0,8"/>
                                             <Border Background="{DynamicResource SurfaceBrush}" CornerRadius="4" Padding="10,8" Margin="0,0,0,16">
                                                 <StackPanel>
                                                     <DockPanel Margin="0,0,0,6">
-                                                        <TextBlock Text="发生时间" FontSize="12" Foreground="{DynamicResource MutedForegroundBrush}" DockPanel.Dock="Left"/>
+                                                        <TextBlock Text="{loc:Tr Anomaly.Detail.StartedAt}" FontSize="12" Foreground="{DynamicResource MutedForegroundBrush}" DockPanel.Dock="Left"/>
                                                         <TextBlock Text="{Binding StartedAtText}" FontSize="12" TextAlignment="Right"/>
                                                     </DockPanel>
                                                     <DockPanel Margin="0,0,0,6">
-                                                        <TextBlock Text="恢复时间" FontSize="12" Foreground="{DynamicResource MutedForegroundBrush}" DockPanel.Dock="Left"/>
+                                                        <TextBlock Text="{loc:Tr Anomaly.Detail.EndedAt}" FontSize="12" Foreground="{DynamicResource MutedForegroundBrush}" DockPanel.Dock="Left"/>
                                                         <TextBlock Text="{Binding EndedAtText}" FontSize="12" TextAlignment="Right"/>
                                                     </DockPanel>
                                                     <DockPanel>
-                                                        <TextBlock Text="持续时间" FontSize="12" Foreground="{DynamicResource MutedForegroundBrush}" DockPanel.Dock="Left"/>
+                                                        <TextBlock Text="{loc:Tr Anomaly.Detail.Duration}" FontSize="12" Foreground="{DynamicResource MutedForegroundBrush}" DockPanel.Dock="Left"/>
                                                         <TextBlock Text="{Binding DurationText}" FontSize="12" TextAlignment="Right" FontFamily="Consolas"/>
                                                     </DockPanel>
                                                 </StackPanel>
                                             </Border>
                                             <!-- 关键指标 -->
-                                            <TextBlock Text="关键指标" FontSize="12" FontWeight="Normal" Foreground="{DynamicResource MutedForegroundBrush}" Margin="0,0,0,8"/>
+                                            <TextBlock Text="{loc:Tr Anomaly.Detail.Metrics}" FontSize="12" FontWeight="Normal" Foreground="{DynamicResource MutedForegroundBrush}" Margin="0,0,0,8"/>
                                             <Border Background="{DynamicResource SurfaceBrush}" CornerRadius="4" Padding="10,8" Margin="0,0,0,16">
                                                 <StackPanel>
                                                     <DockPanel Margin="0,0,0,6">
-                                                        <TextBlock Text="异常类型" FontSize="12" Foreground="{DynamicResource MutedForegroundBrush}" DockPanel.Dock="Left"/>
+                                                        <TextBlock Text="{loc:Tr Anomaly.Detail.Type}" FontSize="12" Foreground="{DynamicResource MutedForegroundBrush}" DockPanel.Dock="Left"/>
                                                         <TextBlock Text="{Binding TypeText}" FontSize="12" TextAlignment="Right"/>
                                                     </DockPanel>
                                                     <DockPanel Margin="0,0,0,6">
-                                                        <TextBlock Text="方向" FontSize="12" Foreground="{DynamicResource MutedForegroundBrush}" DockPanel.Dock="Left"/>
+                                                        <TextBlock Text="{loc:Tr Anomaly.Detail.Direction}" FontSize="12" Foreground="{DynamicResource MutedForegroundBrush}" DockPanel.Dock="Left"/>
                                                         <TextBlock Text="{Binding DirectionText}" FontSize="12" TextAlignment="Right"/>
                                                     </DockPanel>
                                                     <DockPanel Margin="0,0,0,6">
-                                                        <TextBlock Text="严重程度" FontSize="12" Foreground="{DynamicResource MutedForegroundBrush}" DockPanel.Dock="Left"/>
+                                                        <TextBlock Text="{loc:Tr Anomaly.Detail.Severity}" FontSize="12" Foreground="{DynamicResource MutedForegroundBrush}" DockPanel.Dock="Left"/>
                                                         <TextBlock Text="{Binding SeverityText}" FontSize="12" TextAlignment="Right"/>
                                                     </DockPanel>
                                                     <DockPanel Margin="0,0,0,6">
-                                                        <TextBlock Text="峰值速度" FontSize="12" Foreground="{DynamicResource MutedForegroundBrush}" DockPanel.Dock="Left"/>
+                                                        <TextBlock Text="{loc:Tr Anomaly.Detail.PeakSpeed}" FontSize="12" Foreground="{DynamicResource MutedForegroundBrush}" DockPanel.Dock="Left"/>
                                                         <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
                                                             <TextBlock Text="{Binding PeakSourceText}" FontSize="11" Margin="0,0,6,0"
                                                                        Foreground="{DynamicResource HintForegroundBrush}" VerticalAlignment="Center"/>
@@ -2814,17 +2825,17 @@
                                                         </StackPanel>
                                                     </DockPanel>
                                                     <DockPanel Margin="0,0,0,6">
-                                                        <TextBlock Text="累计读取" FontSize="12" Foreground="{DynamicResource MutedForegroundBrush}" DockPanel.Dock="Left"/>
+                                                        <TextBlock Text="{loc:Tr Anomaly.Detail.TotalRead}" FontSize="12" Foreground="{DynamicResource MutedForegroundBrush}" DockPanel.Dock="Left"/>
                                                         <TextBlock Text="{Binding ReadText}" FontSize="12" TextAlignment="Right" FontFamily="Consolas"/>
                                                     </DockPanel>
                                                     <DockPanel>
-                                                        <TextBlock Text="累计写入" FontSize="12" Foreground="{DynamicResource MutedForegroundBrush}" DockPanel.Dock="Left"/>
+                                                        <TextBlock Text="{loc:Tr Anomaly.Detail.TotalWrite}" FontSize="12" Foreground="{DynamicResource MutedForegroundBrush}" DockPanel.Dock="Left"/>
                                                         <TextBlock Text="{Binding WriteText}" FontSize="12" TextAlignment="Right" FontFamily="Consolas"/>
                                                     </DockPanel>
                                                 </StackPanel>
                                             </Border>
                                             <!-- 关联应用 -->
-                                            <TextBlock Text="关联应用" FontSize="12" FontWeight="Normal" Foreground="{DynamicResource MutedForegroundBrush}" Margin="0,0,0,8"/>
+                                            <TextBlock Text="{loc:Tr Anomaly.Detail.Apps}" FontSize="12" FontWeight="Normal" Foreground="{DynamicResource MutedForegroundBrush}" Margin="0,0,0,8"/>
                                             <Border Background="{DynamicResource SurfaceBrush}" CornerRadius="4" Padding="10,8" Margin="0,0,0,16">
                                                 <StackPanel>
                                                 <ItemsControl ItemsSource="{Binding SuspectedProcesses}">
@@ -2837,7 +2848,7 @@
                                                         </DataTemplate>
                                                     </ItemsControl.ItemTemplate>
                                                 </ItemsControl>
-                                                <TextBlock Text="暂无关联应用" FontSize="12" Foreground="{DynamicResource MutedForegroundBrush}">
+                                                <TextBlock Text="{loc:Tr Anomaly.Suspect.NoRelatedApps}" FontSize="12" Foreground="{DynamicResource MutedForegroundBrush}">
                                                     <TextBlock.Style>
                                                         <Style TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}">
                                                             <Setter Property="Visibility" Value="Collapsed"/>
@@ -2852,7 +2863,7 @@
                                                 </StackPanel>
                                             </Border>
                                             <!-- 处理记录 -->
-                                            <TextBlock Text="处理记录" FontSize="12" FontWeight="Normal" Foreground="{DynamicResource MutedForegroundBrush}" Margin="0,0,0,8"/>
+                                            <TextBlock Text="{loc:Tr Anomaly.Detail.UserActions}" FontSize="12" FontWeight="Normal" Foreground="{DynamicResource MutedForegroundBrush}" Margin="0,0,0,8"/>
                                             <Border Background="{DynamicResource SurfaceBrush}" CornerRadius="4" Padding="10,8">
                                                 <TextBlock Text="{Binding UserActionText}" FontSize="12" Foreground="{DynamicResource MutedForegroundBrush}"/>
                                             </Border>

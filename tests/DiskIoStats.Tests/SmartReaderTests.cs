@@ -250,7 +250,7 @@ public class SmartReaderTests
     /// SRB_IO_CONTROL(ntddscsi.h)= Signature[8] + Timeout + Length + Control + ReturnCode +
     /// AdapterStatus + Reserved[16] = 92 字节,载荷从 92 起。旧实现把头当成 28 字节、
     /// 长度写在 offset 0(Signature 头 4 字节)、"SCSIDISK" 写在 offset 4(覆盖 Timeout),
-    /// 整个信封错位 4 字节。按头定义锁定字节位置。
+    /// 整个信封错位 4 字节。本机控制器不支持该 IOCTL(1306),故只按头定义锁定字节位置。
     /// </summary>
     [TestMethod]
     public void BuildScsiMiniportSmartRequest_UsesScsiDiskEnvelope()
@@ -446,29 +446,35 @@ public class SmartReaderTests
     }
 
     /// <summary>
-    /// 合成记录的低位字节非零，用于识别从 +6 开始读取 raw 的偏移错误。
-    /// 附带 ID 193 记录以覆盖解析器忽略其他属性的路径。
+    /// 回归(真机取证):raw 计数曾被读在 attribute 的 +6..+11,等价于把整条计数右移一个字节。
+    /// 下列 12 字节记录逐字节取自本机实盘 dump(ATA PASS-THROUGH + 生产 taskfile 返回的 512 字节页):
+    ///   Hitachi HTS545050  id 9   通电小时 6919(旧读法得 27)
+    ///   LITEON CV1-8B256   id 241 Total LBAs Written 348174(旧读法得 1360)
+    ///   LITEON CV1-8B256   id 242 Total LBAs Read    628347(旧读法得 2454)
+    /// 另放一条 id 193(Hitachi Load Cycle 279028)证明未被识别的 ID 不会串到别的计数上。
+    /// 偏移再错一位,这几个断言就会同时失败。
     /// </summary>
     [TestMethod]
-    public void ParseSataSmart_SyntheticRecords_PinAttributeByteOffsets()
+    public void ParseSataSmart_RealDriveRecords_PinAttributeByteOffsets()
     {
         var buf = new byte[512];
-        WriteHex(buf, 2 + 0 * 12, "09 32 00 64 64 34 12 00 00 00 00 00");
-        WriteHex(buf, 2 + 1 * 12, "F1 03 00 64 64 56 34 12 00 00 00 00");
-        WriteHex(buf, 2 + 2 * 12, "F2 03 00 64 64 78 56 34 00 00 00 00");
-        WriteHex(buf, 2 + 3 * 12, "C1 32 00 64 64 9A 78 56 00 00 00 00");
+        WriteHex(buf, 2 + 0 * 12, "09 32 00 55 55 07 1B 00 00 00 00 00");
+        WriteHex(buf, 2 + 1 * 12, "F1 03 00 64 64 0E 50 05 00 00 00 00");
+        WriteHex(buf, 2 + 2 * 12, "F2 03 00 64 64 7B 96 09 00 00 00 00");
+        WriteHex(buf, 2 + 3 * 12, "C1 32 00 49 49 F4 41 04 00 00 00 00");
 
         var reading = SmartReader.ParseSataSmartAttributes(SataDisk(), buf, 0, 512);
 
-        Assert.AreEqual(0x1234, reading.PowerOnHours);
-        Assert.AreEqual(0x123456L, reading.TotalLbaWritten);
-        Assert.AreEqual(0x345678L, reading.TotalLbaRead);
+        Assert.AreEqual(6919, reading.PowerOnHours, "ID 9 raw 在 +5..+10,不是 +6..+11");
+        Assert.AreEqual(348174L, reading.TotalLbaWritten, "ID 241 raw = 0x05500E");
+        Assert.AreEqual(628347L, reading.TotalLbaRead, "ID 242 raw = 0x09967B");
     }
 
     [TestMethod]
     public void ParseSataSmart_EmptyAttributeTable_ReportsFailure()
     {
-        // 控制器未透传 SMART 属性时可能返回空页。
+        // 控制器不透传 SMART 时可能回一页空数据(实测本机 BusType=RAID 盘返回的页里有真实
+        // attribute,但若驱动只回缓存的空页,旧实现会把它当成"读取成功、只是没有属性")。
         var reading = SmartReader.ParseSataSmartAttributes(SataDisk(), new byte[512], 0, 512);
 
         Assert.IsNotNull(reading.Error, "空 attribute 表必须报故障,否则界面上只剩空白且无原因");

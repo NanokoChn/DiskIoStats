@@ -5,6 +5,7 @@ using System.Windows.Media;
 using System.Windows.Shapes;
 using DiskIoStats.Controls;
 using DiskIoStats.History;
+using DiskIoStats.Models;
 using DiskIoStats.ViewModels;
 
 namespace DiskIoStats.Tests;
@@ -216,8 +217,8 @@ public class SmartPhase2ShareBarTests
         vm.SelectedShareDisk = "C:";
         // 无任何已知盘(anomaly_events 为空)时回落 "全部磁盘"
         vm.RefreshShareDisks();
-        Assert.IsTrue(vm.ShareDiskOptions.Contains("全部磁盘"));
-        Assert.AreEqual("全部磁盘", vm.SelectedShareDisk, "无盘列表时回落'全部磁盘'");
+        Assert.IsTrue(vm.ShareDiskOptions.Any(o => o.Key == HistoryFilterKeys.AllDisks));
+        Assert.AreEqual(HistoryFilterKeys.AllDisks, vm.SelectedShareDisk, "无盘列表时回落'全部磁盘'哨兵");
     }
 
     // ============== AppContributionBar 数据契约(纯函数) ==============

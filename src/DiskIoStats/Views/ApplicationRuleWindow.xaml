@@ -1,7 +1,8 @@
 <Window x:Class="DiskIoStats.Views.ApplicationRuleWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="应用预警规则"
+        xmlns:loc="clr-namespace:DiskIoStats.Localization"
+        Title="{loc:Tr AppRule.Title}"
         Width="620"
         Height="620"
         MinWidth="560"
@@ -10,7 +11,7 @@
         WindowStartupLocation="CenterOwner"
         Background="{DynamicResource ControlBackgroundBrush}"
         Foreground="{DynamicResource ForegroundBrush}"
-        FontFamily="Microsoft YaHei UI"
+        FontFamily="{DynamicResource AppFontFamily}"
         TextOptions.TextFormattingMode="Display"
         TextOptions.TextRenderingMode="Auto"
         UseLayoutRounding="True">
@@ -47,9 +48,9 @@
 
                 <Border Style="{StaticResource SectionCardStyle}">
                     <StackPanel>
-                        <TextBlock Text="规则状态" Style="{StaticResource SectionTitleStyle}"/>
+                        <TextBlock Text="{loc:Tr AppRule.StatusTitle}" Style="{StaticResource SectionTitleStyle}"/>
                         <CheckBox x:Name="EnabledCheckBox"
-                                  Content="启用此应用规则"/>
+                                  Content="{loc:Tr AppRule.Enable}"/>
                     </StackPanel>
                 </Border>
 
@@ -68,17 +69,17 @@
                         </Grid.RowDefinitions>
 
                         <TextBlock Grid.Row="0" Grid.ColumnSpan="3"
-                                   Text="持续速度上限"
+                                   Text="{loc:Tr AppRule.SpeedLimitTitle}"
                                    Style="{StaticResource SectionTitleStyle}"/>
 
-                        <TextBlock Grid.Row="1" Grid.Column="1" Text="写入" HorizontalAlignment="Center" FontSize="12" Foreground="{DynamicResource HintForegroundBrush}"/>
-                        <TextBlock Grid.Row="1" Grid.Column="2" Text="读取" HorizontalAlignment="Center" FontSize="12" Foreground="{DynamicResource HintForegroundBrush}"/>
+                        <TextBlock Grid.Row="1" Grid.Column="1" Text="{loc:Tr Common.Write}" HorizontalAlignment="Center" FontSize="12" Foreground="{DynamicResource HintForegroundBrush}"/>
+                        <TextBlock Grid.Row="1" Grid.Column="2" Text="{loc:Tr Common.Read}" HorizontalAlignment="Center" FontSize="12" Foreground="{DynamicResource HintForegroundBrush}"/>
 
-                        <TextBlock Grid.Row="2" Grid.Column="0" Text="速度上限 (MB/s)" VerticalAlignment="Center" Margin="0,0,12,8"/>
+                        <TextBlock Grid.Row="2" Grid.Column="0" Text="{loc:Tr AppRule.SpeedLimitLabel}" VerticalAlignment="Center" Margin="0,0,12,8"/>
                         <TextBox x:Name="WriteLimitTextBox" Grid.Row="2" Grid.Column="1" Margin="0,0,8,8"/>
                         <TextBox x:Name="ReadLimitTextBox" Grid.Row="2" Grid.Column="2" Margin="0,0,0,8"/>
 
-                        <TextBlock Grid.Row="3" Grid.Column="0" Text="持续时间 (分钟)" VerticalAlignment="Center"/>
+                        <TextBlock Grid.Row="3" Grid.Column="0" Text="{loc:Tr AppRule.SustainedMinutesLabel}" VerticalAlignment="Center"/>
                         <TextBox x:Name="SustainedMinutesTextBox" Grid.Row="3" Grid.Column="1" Grid.ColumnSpan="2"/>
                     </Grid>
                 </Border>
@@ -97,27 +98,27 @@
                         </Grid.RowDefinitions>
 
                         <TextBlock Grid.Row="0" Grid.ColumnSpan="3"
-                                   Text="最近 1 小时进程 I/O 累计上限"
+                                   Text="{loc:Tr AppRule.LastHourTitle}"
                                    Style="{StaticResource SectionTitleStyle}"/>
 
-                        <TextBlock Grid.Row="1" Grid.Column="1" Text="写入" HorizontalAlignment="Center" FontSize="12" Foreground="{DynamicResource HintForegroundBrush}"/>
-                        <TextBlock Grid.Row="1" Grid.Column="2" Text="读取" HorizontalAlignment="Center" FontSize="12" Foreground="{DynamicResource HintForegroundBrush}"/>
+                        <TextBlock Grid.Row="1" Grid.Column="1" Text="{loc:Tr Common.Write}" HorizontalAlignment="Center" FontSize="12" Foreground="{DynamicResource HintForegroundBrush}"/>
+                        <TextBlock Grid.Row="1" Grid.Column="2" Text="{loc:Tr Common.Read}" HorizontalAlignment="Center" FontSize="12" Foreground="{DynamicResource HintForegroundBrush}"/>
 
-                        <TextBlock Grid.Row="2" Grid.Column="0" Text="累计上限 (GB)" VerticalAlignment="Center"/>
+                        <TextBlock Grid.Row="2" Grid.Column="0" Text="{loc:Tr AppRule.LastHourLimitLabel}" VerticalAlignment="Center"/>
                         <TextBox x:Name="LastHourWriteLimitTextBox" Grid.Row="2" Grid.Column="1" Margin="0,0,8,0"/>
                         <TextBox x:Name="LastHourReadLimitTextBox" Grid.Row="2" Grid.Column="2"/>
                     </Grid>
                 </Border>
 
-                <TextBlock Text="应用规则按进程 I/O 指标匹配进程名和可执行路径。权限不足或进程退出时，应用排行采样会跳过对应进程。"
+                <TextBlock Text="{loc:Tr AppRule.MatchHint}"
                            Style="{StaticResource HintTextStyle}"
                            Margin="2,0,2,0"/>
             </StackPanel>
         </ScrollViewer>
 
         <StackPanel Grid.Row="1" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,16,0,0">
-            <Button Content="取消" Width="76" Padding="10,5" Margin="0,0,8,0" IsCancel="True"/>
-            <Button Content="保存" Width="76" Padding="10,5" Style="{StaticResource PrimaryButtonStyle}" IsDefault="True" Click="OnSaveClick"/>
+            <Button Content="{loc:Tr Common.Cancel}" Width="76" Padding="10,5" Margin="0,0,8,0" IsCancel="True"/>
+            <Button Content="{loc:Tr Common.Save}" Width="76" Padding="10,5" Style="{StaticResource PrimaryButtonStyle}" IsDefault="True" Click="OnSaveClick"/>
         </StackPanel>
     </Grid>
 </Window>

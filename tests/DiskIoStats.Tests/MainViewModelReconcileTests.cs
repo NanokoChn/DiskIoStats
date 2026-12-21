@@ -388,7 +388,7 @@ public class MainViewModelReconcileTests
     [TestMethod]
     public void ReconcileSmartWindows_ConvertsCalibratedSataCountersToRealBytes()
     {
-        // 已标定 SATA 型号的 64 个写计数在库中编码为 32,768 B，实际对应 2 GiB。
+        // 本机 E: 形状:SATA + 已实测型号,Δ241=64 计数(库里 32,768 B)= 真实 2 GiB。
         // 换算发生在接线之前就会一路带到库里:device_write_bytes 必须是真实字节,
         // 否则 OS 侧 2 GiB 会被读成"多记 6 万倍"。
         // 读/写两方向都给足 64 计数:spec §3 任一侧不足即整窗 SmallSample,单方向流量会拖住判定。

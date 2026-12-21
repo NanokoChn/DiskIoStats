@@ -257,7 +257,7 @@ public class HistoryStoreReconcileTests
         TotalBytesRead = 1,
         TotalBytesWritten = 2,
         Transport = "NVMe",
-        Model = "Sample NVMe SSD",
+        Model = "Colorful CN600",
         LogicalDrives = """["C:"]""",
     };
 

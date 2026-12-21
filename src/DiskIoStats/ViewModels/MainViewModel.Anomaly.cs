@@ -15,6 +15,7 @@ using DiskIoStats.Export;
 using DiskIoStats.Helpers;
 using DiskIoStats.History;
 using DiskIoStats.Ipc;
+using DiskIoStats.Localization;
 using DiskIoStats.Models;
 using DiskIoStats.Services;
 using DiskIoStats.Stats;
@@ -597,7 +598,7 @@ public partial class MainViewModel
         // 刷新活动异常事件的持续时间文本,使其随时间增长(B6 修复)
         foreach (var vm in AnomalyEvents)
         {
-            if (vm.StatusText == "持续中")
+            if (vm.Status == AnomalyStatus.Active)
             {
                 vm.RefreshDuration();
             }
@@ -649,8 +650,13 @@ public partial class MainViewModel
         UpdateAnomalyCarouselTimer();
 
         AnomalySummaryText = active.Count == 0
-            ? "未发现异常读写活动"
-            : $"{active.Count} 个异常读写事件持续中 · 最新: {BuildAnomalyNotification(active[0])}";
+            ? L.Get("Anomaly.Summary.None")
+            : L.Plural(
+                "Anomaly.Summary.Active.Singular",
+                "Anomaly.Summary.Active.Plural",
+                active.Count,
+                active.Count,
+                BuildAnomalyNotification(active[0]));
         _anomalyRateWindow.Add(DateTime.Now, _anomalyDetector.CurrentSampleHigh);
         RefreshOverviewProperties();
     }
@@ -687,7 +693,11 @@ public partial class MainViewModel
 
         if (_settings.AnomalyRules?.TimeSlotBaselineEnabled == true && !_timeSlotBaseline.IsReady)
         {
-            parts.Add($"基线学习中（还差 {_timeSlotBaseline.DaysRemaining} 天）");
+            parts.Add(L.Plural(
+                "Status.BaselineLearning.Singular",
+                "Status.BaselineLearning.Plural",
+                _timeSlotBaseline.DaysRemaining,
+                _timeSlotBaseline.DaysRemaining));
         }
 
         var now = DateTime.Now;
@@ -818,12 +828,25 @@ public partial class MainViewModel
 
     private static string BuildAnomalyNotification(AnomalyEvent ev)
     {
-        var direction = ev.Direction == AnomalyDirection.Write ? "写入" : "读取";
-        var isAppEvent = ev.Type == AnomalyType.ApplicationLimit || ev.DiskId == "应用";
-        var peakSource = isAppEvent ? "进程 I/O" : "逻辑卷";
+        var direction = ev.Direction == AnomalyDirection.Write
+            ? L.Get("Anomaly.Summary.Direction.Write")
+            : L.Get("Anomaly.Summary.Direction.Read");
+        var isAppEvent = AnomalyConstants.IsApplicationEvent(ev);
+        var peakSource = isAppEvent
+            ? L.Get("Anomaly.PeakSource.ProcessIo")
+            : L.Get("Anomaly.PeakSource.LogicalVolume");
         var suspect = ev.SuspectedProcesses.FirstOrDefault()?.ProcessName;
-        var suspectText = string.IsNullOrWhiteSpace(suspect) ? "暂无疑似应用" : $"疑似应用: {suspect}";
-        return $"{ev.DiskId} {ev.RuleSummary}，{peakSource}{direction}峰值 {FormatHelper.FormatBytesPerSecond(ev.PeakBytesPerSec)}，{suspectText}";
+        var suspectText = string.IsNullOrWhiteSpace(suspect)
+            ? L.Get("Anomaly.Notification.NoSuspect")
+            : L.Format("Anomaly.Notification.Suspect", suspect);
+        return L.Format(
+            "Anomaly.Notification.Body",
+            ev.DiskId,
+            ev.RuleSummary,
+            peakSource,
+            direction,
+            FormatHelper.FormatBytesPerSecond(ev.PeakBytesPerSec),
+            suspectText);
     }
 
     /// <summary>
@@ -832,11 +855,13 @@ public partial class MainViewModel
     /// </summary>
     private static string BuildAnomalyStatusBarText(AnomalyEvent ev)
     {
-        var direction = ev.Direction == AnomalyDirection.Write ? "写入" : "读取";
-        var isAppEvent = ev.Type == AnomalyType.ApplicationLimit || ev.DiskId == "应用";
+        var direction = ev.Direction == AnomalyDirection.Write
+            ? L.Get("Anomaly.Summary.Direction.Write")
+            : L.Get("Anomaly.Summary.Direction.Read");
+        var isAppEvent = AnomalyConstants.IsApplicationEvent(ev);
         return isAppEvent
-            ? $"异常:应用 {direction}进程 I/O 偏高"
-            : $"异常:{ev.DiskId} 逻辑卷{direction}偏高";
+            ? L.Format("Anomaly.StatusBar.App", direction)
+            : L.Format("Anomaly.StatusBar.Disk", ev.DiskId, direction);
     }
 
     /// <summary>
@@ -844,10 +869,12 @@ public partial class MainViewModel
     /// </summary>
     private static string BuildAlertText(ThresholdAlert alert)
     {
-        var direction = alert.Direction == ThresholdDirection.Read ? "读取" : "写入";
+        var direction = alert.Direction == ThresholdDirection.Read
+            ? L.Get("Common.Read")
+            : L.Get("Common.Write");
         var current = FormatHelper.FormatBytesPerSecond(alert.CurrentValue);
         var threshold = FormatHelper.FormatBytesPerSecond(alert.ThresholdValue);
-        return $"磁盘 {alert.DiskId} {direction}偏高(当前 {current},阈值 {threshold})";
+        return L.Format("Alert.ThresholdHigh", alert.DiskId, direction, current, threshold);
     }
 
     /// <summary>

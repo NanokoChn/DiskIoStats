@@ -11,6 +11,7 @@ using DiskIoStats.Anomaly;
 using DiskIoStats.Collector;
 using DiskIoStats.Config;
 using DiskIoStats.Helpers;
+using DiskIoStats.Localization;
 using DiskIoStats.Support;
 using DiskIoStats.ViewModels;
 using System.Threading;
@@ -100,7 +101,7 @@ public partial class MainWindow : Window
             // 通过 StatusWarningText 聚合显示在状态栏,不被后续 Refresh 的 StatusText 覆盖。
             // 同时记录到 error.log 供诊断。
             ErrorLogger.Log(ex, "MainWindow.PerformanceCounterDiskIoCollector");
-            _viewModel.DiskCollectorErrorText = $"采集器不可用:{ex.Message}";
+            _viewModel.DiskCollectorErrorText = L.Format("Status.CollectorUnavailable", ex.Message);
         }
 
         // 物理磁盘设备层采集独立挂载:失败只影响物理盘主统计,卷/应用/SMART 继续工作。
@@ -111,7 +112,7 @@ public partial class MainWindow : Window
         catch (Exception ex)
         {
             ErrorLogger.Log(ex, "MainWindow.PhysicalDiskIoCollector");
-            _viewModel.PhysicalDiskStatusText = $"物理盘采集器不可用:{ex.Message}";
+            _viewModel.PhysicalDiskStatusText = L.Format("PhysicalDisk.CollectorUnavailable", ex.Message);
         }
 
         // 启动时尝试创建进程采集器,失败仅影响进程排行榜 Tab,不阻断磁盘监控主流程
@@ -601,6 +602,8 @@ public partial class MainWindow : Window
 
     private async void OpenSettingsTab(int selectedTabIndex)
     {
+        // i18n(Task 3):进入设置前记下旧语言设置,保存成功后用于判定是否需要提示重启。
+        var previousLanguage = _viewModel.CreateSettingsSnapshot().Language;
         var window = new SettingsWindow(
             _viewModel.CreateSettingsSnapshot(),
             _viewModel.Disks.Select(d => d.DiskId),
@@ -632,6 +635,7 @@ public partial class MainWindow : Window
             // 捕获 AutoStart 注册结果(在 saveCallback 内由 UpdateRuntimeSettingsAsync 决定)
             // 注意:不要在此处设 VM Theme——协调器内部先读 oldTheme,再决定 save callback 参数。
             var autoStartOk = true;
+            var settingsSaved = false;
             var themeResult = await _themeCoordinator.TryCommitThemeAsync(
                 newTheme,
                 saveSettingsWithThemeAsync: async (theme) =>
@@ -645,6 +649,7 @@ public partial class MainWindow : Window
                     // ETW 开关状态变化后同步历史页空态文案的区分依据。
                     _historyVm.IsAdvancedAttributionEnabled = clone.ActualDiskAttribution.Enabled;
                     autoStartOk = r.AutoStartRegistered;
+                    settingsSaved = r.SettingsSaved;
                     return r.SettingsSaved;
                 });
 
@@ -656,10 +661,27 @@ public partial class MainWindow : Window
             {
                 MessageBox.Show(
                     this,
-                    "开机自启注册失败(可能是组策略限制,详见 error.log)",
-                    "设置保存部分失败",
+                    L.Get("MainWindow.AutoStartFailedMessage"),
+                    L.Get("MainWindow.AutoStartFailedTitle"),
                     MessageBoxButton.OK,
                     MessageBoxImage.Warning);
+            }
+
+            // i18n(Task 3):仅当"新设置解析出的实际语言"与当前运行语言不同才提示重启;
+            // 用户取消(未进入此分支)或保存失败(settingsSaved=false)都不提示。
+            if (settingsSaved
+                && L.ShouldPromptRestartForLanguageChange(previousLanguage, window.Settings.Language, L.CurrentLanguage))
+            {
+                var answer = MessageBox.Show(
+                    this,
+                    L.Get("Language.RestartPromptMessage"),
+                    L.Get("Language.RestartPromptTitle"),
+                    MessageBoxButton.YesNo,
+                    MessageBoxImage.Question);
+                if (answer == MessageBoxResult.Yes)
+                {
+                    App.RequestRestart();
+                }
             }
         }
     }
@@ -716,7 +738,7 @@ public partial class MainWindow : Window
             var menu = new ContextMenu { PlacementTarget = fe, Placement = PlacementMode.Bottom };
             foreach (var volume in volumes)
             {
-                var item = new MenuItem { Header = $"查看 {volume} 的卷事件" };
+                var item = new MenuItem { Header = L.Format("Disk.ViewVolumeEvents", volume) };
                 item.Click += (_, _) => NavigateToDiskEvents(volume);
                 menu.Items.Add(item);
             }
@@ -879,9 +901,9 @@ public partial class MainWindow : Window
 
         var dialog = new SaveFileDialog
         {
-            Filter = "CSV 文件|*.csv|所有文件|*.*",
+            Filter = L.Get("Anomaly.Export.DialogFilter"),
             DefaultExt = ".csv",
-            FileName = $"异常事件_{DateTime.Now:yyyyMMdd_HHmmss}.csv"
+            FileName = L.Format("Anomaly.Export.FileName", DateTime.Now.ToString("yyyyMMdd_HHmmss"))
         };
 
         if (dialog.ShowDialog() != true)
@@ -896,7 +918,11 @@ public partial class MainWindow : Window
         }
         catch (Exception ex)
         {
-            MessageBox.Show($"导出失败:{ex.Message}", "导出异常事件", MessageBoxButton.OK, MessageBoxImage.Warning);
+            MessageBox.Show(
+                L.Format("Anomaly.Export.Failed", ex.Message),
+                L.Get("Anomaly.Export.Title"),
+                MessageBoxButton.OK,
+                MessageBoxImage.Warning);
         }
     }
 
@@ -909,8 +935,11 @@ public partial class MainWindow : Window
         }
     }
 
-    // WP6-P2: 侧栏折叠/展开状态。折叠时侧栏宽度 56px(仅图标),展开时 204px(图标+文字)。
+    // WP6-P2: 侧栏折叠/展开状态。折叠时侧栏宽度 56px(仅图标),展开时 220px(图标+文字)。
     // 折叠时隐藏所有导航按钮的文字标签、标题、副标题,仅保留图标,节省窄屏空间。
+    // 展开宽度 220 吸收英文导航文字膨胀,须与 MainWindow.xaml 的 SidebarColumn 保持一致。
+    private const double SidebarCollapsedWidth = 56.0;
+    private const double SidebarExpandedWidth = 220.0;
     private bool _sidebarCollapsed;
     private bool? _lastAutoCollapseState;
 
@@ -949,14 +978,14 @@ public partial class MainWindow : Window
     private static double ComputeAnomalyDrawerWidth(double windowWidth)
     {
         if (!double.IsFinite(windowWidth)) return 380;
-        var sidebarWidth = ShouldAutoCollapseSidebar(windowWidth) ? 56.0 : 204.0;
+        var sidebarWidth = ShouldAutoCollapseSidebar(windowWidth) ? SidebarCollapsedWidth : SidebarExpandedWidth;
         return Math.Clamp((windowWidth - sidebarWidth) * 0.32, 280.0, 380.0);
     }
 
     /// <summary>根据 _sidebarCollapsed 应用侧栏视觉状态(折叠/展开)。</summary>
     private void ApplySidebarState()
     {
-        var targetWidth = _sidebarCollapsed ? 56.0 : 204.0;
+        var targetWidth = _sidebarCollapsed ? SidebarCollapsedWidth : SidebarExpandedWidth;
         SidebarColumn.Width = new GridLength(targetWidth);
 
         // 折叠时隐藏文字标签和标题,展开时显示
@@ -984,10 +1013,12 @@ public partial class MainWindow : Window
             ? HorizontalAlignment.Center
             : HorizontalAlignment.Right;
         SidebarToggleIcon.LayoutTransform = new RotateTransform(_sidebarCollapsed ? 0 : 180);
-        SidebarToggle.ToolTip = _sidebarCollapsed ? "展开侧栏" : "折叠侧栏";
+        SidebarToggle.ToolTip = _sidebarCollapsed
+            ? L.Get("Shell.Sidebar.Expand")
+            : L.Get("Shell.Sidebar.Collapse");
         AutomationProperties.SetName(
             SidebarToggle,
-            _sidebarCollapsed ? "展开侧栏" : "折叠侧栏");
+            _sidebarCollapsed ? L.Get("Shell.Sidebar.Expand") : L.Get("Shell.Sidebar.Collapse"));
 
         var navButtons = new[]
         {

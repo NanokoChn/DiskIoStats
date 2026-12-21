@@ -30,7 +30,8 @@ public sealed class SmartReader
     /// AdapterStatus + Reserved[16] = 92 字节。旧实现按 28 字节且把长度写在 offset 0
     /// (Signature 头 4 字节)、"SCSIDISK" 写在 offset 4(覆盖 Timeout),
     /// 整体错位 4 字节且头长不足,任何实现了该 IOCTL 的适配器都不会接受。
-    /// 某些 RAID 适配器可能对 IOCTL_SCSI_MINIPORT 返回 1306 ERROR_INVALID_FUNCTION。
+    /// 本机(Intel RST,3 块盘 BusType=RAID)对 IOCTL_SCSI_MINIPORT 直接返回
+    /// 1306 ERROR_INVALID_FUNCTION,故本路径只按头定义修正,未能端到端实机验证。
     /// </summary>
     internal const int SrbIoControlSize = 92;
     private const uint MiniportTimeoutMilliseconds = 60_000;
@@ -621,7 +622,8 @@ public sealed class SmartReader
     /// <summary>
     /// 解析 SATA SMART attribute 数据(512 字节扇区)。
     ///
-    /// attribute 记录 12 字节一条,从扇区 offset 2 起连续排布(记录起点依次为 2/14/26/38...):
+    /// attribute 记录 12 字节一条,从扇区 offset 2 起连续排布(实测本机两块 SATA 盘,
+    /// 记录起点依次为 2/14/26/38...):
     ///   +0:    Attribute ID
     ///   +1..2: Flags (16-bit 小端)
     ///   +3:    Value(当前归一化值)
@@ -629,7 +631,9 @@ public sealed class SmartReader
     ///   +5..10:Raw Value(48-bit 小端)
     ///   +11:   Reserved
     ///
-    /// 从 +6 读取 raw 会漏掉最低有效字节。
+    /// raw 曾在 +6 读取,相当于把每个计数整体右移一个字节:实测
+    /// Hitachi HTS545050 通电小时 6920 → 27、Load Cycle 279028 → 1089,均恰好为 1/256。
+    /// 取证记录见 docs/etw/GateA实验报告/SMARTGateA_2026-08-09.md。
     ///
     /// 关键 attribute ID:
     ///   9:   Power-On Hours (通电小时)

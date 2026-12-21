@@ -3,6 +3,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using DiskIoStats.Collector;
 using DiskIoStats.Helpers;
 using DiskIoStats.History;
+using DiskIoStats.Localization;
 using DiskIoStats.Stats;
 
 namespace DiskIoStats.ViewModels;
@@ -74,7 +75,7 @@ public partial class MainViewModel
         }
         catch (Exception ex)
         {
-            PhysicalDiskStatusText = $"物理磁盘采集失败:{ex.Message}";
+            PhysicalDiskStatusText = L.Format("PhysicalDisk.CollectFailed", ex.Message);
             return;
         }
 
@@ -115,7 +116,7 @@ public partial class MainViewModel
         }
         if (error is not null)
         {
-            PhysicalDiskStatusText = $"物理磁盘采集失败:{error}";
+            PhysicalDiskStatusText = L.Format("PhysicalDisk.CollectFailed", error);
             return;
         }
         if (batch is not null) ApplyPhysicalBatch(batch);
@@ -151,7 +152,9 @@ public partial class MainViewModel
             if (reading.Interval is not { } interval)
             {
                 var hasObserved = aggregator?.GetAccumulators().ContainsKey(reading.Device.Key) == true;
-                vm.MarkMissing(hasObserved ? "本轮缺测" : "预热中");
+                vm.MarkMissing(hasObserved
+                    ? L.Get("PhysicalDisk.Missing.ThisRound")
+                    : L.Get("PhysicalDisk.Missing.WarmingUp"));
                 continue;
             }
 
@@ -328,8 +331,8 @@ public partial class MainViewModel
         PhysicalTotalReadText = FormatHelper.FormatBytes(totals.ReadBytes);
         PhysicalTotalWriteText = FormatHelper.FormatBytes(totals.WriteBytes);
         PhysicalDeviceCountText = PhysicalDisks.Count == 0
-            ? "暂无有效物理盘"
-            : $"{PhysicalDisks.Count} 块物理盘";
+            ? L.Get("PhysicalDisk.Count.None")
+            : L.Plural("PhysicalDisk.Count.Singular", "PhysicalDisk.Count.Plural", PhysicalDisks.Count, PhysicalDisks.Count);
         OnPropertyChanged(nameof(OverviewHighestWriteName));
         OnPropertyChanged(nameof(OverviewHighestWriteRateText));
         OnPropertyChanged(nameof(OverviewHighestReadName));
@@ -346,10 +349,11 @@ public partial class MainViewModel
         OnPropertyChanged(nameof(DiskHighestReadName));
         OnPropertyChanged(nameof(DiskHighestReadSpeed));
         OnPropertyChanged(nameof(PhysicalDiskEmptyStateText));
+        OnPropertyChanged(nameof(PhysicalDiskCountLabelText));
     }
 
     public string PhysicalDiskEmptyStateText => string.IsNullOrWhiteSpace(PhysicalDiskStatusText)
-        ? "正在发现物理磁盘…"
+        ? L.Get("PhysicalDisk.Empty.Discovering")
         : PhysicalDiskStatusText;
 
     [ObservableProperty]
@@ -359,7 +363,7 @@ public partial class MainViewModel
     private string _physicalTotalWriteText = "0 B";
 
     [ObservableProperty]
-    private string _physicalDeviceCountText = "暂无有效物理盘";
+    private string _physicalDeviceCountText = L.Get("PhysicalDisk.Count.None");
 
     public bool HasPhysicalDiskStatus => !string.IsNullOrWhiteSpace(PhysicalDiskStatusText);
 

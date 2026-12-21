@@ -11,6 +11,7 @@ using System.Windows.Media;
 using System.Windows.Shapes;
 using System.Windows.Documents;
 using System.Windows.Threading;
+using DiskIoStats.Localization;
 
 namespace DiskIoStats.Controls;
 
@@ -1222,7 +1223,7 @@ public partial class MiniLineChart : UserControl
             {
                 BaselineAlignment = BaselineAlignment.Center
             });
-            dot.Inlines.Add(new Run($"{label}读 {readText}  /  写 {writeText}{timeTail}"));
+            dot.Inlines.Add(new Run($"{label}{L.Format("Chart.Tooltip.ReadWrite", readText, writeText)}{timeTail}"));
             dot.TextWrapping = TextWrapping.Wrap;
             TooltipSeries.Children.Add(dot);
         }

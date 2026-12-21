@@ -1,4 +1,5 @@
 using DiskIoStats.History;
+using DiskIoStats.Localization;
 
 namespace DiskIoStats.ViewModels;
 
@@ -42,11 +43,11 @@ public sealed class SmartDiskOption
     public string Transport { get; }
 
     /// <summary>面向用户显示的型号，型号缺失时显示兜底文本。</summary>
-    public string DisplayName => string.IsNullOrWhiteSpace(Model) ? "未知型号" : Model.Trim();
+    public string DisplayName => string.IsNullOrWhiteSpace(Model) ? L.Get("History.Smart.Disk.UnknownModel") : Model.Trim();
 
     /// <summary>面向用户显示的接口类型。</summary>
     public string TransportDisplay => string.IsNullOrWhiteSpace(Transport) || Transport.Equals("Unknown", StringComparison.OrdinalIgnoreCase)
-        ? "未知类型"
+        ? L.Get("History.Smart.Disk.UnknownType")
         : Transport.Trim();
 
     /// <summary>用于下拉第二行的简短摘要。</summary>
@@ -74,7 +75,7 @@ public sealed class SmartDiskOption
     public bool IsWearSupported { get; }
 
     /// <summary>序列号只放在提示中，便于同型号硬盘区分。</summary>
-    public string SerialHint => $"序列号：{Serial}";
+    public string SerialHint => L.Format("History.Smart.Disk.SerialHint", Serial);
 
     internal static SmartDiskOption FromSnapshot(
         SmartSnapshotRecord? snapshot,
@@ -88,12 +89,12 @@ public sealed class SmartDiskOption
                 string.Empty,
                 string.Empty,
                 "Unknown",
-                "未关联逻辑盘",
+                L.Get("History.Smart.Disk.NoLogicalDrives"),
                 MonitoringStatusLightState.Unready,
-                "暂无数据",
-                "暂无寿命数据",
-                "还没有读到这块硬盘的健康数据。",
-                "暂无读取记录",
+                L.Get("History.Smart.Disk.NoData"),
+                L.Get("History.Smart.Disk.NoWearData"),
+                L.Get("History.Smart.Disk.NoHealthYet"),
+                L.Get("History.Smart.Disk.NoReadRecord"),
                 false);
         }
 
@@ -114,47 +115,49 @@ public sealed class SmartDiskOption
         if (hasReadFailure)
         {
             healthState = MonitoringStatusLightState.Unready;
-            healthStatus = isExplicitlyUnsupported ? "不适用" : "读取失败";
-            healthValue = "暂时无法读取";
+            healthStatus = isExplicitlyUnsupported
+                ? L.Get("History.Smart.Disk.NotApplicable")
+                : L.Get("History.Smart.Disk.ReadFailed");
+            healthValue = L.Get("History.Smart.Disk.Unavailable");
             healthDescription = isExplicitlyUnsupported
-                ? "这块硬盘没有提供可用的寿命数据，不代表硬盘损坏。"
-                : "最近一次读取没有成功，稍后会自动重试。";
+                ? L.Get("History.Smart.Disk.UnsupportedWear")
+                : L.Get("History.Smart.Disk.LastReadFailedRetry");
         }
         else if (snapshot.WearPercent is int wear && wear is >= 0 and <= 100)
         {
             if (wear >= wearCriticalPercent)
             {
                 healthState = MonitoringStatusLightState.Alert;
-                healthStatus = "寿命接近上限";
-                healthDescription = $"已用寿命达到 {wearCriticalPercent}% 高危线，建议尽快备份重要文件。";
+                healthStatus = L.Get("History.Smart.Disk.WearCriticalStatus");
+                healthDescription = L.Format("History.Smart.Disk.WearCriticalDesc", wearCriticalPercent);
             }
             else if (wear >= wearWarningPercent)
             {
                 healthState = MonitoringStatusLightState.Caution;
-                healthStatus = "需要留意";
-                healthDescription = $"已用寿命达到 {wearWarningPercent}% 提醒线，请留意后续变化。";
+                healthStatus = L.Get("History.Smart.Disk.WearWarningStatus");
+                healthDescription = L.Format("History.Smart.Disk.WearWarningDesc", wearWarningPercent);
             }
             else
             {
                 healthState = MonitoringStatusLightState.Normal;
-                healthStatus = "良好";
-                healthDescription = "硬盘报告的已用寿命低于提醒线。";
+                healthStatus = L.Get("History.Smart.Disk.WearGoodStatus");
+                healthDescription = L.Get("History.Smart.Disk.WearGoodDesc");
             }
 
-            healthValue = $"已用寿命 {wear}%";
+            healthValue = L.Format("History.Smart.Disk.WearValue", wear);
         }
         else
         {
             healthState = MonitoringStatusLightState.Unready;
-            healthStatus = "不适用";
-            healthValue = "寿命百分比不适用";
-            healthDescription = "该硬盘类型通常不提供寿命百分比。不显示不代表硬盘损坏。";
+            healthStatus = L.Get("History.Smart.Disk.NotApplicable");
+            healthValue = L.Get("History.Smart.Disk.WearNotApplicable");
+            healthDescription = L.Get("History.Smart.Disk.WearNotApplicableDesc");
         }
 
         var logicalDrives = HistoryStore.ParseLogicalDrives(snapshot.LogicalDrives);
         var logicalDriveText = logicalDrives.Count == 0
-            ? "未关联逻辑盘"
-            : string.Join("、", logicalDrives);
+            ? L.Get("History.Smart.Disk.NoLogicalDrives")
+            : string.Join(L.Get("History.Smart.Disk.DriveJoin"), logicalDrives);
 
         return new SmartDiskOption(
             snapshot.PhysicalSerial,
@@ -166,8 +169,8 @@ public sealed class SmartDiskOption
             healthValue,
             healthDescription,
             string.IsNullOrWhiteSpace(snapshot.Error)
-                ? "最近一次读取成功"
-                : "最近一次读取失败，稍后会自动重试",
+                ? L.Get("History.Smart.Disk.LastReadOk")
+                : L.Get("History.Smart.Disk.LastReadErrorRetry"),
             isWearSupported);
     }
 

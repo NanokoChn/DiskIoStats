@@ -3,6 +3,7 @@ using System.IO;
 using System.Text.Json;
 using DiskIoStats.Anomaly;
 using DiskIoStats.Helpers;
+using DiskIoStats.Localization;
 using Microsoft.Data.Sqlite;
 
 namespace DiskIoStats.History;
@@ -121,7 +122,7 @@ public sealed partial class HistoryStore : IDisposable
     /// <summary>最近一次历史写入失败的用户可见提示;成功写入后清空。供状态栏聚合。</summary>
     public string? LastWriteWarning { get; private set; }
 
-    private const string WriteFailureUserMessage = "历史数据写入失败，请查看错误日志";
+    private static string WriteFailureUserMessage => L.Get("History.WriteFailureWarning");
 
     private void LogWriteFailure(Exception ex, string context)
     {

@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using DiskIoStats.Helpers;
 using DiskIoStats.History;
+using DiskIoStats.Localization;
 using DiskIoStats.Models;
 
 namespace DiskIoStats.ViewModels;
@@ -15,9 +16,11 @@ public partial class DiskViewModel : ObservableObject
 
     public bool IsSystemDisk => DiskId.Equals("C:", StringComparison.OrdinalIgnoreCase);
 
-    public string DiskDisplayName => DiskId.Equals("C:", StringComparison.OrdinalIgnoreCase) ? "系统盘" : "数据盘";
+    public string DiskDisplayName => DiskId.Equals("C:", StringComparison.OrdinalIgnoreCase)
+        ? L.Get("Disk.DisplayName.System")
+        : L.Get("Disk.DisplayName.Data");
 
-    public string DiskTypeText => "本地磁盘";
+    public string DiskTypeText => L.Get("Disk.Type.Local");
 
     public string DiskTitleText => $"{DiskId} {DiskDisplayName}";
 
@@ -42,7 +45,23 @@ public partial class DiskViewModel : ObservableObject
     private long _totalBytesPerSec;
 
     [ObservableProperty]
-    private string _statusText = "正常";
+    private string _statusText = L.Get("Disk.Status.Normal");
+
+    /// <summary>状态语义键;展示文案可本地化,逻辑判断只认它。</summary>
+    [ObservableProperty]
+    private DiskStatusKind _statusKind = DiskStatusKind.Normal;
+
+    /// <summary>是否处于正常状态(取代 <c>StatusText == "正常"</c> 判断)。</summary>
+    public bool IsStatusNormal => StatusKind == DiskStatusKind.Normal;
+
+    /// <summary>是否处于读写偏高状态(取代 XAML 对"读写偏高"文案的 DataTrigger)。</summary>
+    public bool IsStatusAlert => StatusKind == DiskStatusKind.Alert;
+
+    partial void OnStatusKindChanged(DiskStatusKind value)
+    {
+        OnPropertyChanged(nameof(IsStatusNormal));
+        OnPropertyChanged(nameof(IsStatusAlert));
+    }
 
     /// <summary>
     /// 设备计数校验状态(对账层结论)的展示文本。空 = 没有可显示的结论
@@ -65,13 +84,18 @@ public partial class DiskViewModel : ObservableObject
     [ObservableProperty]
     private string _deviceVerificationInfo = VerificationToolTipBase;
 
-    internal const string VerificationToolTipBase =
-        "把该物理盘对应的逻辑卷读写统计与设备自报累计计数放在同一个时间窗口里对账的结果;需启用 SMART 只读佐证(管理员)。逻辑卷量不并入物理盘主统计。";
+    internal static string VerificationToolTipBase => L.Get("Disk.Verification.TooltipBase");
 
     /// <summary>由对账记录生成 ToolTip(静态口径说明 + 结论窗口起止时间)。</summary>
-    internal static string DescribeVerificationInfo(ReconcileState state, DateTime windowFrom, DateTime windowTo) =>
-        $"{VerificationToolTipBase}\n结论窗口:{windowFrom:MM-dd HH:mm} → {windowTo:MM-dd HH:mm}" +
-        (IsVerificationDisplayable(state) ? string.Empty : "(该窗口不可判定)");
+    internal static string DescribeVerificationInfo(ReconcileState state, DateTime windowFrom, DateTime windowTo)
+    {
+        var windowLine = L.Format(
+            "Disk.Verification.WindowLine",
+            windowFrom.ToString("MM-dd HH:mm"),
+            windowTo.ToString("MM-dd HH:mm"));
+        var suffix = IsVerificationDisplayable(state) ? string.Empty : L.Get("Disk.Verification.NotDecidable");
+        return $"{VerificationToolTipBase}\n{windowLine}{suffix}";
+    }
 
     /// <summary>
     /// 把对账状态翻成卡片上的一句话。措辞保持"口径说明"而不是健康诊断
@@ -83,23 +107,23 @@ public partial class DiskViewModel : ObservableObject
         {
             case ReconcileState.WithinTolerance:
                 if (readRatio is not null && writeRatio is not null)
-                    return "已与设备读写计数核对";
+                    return L.Get("Disk.Verification.WithinTolerance.Both");
                 if (readRatio is not null)
-                    return "已与设备读取计数核对";
+                    return L.Get("Disk.Verification.WithinTolerance.Read");
                 if (writeRatio is not null)
-                    return "已与设备写入计数核对";
+                    return L.Get("Disk.Verification.WithinTolerance.Write");
                 return string.Empty;
             case ReconcileState.OsOverReports:
                 if (double.IsPositiveInfinity(readRatio ?? double.NaN)
                     || double.IsPositiveInfinity(writeRatio ?? double.NaN))
-                    return "OS 统计有读写，但设备累计计数未增加";
-                return $"比设备计数多记 {DeviationPercent(readRatio, writeRatio)}%";
+                    return L.Get("Disk.Verification.OsOverReports.NoDeviceIncrease");
+                return L.Format("Disk.Verification.OsOverReports", DeviationPercent(readRatio, writeRatio));
             case ReconcileState.OsUnderReports:
-                return $"比设备计数少记 {DeviationPercent(readRatio, writeRatio)}%";
+                return L.Format("Disk.Verification.OsUnderReports", DeviationPercent(readRatio, writeRatio));
             case ReconcileState.NeedsUnitCalibration:
-                return "设备计数单位待标定";
+                return L.Get("Disk.Verification.NeedsUnitCalibration");
             case ReconcileState.NoDeviceCounter:
-                return "设备无累计读写计数";
+                return L.Get("Disk.Verification.NoDeviceCounter");
             default:
                 // NotCollected / OsCoverageInsufficient / SmallSample:说不清就不说。
                 return string.Empty;
@@ -196,9 +220,9 @@ public partial class DiskViewModel : ObservableObject
     /// <summary>当前选中范围的标题(如"本次启动后")。</summary>
     public string StatsRangeTitle => SelectedStatsRangeIndex switch
     {
-        1 => "近 1 小时",
-        2 => "今天",
-        _ => "本次启动后"
+        1 => L.Get("Common.Range.LastHour"),
+        2 => L.Get("Common.Range.Today"),
+        _ => L.Get("Common.Range.SinceStart")
     };
 
     partial void OnSelectedStatsRangeIndexChanged(int value)
@@ -209,13 +233,13 @@ public partial class DiskViewModel : ObservableObject
     }
 
     [ObservableProperty]
-    private string _statusThresholdText = "未触发";
+    private string _statusThresholdText = L.Get("Disk.Status.NotTriggered");
 
     [ObservableProperty]
     private string _statusDurationText = "-";
 
     [ObservableProperty]
-    private string _statusPeakLabelText = "峰值写入(60s)";
+    private string _statusPeakLabelText = L.Get("Disk.Status.PeakWrite60s");
 
     [ObservableProperty]
     private string _statusPeakText = "0 B/s";
@@ -250,7 +274,7 @@ public partial class DiskViewModel : ObservableObject
         WriteSpeedText = FormatHelper.FormatBytesPerSecond(writeBytesPerSec);
         TotalSpeedText = FormatHelper.FormatBytesPerSecond(readBytesPerSec + writeBytesPerSec);
         IsActive = readBytesPerSec > 0 || writeBytesPerSec > 0;
-        if (StatusText == "正常")
+        if (IsStatusNormal)
         {
             UpdatePeakWriteFromSeries();
         }
@@ -277,7 +301,7 @@ public partial class DiskViewModel : ObservableObject
         OnPropertyChanged(nameof(StatsRangeWriteText));
         OnPropertyChanged(nameof(StatsRangeReadText));
         UpdateSpeedSeries(acc.ReadSpeedSeries, acc.WriteSpeedSeries);
-        if (StatusText == "正常")
+        if (IsStatusNormal)
         {
             UpdatePeakWriteFromSeries();
         }
@@ -285,20 +309,22 @@ public partial class DiskViewModel : ObservableObject
 
     public void ResetStatusInfo()
     {
-        StatusText = "正常";
-        StatusThresholdText = "未触发";
+        StatusText = L.Get("Disk.Status.Normal");
+        StatusKind = DiskStatusKind.Normal;
+        StatusThresholdText = L.Get("Disk.Status.NotTriggered");
         StatusDurationText = "-";
-        StatusPeakLabelText = "峰值写入(60s)";
+        StatusPeakLabelText = L.Get("Disk.Status.PeakWrite60s");
         UpdatePeakWriteFromSeries();
         StatusLastEventText = "-";
     }
 
     public void ApplyAlertStatus(string directionText, long currentBytesPerSec, long thresholdBytesPerSec)
     {
-        StatusText = "读写偏高";
-        StatusThresholdText = $"{directionText} {FormatHelper.FormatBytesPerSecond(thresholdBytesPerSec)}";
-        StatusDurationText = "当前持续";
-        StatusPeakLabelText = $"峰值{directionText}";
+        StatusText = L.Get("Disk.Status.Alert");
+        StatusKind = DiskStatusKind.Alert;
+        StatusThresholdText = L.Format("Disk.Status.Threshold", directionText, FormatHelper.FormatBytesPerSecond(thresholdBytesPerSec));
+        StatusDurationText = L.Get("Disk.Status.DurationCurrent");
+        StatusPeakLabelText = L.Format("Disk.Status.PeakLabel", directionText);
         StatusPeakText = FormatHelper.FormatBytesPerSecond(currentBytesPerSec);
         StatusLastEventText = DateTime.Now.ToString("HH:mm:ss");
     }

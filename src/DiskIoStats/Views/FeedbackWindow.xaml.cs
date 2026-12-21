@@ -3,6 +3,7 @@ using System.Windows;
 using System.Windows.Controls;
 using DiskIoStats.Config;
 using DiskIoStats.Helpers;
+using DiskIoStats.Localization;
 using DiskIoStats.Support;
 
 namespace DiskIoStats.Views;
@@ -43,7 +44,7 @@ public partial class FeedbackWindow : Window
         if (!File.Exists(todayLog))
         {
             AttachErrorLogCheckBox.IsEnabled = false;
-            AttachErrorLogCheckBox.ToolTip = "今天还没有错误日志";
+            AttachErrorLogCheckBox.ToolTip = L.Get("Feedback.NoErrorLogToday");
         }
 
         RefreshCooldownState();
@@ -55,7 +56,7 @@ public partial class FeedbackWindow : Window
         if (UpdateCheckPolicy.IsFeedbackCoolingDown(state, _clock()))
         {
             SendButton.IsEnabled = false;
-            StatusText.Text = "发送过于频繁，请稍后再试";
+            StatusText.Text = L.Get("Feedback.CooldownNotice");
         }
     }
 
@@ -80,20 +81,20 @@ public partial class FeedbackWindow : Window
         if (UpdateCheckPolicy.IsFeedbackCoolingDown(state, _clock()))
         {
             SendButton.IsEnabled = false;
-            StatusText.Text = "发送过于频繁，请稍后再试";
+            StatusText.Text = L.Get("Feedback.CooldownNotice");
             return;
         }
 
         using var client = _clientFactory();
         if (client is null)
         {
-            StatusText.Text = "此构建未配置发布服务器。";
+            StatusText.Text = L.Get("Common.NoOrigin");
             return;
         }
 
         _sending = true;
         SendButton.IsEnabled = false;
-        StatusText.Text = "正在发送…";
+        StatusText.Text = L.Get("Feedback.Sending");
         try
         {
             string? errorLog = null;
@@ -144,7 +145,7 @@ public partial class FeedbackWindow : Window
         catch (Exception ex)
         {
             ErrorLogger.Log(ex, "FeedbackWindow.OnSendClick");
-            StatusText.Text = "发送失败";
+            StatusText.Text = L.Get("Support.Feedback.SendFailed");
             SendButton.IsEnabled = true;
         }
         finally

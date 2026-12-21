@@ -1,5 +1,6 @@
 using System.Text.Json.Serialization;
 using DiskIoStats.Helpers;
+using DiskIoStats.Localization;
 
 namespace DiskIoStats.Anomaly;
 
@@ -42,6 +43,55 @@ public enum AnomalySuspectSource
     FileRequest
 }
 
+/// <summary>
+/// 异常事件的稳定逻辑键。展示文案可以本地化,逻辑判断与持久化只认这里的常量。
+/// </summary>
+public static class AnomalyConstants
+{
+    /// <summary>
+    /// 应用级异常事件使用的 DiskId 取值。
+    /// SQLite 历史库已按该值落库(存量记录与后续写入),不得改写,否则旧数据无法识别。
+    /// </summary>
+    public const string ApplicationDiskId = "应用";
+
+    /// <summary>
+    /// 事件是否属于应用级异常:类型判定优先,兼容只写了 DiskId 的旧记录。
+    /// 取代散落的 <c>ev.DiskId == "应用"</c> 硬编码判断。
+    /// </summary>
+    public static bool IsApplicationEvent(AnomalyEvent ev)
+        => ev.Type == AnomalyType.ApplicationLimit
+            || string.Equals(ev.DiskId, ApplicationDiskId, StringComparison.Ordinal);
+}
+
+/// <summary>
+/// 异常处理动作在 SQLite <c>user_action</c> 列中的持久化取值。
+/// 存量记录已按这些字面值落库,不得改写;展示时统一走 <see cref="ToDisplayText"/> 映射到当前语言。
+/// </summary>
+public static class AnomalyUserActions
+{
+    /// <summary>确认(标记为已知)。</summary>
+    public const string Acknowledge = "确认";
+
+    /// <summary>本次忽略。</summary>
+    public const string IgnoreOnce = "本次忽略";
+
+    /// <summary>暂停此类提醒 1 小时。</summary>
+    public const string SnoozeOneHour = "暂停 1 小时";
+
+    /// <summary>永久信任疑似应用。</summary>
+    public const string TrustApplication = "永久信任疑似应用";
+
+    /// <summary>把持久化动作值映射为当前语言的展示文案;未知值原样返回,保证旧数据仍可读。</summary>
+    public static string ToDisplayText(string? action) => action switch
+    {
+        Acknowledge => L.Get("Anomaly.Action.Acknowledge"),
+        IgnoreOnce => L.Get("Anomaly.Action.IgnoreOnce"),
+        SnoozeOneHour => L.Get("Anomaly.Action.Snooze1h"),
+        TrustApplication => L.Get("Anomaly.Action.Trust"),
+        _ => action ?? string.Empty
+    };
+}
+
 public sealed record AnomalySuspect(
     string ProcessName,
     string PidText,
@@ -63,26 +113,33 @@ public sealed record AnomalySuspect(
     [JsonIgnore]
     public string SourceLabel => Source switch
     {
-        AnomalySuspectSource.ProcessIo => "进程 I/O",
-        AnomalySuspectSource.FileRequest => "文件读写请求（ETW）",
-        _ => "历史来源未记录"
+        AnomalySuspectSource.ProcessIo => L.Get("Anomaly.Suspect.Source.ProcessIo"),
+        AnomalySuspectSource.FileRequest => L.Get("Anomaly.Suspect.Source.FileRequest"),
+        _ => L.Get("Anomaly.Suspect.Source.Unknown")
     };
 
     [JsonIgnore]
     public string ReadDisplayText => Source switch
     {
         AnomalySuspectSource.ProcessIo => ReadSpeedText,
-        AnomalySuspectSource.FileRequest => $"文件请求 {FormatHelper.FormatBytes(ReadBytesPerSec)}",
-        _ => "历史来源未记录"
+        AnomalySuspectSource.FileRequest => L.Format("Anomaly.Suspect.FileRequestRate", FormatHelper.FormatBytes(ReadBytesPerSec)),
+        _ => L.Get("Anomaly.Suspect.Source.Unknown")
     };
 
     [JsonIgnore]
     public string WriteDisplayText => Source switch
     {
         AnomalySuspectSource.ProcessIo => WriteSpeedText,
-        AnomalySuspectSource.FileRequest => $"文件请求 {FormatHelper.FormatBytes(WriteBytesPerSec)}",
-        _ => "历史来源未记录"
+        AnomalySuspectSource.FileRequest => L.Format("Anomaly.Suspect.FileRequestRate", FormatHelper.FormatBytes(WriteBytesPerSec)),
+        _ => L.Get("Anomaly.Suspect.Source.Unknown")
     };
+
+    /// <summary>概览"疑似应用"拨盘下的读写行(方向 + 数值),整句本地化。</summary>
+    [JsonIgnore]
+    public string ReadLineText => L.Format("Anomaly.Suspect.ReadLine", ReadDisplayText);
+
+    [JsonIgnore]
+    public string WriteLineText => L.Format("Anomaly.Suspect.WriteLine", WriteDisplayText);
 }
 
 public sealed class AnomalyEvent

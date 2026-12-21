@@ -23,7 +23,7 @@ public class HistoryReconcileTests
             TotalBytesRead = read,
             TotalBytesWritten = write,
             Transport = transport,
-            Model = "Sample NVMe SSD",
+            Model = "Colorful CN600",
             LogicalDrives = "[\"C:\"]",
         };
 
@@ -119,6 +119,7 @@ public class HistoryReconcileTests
     [TestMethod]
     public void Evaluate_MechanicalDiskWithoutCounters_IsNoDeviceCounter()
     {
+        // 本机 Hitachi D: 形态:累计读写属性恒为 NULL。
         var o = HistoryViewModel.EvaluateReconciliationWindow(
             Snap(T0, null, null, "SATA"), Snap(T1, null, null, "SATA"), Os(write: 5_000_000));
         Assert.AreEqual(ReconcileState.NoDeviceCounter, o.State);
@@ -247,7 +248,7 @@ public class HistoryReconcileTests
             {
                 PhysicalSerial = "SN-NVME", CapturedAt = T1.AddSeconds(30),
                 TotalBytesRead = rawDelta, TotalBytesWritten = rawDelta,
-                Transport = "NVMe", Model = "Sample NVMe SSD", LogicalDrives = "[\"C:\"]",
+                Transport = "NVMe", Model = "Colorful CN600", LogicalDrives = "[\"C:\"]",
             },
             Os(read: expected, write: expected, covered: 3600, aligned: 3570));
 
@@ -266,7 +267,7 @@ public class HistoryReconcileTests
         Assert.AreEqual(0, HistoryViewModel.ResolveQuantizationBytes(null));
     }
 
-    // ===== 已标定的 SATA 型号 =====
+    // ===== 已实测标定的 SATA 型号:量纲换算后判定(本机 E: LITEON CV1) =====
 
     /// <summary>241/242 计数按采集侧编码存库(原始计数 × 512 B),该型号每计数真实 32 MiB。</summary>
     private static SmartSnapshotRecord Liteon(DateTime at, long readUnits, long writeUnits) => new()

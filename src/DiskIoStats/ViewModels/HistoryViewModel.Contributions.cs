@@ -3,6 +3,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using DiskIoStats.Helpers;
 using DiskIoStats.History;
+using DiskIoStats.Localization;
 
 namespace DiskIoStats.ViewModels;
 
@@ -24,11 +25,11 @@ public partial class HistoryViewModel
     [ObservableProperty]
     private string _trendContributionCoverageText = string.Empty;
 
-    public string TrendContributionApplicationHeader => ContributionHeader("应用", TrendContributionSortColumn.Application);
-    public string TrendContributionTotalHeader => ContributionHeader("总读写", TrendContributionSortColumn.Total);
-    public string TrendContributionReadHeader => ContributionHeader("总读", TrendContributionSortColumn.Read);
-    public string TrendContributionWriteHeader => ContributionHeader("总写", TrendContributionSortColumn.Write);
-    public string TrendContributionShareHeader => ContributionHeader("占比", TrendContributionSortColumn.Share);
+    public string TrendContributionApplicationHeader => ContributionHeader(L.Get("History.Contribution.Header.App"), TrendContributionSortColumn.Application);
+    public string TrendContributionTotalHeader => ContributionHeader(L.Get("History.Contribution.Header.Total"), TrendContributionSortColumn.Total);
+    public string TrendContributionReadHeader => ContributionHeader(L.Get("History.Contribution.Header.Read"), TrendContributionSortColumn.Read);
+    public string TrendContributionWriteHeader => ContributionHeader(L.Get("History.Contribution.Header.Write"), TrendContributionSortColumn.Write);
+    public string TrendContributionShareHeader => ContributionHeader(L.Get("History.Contribution.Header.Share"), TrendContributionSortColumn.Share);
 
     [RelayCommand]
     public void SortTrendContributions(TrendContributionSortColumn column)
@@ -90,15 +91,19 @@ public partial class HistoryViewModel
 
         HasContributions = visible.Length > 0;
         TrendContributionCoverageText = HasContributions
-            ? $"显示 {visible.Length} / {source.Count} 个应用 · 榜单 / 全部应用 · "
-                + $"读 {FormatContributionCoverage(visible.Sum(c => c.TotalRead), allRead)} · "
-                + $"写 {FormatContributionCoverage(visible.Sum(c => c.TotalWrite), allWrite)}"
+            ? L.Format("History.Contribution.Coverage",
+                visible.Length,
+                source.Count,
+                FormatContributionCoverage(visible.Sum(c => c.TotalRead), allRead),
+                FormatContributionCoverage(visible.Sum(c => c.TotalWrite), allWrite))
             : string.Empty;
     }
 
     private static string FormatContributionCoverage(long visibleBytes, long totalBytes)
     {
         var sizes = $"{FormatHelper.FormatBytes(visibleBytes)} / {FormatHelper.FormatBytes(totalBytes)}";
-        return totalBytes > 0 ? $"{sizes}（{FormatSharePercent((double)visibleBytes / totalBytes)}）" : sizes;
+        return totalBytes > 0
+            ? L.Format("History.Contribution.CoverageWithPercent", sizes, FormatSharePercent((double)visibleBytes / totalBytes))
+            : sizes;
     }
 }

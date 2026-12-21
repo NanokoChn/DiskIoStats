@@ -6,6 +6,7 @@ using System.Windows.Input;
 using System.Windows.Media;
 using DiskIoStats.Config;
 using DiskIoStats.Controls;
+using DiskIoStats.Localization;
 using DiskIoStats.Stats;
 using DiskIoStats.ViewModels;
 
@@ -41,8 +42,8 @@ internal static class LiveSortHelper
 public partial class ProcessListView : UserControl
 {
     private readonly Dictionary<GridViewColumn, double> _columnWidths = new();
-    /// <summary>各列原始 Header(字符串),用于排序时恢复并追加箭头指示器。</summary>
-    private readonly Dictionary<GridViewColumn, string> _originalHeaders = new();
+    /// <summary>各列的稳定列 Key(取自 GridViewColumnHeader.Tag),用于解析展示表头与排序键。</summary>
+    private readonly Dictionary<GridViewColumn, string> _columnKeys = new();
     private ProcessListViewModel? _viewModel;
     private GridViewColumn? _sortColumn;
     private ListSortDirection _sortDirection = ListSortDirection.Descending;
@@ -128,7 +129,7 @@ public partial class ProcessListView : UserControl
     {
         SeedDefaultColumnWidths();
         CaptureColumnWidths();
-        CaptureOriginalHeaders();
+        CaptureColumnKeys();
         ApplyFocusColumnHeaders();
         AttachViewModel(DataContext as ProcessListViewModel);
 
@@ -267,10 +268,11 @@ public partial class ProcessListView : UserControl
         SetFocusColumnHeader(TotalSpeedColumn, RankingFocusMode.TotalHeader(mode));
         SetFocusColumnHeader(WriteSpeedColumn, RankingFocusMode.WriteHeader(mode));
         SetFocusColumnHeader(ReadSpeedColumn, RankingFocusMode.ReadHeader(mode));
-        CaptureOriginalHeaders();
+        CaptureColumnKeys();
         UpdateColumnHeaderArrows();
     }
 
+    /// <summary>只改 Content,Tag 保持稳定列 Key(与展示文案解耦)。</summary>
     private static void SetFocusColumnHeader(GridViewColumn? column, string text)
     {
         if (column is null)
@@ -280,7 +282,6 @@ public partial class ProcessListView : UserControl
 
         if (column.Header is GridViewColumnHeader gch)
         {
-            gch.Tag = text;
             gch.Content = text;
         }
         else
@@ -486,55 +487,105 @@ public partial class ProcessListView : UserControl
 
     private string? GetSortProperty(GridViewColumn column)
     {
-        if (ReferenceEquals(column, ProcessNameColumn)) return nameof(ProcessItemViewModel.ProcessName);
-        if (ReferenceEquals(column, AppDriveColumn)) return nameof(ProcessItemViewModel.AppDriveText);
-        if (ReferenceEquals(column, PidColumn)) return nameof(ProcessItemViewModel.Pid);
-        if (ReferenceEquals(column, InstanceCountColumn)) return nameof(ProcessItemViewModel.InstanceCount);
-        if (ReferenceEquals(column, SinceStartReadColumn)) return nameof(ProcessItemViewModel.SinceStartReadBytes);
-        if (ReferenceEquals(column, SinceStartWriteColumn)) return nameof(ProcessItemViewModel.SinceStartWriteBytes);
-        if (ReferenceEquals(column, LastHourReadColumn)) return nameof(ProcessItemViewModel.LastHourReadBytes);
-        if (ReferenceEquals(column, LastHourWriteColumn)) return nameof(ProcessItemViewModel.LastHourWriteBytes);
-        if (ReferenceEquals(column, TodayReadColumn)) return nameof(ProcessItemViewModel.TodayReadBytes);
-        if (ReferenceEquals(column, TodayWriteColumn)) return nameof(ProcessItemViewModel.TodayWriteBytes);
-        if (ReferenceEquals(column, ReadSpeedColumn)) return nameof(ProcessItemViewModel.FocusReadBytes);
-        if (ReferenceEquals(column, WriteSpeedColumn)) return nameof(ProcessItemViewModel.FocusWriteBytes);
-        if (ReferenceEquals(column, TotalSpeedColumn)) return nameof(ProcessItemViewModel.FocusTotalBytes);
-        return null;
+        var key = GetColumnKey(column);
+        if (key is null)
+        {
+            return null;
+        }
+
+        return key switch
+        {
+            ProcessColumnKeys.App => nameof(ProcessItemViewModel.ProcessName),
+            ProcessColumnKeys.AppDrive => nameof(ProcessItemViewModel.AppDriveText),
+            ProcessColumnKeys.Pid => nameof(ProcessItemViewModel.Pid),
+            ProcessColumnKeys.Instance => nameof(ProcessItemViewModel.InstanceCount),
+            ProcessColumnKeys.SinceStartRead => nameof(ProcessItemViewModel.SinceStartReadBytes),
+            ProcessColumnKeys.SinceStartWrite => nameof(ProcessItemViewModel.SinceStartWriteBytes),
+            ProcessColumnKeys.LastHourRead => nameof(ProcessItemViewModel.LastHourReadBytes),
+            ProcessColumnKeys.LastHourWrite => nameof(ProcessItemViewModel.LastHourWriteBytes),
+            ProcessColumnKeys.TodayRead => nameof(ProcessItemViewModel.TodayReadBytes),
+            ProcessColumnKeys.TodayWrite => nameof(ProcessItemViewModel.TodayWriteBytes),
+            ProcessColumnKeys.ReadSpeed => nameof(ProcessItemViewModel.FocusReadBytes),
+            ProcessColumnKeys.WriteSpeed => nameof(ProcessItemViewModel.FocusWriteBytes),
+            ProcessColumnKeys.TotalSpeed => nameof(ProcessItemViewModel.FocusTotalBytes),
+            _ => null
+        };
     }
 
-    /// <summary>从列取原始 header 名:优先 GridViewColumnHeader.Tag,其次 string Header。</summary>
-    internal static string? GetOriginalHeader(GridViewColumn column)
+    /// <summary>
+    /// 列 Key -&gt; 表头展示文案。展示文案与 Tag 解耦:Tag 只存稳定 ASCII Key,
+    /// 表头文本在渲染时按当前口径解析,切语言不会破坏排序、箭头回填与列宽记录。
+    /// </summary>
+    internal static string ResolveHeaderText(string key, string? rankingFocus = null)
     {
-        if (column.Header is GridViewColumnHeader gch)
+        var mode = RankingFocusMode.Normalize(rankingFocus);
+        return key switch
         {
-            return gch.Tag as string ?? gch.Content as string;
+            ProcessColumnKeys.App => L.Get("Process.Header.App"),
+            ProcessColumnKeys.ActualWriteDrive => L.Get("Process.Header.ActualWriteDrive"),
+            ProcessColumnKeys.ActualReadDrive => L.Get("Process.Header.ActualReadDrive"),
+            ProcessColumnKeys.TotalSpeed => RankingFocusMode.TotalHeader(mode),
+            ProcessColumnKeys.Sparkline => L.Get("Process.Header.Sparkline"),
+            ProcessColumnKeys.WriteSpeed => RankingFocusMode.WriteHeader(mode),
+            ProcessColumnKeys.ReadSpeed => RankingFocusMode.ReadHeader(mode),
+            ProcessColumnKeys.LastHourWrite => L.Get("Ranking.Header.Write.LastHour"),
+            ProcessColumnKeys.LastHourRead => L.Get("Ranking.Header.Read.LastHour"),
+            ProcessColumnKeys.SinceStartWrite => L.Get("Ranking.Header.Write.SinceStart"),
+            ProcessColumnKeys.SinceStartRead => L.Get("Ranking.Header.Read.SinceStart"),
+            ProcessColumnKeys.TodayWrite => L.Get("Process.Header.TodayWrite"),
+            ProcessColumnKeys.TodayRead => L.Get("Process.Header.TodayRead"),
+            ProcessColumnKeys.Instance => L.Get("Process.Header.Instance"),
+            ProcessColumnKeys.Pid => L.Get("Process.Header.Pid"),
+            ProcessColumnKeys.AppDrive => L.Get("Process.Header.AppDrive"),
+            ProcessColumnKeys.Operation => L.Get("Process.Header.Operation"),
+            _ => key
+        };
+    }
+
+    /// <summary>从列取稳定 ASCII 列 Key(GridViewColumnHeader.Tag)。</summary>
+    internal static string? GetColumnKey(GridViewColumn column)
+    {
+        return column.Header is GridViewColumnHeader gch ? gch.Tag as string : null;
+    }
+
+    /// <summary>
+    /// 从列取原始 header 文本:优先用稳定列 Key 解析(Content 可能已被排序箭头替换为 StackPanel),
+    /// 其次退回纯 string Header(未改造的兼容路径)。
+    /// </summary>
+    internal static string? GetOriginalHeader(GridViewColumn column, string? rankingFocus = null)
+    {
+        var key = GetColumnKey(column);
+        if (!string.IsNullOrEmpty(key))
+        {
+            return ResolveHeaderText(key, rankingFocus);
         }
         return column.Header as string;
     }
 
-    internal void RecaptureHeadersForTest() => CaptureOriginalHeaders();
+    internal void RecaptureHeadersForTest() => CaptureColumnKeys();
 
-    internal string? GetOriginalHeaderForTest(GridViewColumn column) => _originalHeaders.TryGetValue(column, out var h) ? h : null;
+    internal string? GetOriginalHeaderForTest(GridViewColumn column)
+        => _columnKeys.TryGetValue(column, out var key) ? ResolveHeaderText(key, _viewModel?.RankingFocus) : null;
 
-    /// <summary>捕获所有列的原始 Header 文本,用于排序后恢复(去除箭头)。</summary>
-    private void CaptureOriginalHeaders()
+    /// <summary>捕获所有列的稳定列 Key,用于排序后恢复表头(去除箭头)。</summary>
+    private void CaptureColumnKeys()
     {
-        _originalHeaders.Clear();
+        _columnKeys.Clear();
         if (ProcessList.View is GridView gridView)
         {
             foreach (var column in gridView.Columns)
             {
-                var header = GetOriginalHeader(column);
-                if (!string.IsNullOrEmpty(header))
+                var key = GetColumnKey(column);
+                if (!string.IsNullOrEmpty(key))
                 {
-                    _originalHeaders[column] = header;
+                    _columnKeys[column] = key;
                 }
             }
         }
     }
 
     /// <summary>
-    /// 更新所有列头:恢复原始 Header,然后为当前排序列添加统一矢量方向图标。
+    /// 更新所有列头:按稳定列 Key 重新解析表头,然后为当前排序列添加统一矢量方向图标。
     /// 在 OnLoaded 初始化默认排序时和 OnColumnHeaderClick 切换排序列时调用。
     /// </summary>
     private void UpdateColumnHeaderArrows()
@@ -544,23 +595,27 @@ public partial class ProcessListView : UserControl
             return;
         }
 
+        var focus = _viewModel?.RankingFocus;
+
         foreach (var column in gridView.Columns)
         {
-            if (_originalHeaders.TryGetValue(column, out var originalHeader))
+            if (_columnKeys.TryGetValue(column, out var key))
             {
+                var text = ResolveHeaderText(key, focus);
                 if (column.Header is GridViewColumnHeader gch)
                 {
-                    gch.Content = originalHeader;
+                    gch.Content = text;
                 }
                 else
                 {
-                    column.Header = originalHeader;
+                    column.Header = text;
                 }
             }
         }
 
-        if (_sortColumn is not null && _originalHeaders.TryGetValue(_sortColumn, out var headerText))
+        if (_sortColumn is not null && _columnKeys.TryGetValue(_sortColumn, out var sortKey))
         {
+            var headerText = ResolveHeaderText(sortKey, focus);
             if (_sortColumn.Header is GridViewColumnHeader gch2)
             {
                 gch2.Content = CreateSortHeader(headerText, _sortDirection);

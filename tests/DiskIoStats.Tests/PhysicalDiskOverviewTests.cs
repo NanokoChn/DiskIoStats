@@ -1,5 +1,6 @@
 using DiskIoStats.Collector;
 using DiskIoStats.History;
+using DiskIoStats.Localization;
 using DiskIoStats.Models;
 using DiskIoStats.ViewModels;
 
@@ -190,12 +191,17 @@ public sealed class PhysicalDiskOverviewTests
     public void MainWindow_BindsPhysicalDiskCollectionsAndKeepsVolumeReference()
     {
         var xaml = File.ReadAllText(FindView("MainWindow.xaml"));
+        var zh = L.LoadDictionaryForTesting(L.ZhCn);
         Assert.IsTrue(xaml.Contains("ItemsSource=\"{Binding PhysicalDisks}\""),
             "概览和磁盘页主区应绑定物理盘集合");
         Assert.IsTrue(xaml.Contains("ItemsSource=\"{Binding Disks}\""),
             "逻辑卷明细应保留独立入口,供卷规则与旧事件使用");
-        Assert.IsTrue(xaml.Contains("逻辑卷明细"));
-        Assert.IsTrue(xaml.Contains("物理盘分钟均速趋势"));
+        Assert.IsTrue(xaml.Contains("Header=\"{loc:Tr Disk.LogicalVolumeDetails}\""),
+            "逻辑卷明细应通过语言包键保留独立入口");
+        Assert.IsTrue(zh["Disk.LogicalVolumeDetails"].Contains("逻辑卷明细"));
+        Assert.IsTrue(xaml.Contains("Text=\"{loc:Tr HistoryReview.TrendTitle}\""),
+            "物理盘分钟均速趋势标题应通过语言包键提供");
+        Assert.IsTrue(zh["HistoryReview.TrendTitle"].Contains("物理盘分钟均速趋势"));
     }
 
     private static PhysicalDiskReading Reading(

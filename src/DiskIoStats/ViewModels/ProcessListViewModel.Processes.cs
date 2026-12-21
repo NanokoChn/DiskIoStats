@@ -8,6 +8,7 @@ using CommunityToolkit.Mvvm.Input;
 using DiskIoStats.Anomaly;
 using DiskIoStats.Config;
 using DiskIoStats.Helpers;
+using DiskIoStats.Localization;
 using DiskIoStats.Models;
 using DiskIoStats.Stats;
 
@@ -69,7 +70,7 @@ public partial class ProcessListViewModel
                 {
                     0 => "N/A",
                     1 => pids[0].ToString(),
-                    _ => "多个"
+                    _ => L.Get("Process.Pid.Multiple")
                 };
                 var primaryExecutablePath = string.IsNullOrWhiteSpace(primarySample.ExecutablePath)
                     ? executablePaths.FirstOrDefault()
@@ -77,7 +78,7 @@ public partial class ProcessListViewModel
                 var primaryPid = primarySample.Pid > 0
                     ? primarySample.Pid
                     : pids.FirstOrDefault();
-                var instanceCountText = instanceCount <= 0 ? "N/A" : $"{instanceCount} 个";
+                var instanceCountText = instanceCount <= 0 ? "N/A" : L.Format("Process.InstanceCount", instanceCount);
                 var executablePathText = BuildExecutablePathText(primaryExecutablePath, executablePaths.Length);
                 var primaryAppDrive = string.IsNullOrWhiteSpace(primaryExecutablePath)
                     ? null
@@ -313,7 +314,7 @@ public partial class ProcessListViewModel
                     existing.TodayReadBytes, existing.TodayWriteBytes);
                 existing.IsExited = true;
             }
-            else if (FilterActivity == "全部应用" && _seenAppNames.Contains(existing.ProcessName))
+            else if (FilterActivity == ProcessFilterKeys.All && _seenAppNames.Contains(existing.ProcessName))
             {
                 // P1-15:"全部"模式下,会话内曾出现的应用即使超过保留窗口也保留(灰显),直到应用重启。
                 existing.Update(0, 0, "0 B/s", "0 B/s", "0 B/s",
@@ -437,7 +438,13 @@ public partial class ProcessListViewModel
             }
         }
 
-        StatusText = $"已更新 · {DateTime.Now:HH:mm:ss} · 全部 {top.Count} 个应用（采样进程 {samples.Count}）";
+        StatusText = L.Plural(
+            "Process.Status.Updated",
+            "Process.Status.UpdatedPlural",
+            top.Count,
+            DateTime.Now.ToString("HH:mm:ss"),
+            top.Count,
+            samples.Count);
 
         UpdateAvailableDrives();
         ApplyFilters();
@@ -494,14 +501,8 @@ public partial class ProcessListViewModel
 
     partial void OnShowSparklineColumnChanged(bool value) => ApplyOverlays();
 
-    partial void OnRankingFocusLabelChanged(string value)
+    partial void OnRankingFocusChanged(string value)
     {
-        RankingFocus = value switch
-        {
-            "本次" => RankingFocusMode.SinceStart,
-            "近 1h" => RankingFocusMode.LastHour,
-            _ => RankingFocusMode.Speed
-        };
         ApplyOverlays();
         ColumnLayoutVersion++;
     }

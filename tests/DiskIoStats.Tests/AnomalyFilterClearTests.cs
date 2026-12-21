@@ -1,3 +1,4 @@
+using DiskIoStats.Anomaly;
 using DiskIoStats.ViewModels;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
@@ -12,13 +13,13 @@ public class AnomalyFilterClearTests
     {
         var vm = AnomalyTestHarness.CreateMainViewModelWithAnomalyOnDisk("C:", out _);
         vm.AnomalyDiskFilter = "C:";
-        vm.AnomalyTypeFilter = "严重";
+        vm.AnomalyTypeFilter = AnomalySeverityFilterKeys.Critical;
         vm.AnomalySearchText = "foo";
 
         vm.ClearAnomalyFiltersCommand.Execute(null);
 
-        Assert.AreEqual("全部", vm.AnomalyDiskFilter, "清除筛选应把磁盘筛选复位为'全部'(WP7-R2:不再用 null,否则下拉显示空白)");
-        Assert.AreEqual("全部", vm.AnomalyTypeFilter);
+        Assert.AreEqual(AnomalyDiskFilterKeys.All, vm.AnomalyDiskFilter, "清除筛选应把磁盘筛选复位为'全部'哨兵(WP7-R2:不再用 null,否则下拉显示空白)");
+        Assert.AreEqual(AnomalySeverityFilterKeys.All, vm.AnomalyTypeFilter);
         Assert.AreEqual(string.Empty, vm.AnomalySearchText);
     }
 
@@ -32,9 +33,9 @@ public class AnomalyFilterClearTests
         vm.AnomalyDiskFilter = "C:";
         Assert.IsNotNull(vm.AnomalyDiskFilter);
 
-        vm.AnomalyDiskFilter = "全部"; // ComboBox 选"全部"
+        vm.AnomalyDiskFilter = AnomalyDiskFilterKeys.All; // ComboBox 选"全部"
 
-        Assert.AreEqual("全部", vm.AnomalyDiskFilter, "选'全部'应保留选中项(下拉不显空白)且等价不过滤");
+        Assert.AreEqual(AnomalyDiskFilterKeys.All, vm.AnomalyDiskFilter, "选'全部'应保留选中项(下拉不显空白)且等价不过滤");
         // 不过滤:磁盘 C: 的事件仍可见
         Assert.IsTrue(vm.FilteredAnomalyEvents.Count() > 0);
     }
@@ -47,7 +48,9 @@ public class AnomalyFilterClearTests
         // Manually add disk to Disks collection since harness doesn't
         vm.Disks.Add(new DiskViewModel("C:"));
         // Since Disks is ObservableCollection, OnDisksChanged should trigger RefreshAnomalyDiskFilterOptions
-        Assert.IsTrue(vm.AnomalyDiskFilterOptions.Contains("全部"), "AnomalyDiskFilterOptions 应包含'全部'");
-        Assert.IsTrue(vm.AnomalyDiskFilterOptions.Contains("C:"), "AnomalyDiskFilterOptions 应包含'C:'");
+        Assert.IsTrue(vm.AnomalyDiskFilterOptions.Any(o => o.Key == AnomalyDiskFilterKeys.All),
+            "AnomalyDiskFilterOptions 应包含'全部'");
+        Assert.IsTrue(vm.AnomalyDiskFilterOptions.Any(o => o.Key == "C:"),
+            "AnomalyDiskFilterOptions 应包含'C:'");
     }
 }

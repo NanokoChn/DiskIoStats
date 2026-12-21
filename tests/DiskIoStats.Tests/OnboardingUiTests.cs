@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using DiskIoStats.Localization;
 
 namespace DiskIoStats.Tests;
 
@@ -84,12 +85,23 @@ public sealed class OnboardingUiTests
     [TestMethod]
     public void OnboardingWindow_CopyIsShortAndKeepsEssentialBoundary()
     {
-        Assert.IsTrue(Xaml.Contains("约 30 秒 · 可跳过"), "时间标签应独立显示并反映精简后的流程");
-        Assert.IsTrue(Xaml.Contains("数据仅供排查参考"), "应保留数据用途边界");
-        Assert.IsTrue(Xaml.Contains("不会清理、修复或杀毒"), "应说明工具不会执行破坏性处理");
-        Assert.IsTrue(Xaml.Contains("重要数据请保持独立备份"), "应提示重要数据独立备份");
-        Assert.IsFalse(Xaml.Contains("程序所在盘 vs 实际读写盘"), "首启流程不应提前讲解高级术语");
-        Assert.IsFalse(Xaml.Contains("需要按需授予管理员权限"), "首启流程不应承载高级权限说明");
+        // i18n(Task 4):引导文案已迁到语言包,XAML 只保留 {loc:Tr ...} 键。
+        // 断言范围改为 XAML + zh-CN 引导文案,保持"文案精简且保留边界说明"的原语义。
+        var zh = L.LoadDictionaryForTesting(L.ZhCn);
+        var onboardingCopy = string.Join(
+            "\n",
+            zh.Where(pair => pair.Key.StartsWith("Onboarding.", StringComparison.Ordinal))
+                .Select(pair => pair.Value));
+        var copy = Xaml + "\n" + onboardingCopy;
+
+        Assert.IsTrue(Xaml.Contains("{loc:Tr Onboarding.TimeTag}"), "时间标签应走语言包键");
+        Assert.IsTrue(Xaml.Contains("{loc:Tr Onboarding.Page3.BoundaryBody}"), "使用边界文案应走语言包键");
+        Assert.IsTrue(copy.Contains("约 30 秒 · 可跳过"), "时间标签应独立显示并反映精简后的流程");
+        Assert.IsTrue(copy.Contains("数据仅供排查参考"), "应保留数据用途边界");
+        Assert.IsTrue(copy.Contains("不会清理、修复或杀毒"), "应说明工具不会执行破坏性处理");
+        Assert.IsTrue(copy.Contains("重要数据请保持独立备份"), "应提示重要数据独立备份");
+        Assert.IsFalse(copy.Contains("程序所在盘 vs 实际读写盘"), "首启流程不应提前讲解高级术语");
+        Assert.IsFalse(copy.Contains("需要按需授予管理员权限"), "首启流程不应承载高级权限说明");
     }
 
     [TestMethod]

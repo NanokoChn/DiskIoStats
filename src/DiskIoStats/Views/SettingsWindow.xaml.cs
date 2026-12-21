@@ -8,6 +8,7 @@ using System.Windows.Input;
 using DiskIoStats.Anomaly;
 using DiskIoStats.Config;
 using DiskIoStats.Helpers;
+using DiskIoStats.Localization;
 using DiskIoStats.Stats;
 using DiskIoStats.Support;
 using DiskIoStats.ViewModels;
@@ -21,8 +22,8 @@ public partial class SettingsWindow : Window
     private static readonly int[] MinuteRetentionChoices = { 14, 30, 90, 180, 365 };
     private static readonly int[] TimeSlotLookbackChoices = { 7, 14, 30 };
 
-    private const string RetentionDaysText = "最近 30 天";
-    private const string RetentionCountText = "最近 1000 条";
+    private static string RetentionDaysText => L.Get("Settings.General.RetentionDays");
+    private static string RetentionCountText => L.Get("Settings.General.RetentionCount");
 
     private readonly AppSettings _settings;
     private List<ApplicationRuleListItem> _applicationRuleItems = new();
@@ -74,6 +75,13 @@ public partial class SettingsWindow : Window
         ThemeComboBox.ItemsSource = new[] { "System", "Light", "Dark" };
         ThemeComboBox.SelectedItem = SettingsStore.NormalizeTheme(_settings.Theme);
 
+        // i18n(Task 3):界面语言下拉。System 项用当前语言文案,zh-CN / en-US 固定自称 endonym,
+        // 保证误切英文后仍能一眼认出并切回中文。保存后由 MainWindow 判定是否提示重启。
+        LanguageLabelText.Text = L.Get("Language.Label");
+        LanguageHintText.Text = L.Get("Language.Hint");
+        LanguageComboBox.ItemsSource = L.CreateLanguageOptions();
+        LanguageComboBox.SelectedValue = SettingsStore.NormalizeLanguage(_settings.Language);
+
         NotifyInStatusBarCheckBox.IsChecked = _settings.NotifyInStatusBar;
         NotifyByTrayBalloonCheckBox.IsChecked = _settings.NotifyByTrayBalloon;
         NotifyByWindowsToastCheckBox.IsChecked = _settings.NotifyByWindowsToast;
@@ -117,7 +125,7 @@ public partial class SettingsWindow : Window
         }
         else
         {
-            DiskRuleStatusTextBlock.Text = "启动监控并发现磁盘后可设置专属规则";
+            DiskRuleStatusTextBlock.Text = L.Get("Settings.Alerts.DiskRuleNoDisk");
         }
 
         RefreshApplicationRulesList();
@@ -168,21 +176,21 @@ public partial class SettingsWindow : Window
 
     private static string GetColumnHeader(string key) => key switch
     {
-        ProcessColumnKeys.App => "应用",
-        ProcessColumnKeys.ActualWriteDrive => "文件请求写卷（ETW）",
-        ProcessColumnKeys.ActualReadDrive => "文件请求读卷（ETW）",
-        ProcessColumnKeys.TotalSpeed => "总速度",
-        ProcessColumnKeys.Sparkline => "走势",
-        ProcessColumnKeys.WriteSpeed => "写入",
-        ProcessColumnKeys.ReadSpeed => "读取",
-        ProcessColumnKeys.LastHourWrite => "近1h写入",
-        ProcessColumnKeys.LastHourRead => "近1h读取",
-        ProcessColumnKeys.SinceStartWrite => "本次写",
-        ProcessColumnKeys.SinceStartRead => "本次读",
-        ProcessColumnKeys.Instance => "实例",
+        ProcessColumnKeys.App => L.Get("ProcessColumn.App"),
+        ProcessColumnKeys.ActualWriteDrive => L.Get("ProcessColumn.ActualWriteDrive"),
+        ProcessColumnKeys.ActualReadDrive => L.Get("ProcessColumn.ActualReadDrive"),
+        ProcessColumnKeys.TotalSpeed => L.Get("ProcessColumn.TotalSpeed"),
+        ProcessColumnKeys.Sparkline => L.Get("ProcessColumn.Sparkline"),
+        ProcessColumnKeys.WriteSpeed => L.Get("ProcessColumn.WriteSpeed"),
+        ProcessColumnKeys.ReadSpeed => L.Get("ProcessColumn.ReadSpeed"),
+        ProcessColumnKeys.LastHourWrite => L.Get("ProcessColumn.LastHourWrite"),
+        ProcessColumnKeys.LastHourRead => L.Get("ProcessColumn.LastHourRead"),
+        ProcessColumnKeys.SinceStartWrite => L.Get("ProcessColumn.SinceStartWrite"),
+        ProcessColumnKeys.SinceStartRead => L.Get("ProcessColumn.SinceStartRead"),
+        ProcessColumnKeys.Instance => L.Get("ProcessColumn.Instance"),
         ProcessColumnKeys.Pid => "PID",
-        ProcessColumnKeys.AppDrive => "程序盘",
-        ProcessColumnKeys.Operation => "操作",
+        ProcessColumnKeys.AppDrive => L.Get("ProcessColumn.AppDrive"),
+        ProcessColumnKeys.Operation => L.Get("ProcessColumn.Operation"),
         _ => key
     };
 
@@ -243,7 +251,7 @@ public partial class SettingsWindow : Window
         var current = (CsvDirectoryTextBox.Text ?? string.Empty).Trim();
         var picked = DiskIoStats.Helpers.FolderPicker.PickFolder(
             initialDirectory: Directory.Exists(current) ? current : null,
-            title: "选择 CSV 文件存放目录",
+            title: L.Get("Settings.Csv.BrowseTooltip"),
             ownerHandle: new System.Windows.Interop.WindowInteropHelper(this).Handle);
         if (!string.IsNullOrWhiteSpace(picked))
         {
@@ -256,26 +264,26 @@ public partial class SettingsWindow : Window
         // P2:一次性收集全部非法输入,单个汇总弹窗提示(原实现逐字段短路,
         // 每次"确定"只弹一个错误,最坏情况用户要修正 17 次才能保存)。
         var errors = new List<string>();
-        var csvFlushInterval = ReadPositiveInt(CsvFlushIntervalTextBox.Text, "CSV flush 间隔", errors);
-        var cautionWriteMbps = ReadPositiveDouble(CautionWriteMbpsTextBox.Text, "短时偏高写入阈值", errors);
-        var cautionReadMbps = ReadPositiveDouble(CautionReadMbpsTextBox.Text, "短时偏高读取阈值", errors);
-        var cautionConsecutive = ReadPositiveInt(CautionConsecutiveCountTextBox.Text, "短时偏高连续次数", errors);
-        var burstWriteGb = ReadPositiveDouble(BurstWriteGbTextBox.Text, "短时大量写入阈值", errors);
-        var burstReadGb = ReadPositiveDouble(BurstReadGbTextBox.Text, "短时大量读取阈值", errors);
-        var burstWindowMinutes = ReadPositiveInt(BurstWindowMinutesTextBox.Text, "短时统计窗口", errors);
-        var sustainedHighWriteMbps = ReadPositiveDouble(SustainedHighWriteMbpsTextBox.Text, "持续高写入阈值", errors);
-        var sustainedHighReadMbps = ReadPositiveDouble(SustainedHighReadMbpsTextBox.Text, "持续高读取阈值", errors);
-        var lowSustainedWriteMbps = ReadPositiveDouble(LowSustainedWriteMbpsTextBox.Text, "低速长时间写入阈值", errors);
-        var lowSustainedReadMbps = ReadPositiveDouble(LowSustainedReadMbpsTextBox.Text, "低速长时间读取阈值", errors);
-        var sustainedHighMinutes = ReadPositiveInt(SustainedHighMinutesTextBox.Text, "持续高读写时间", errors);
-        var lowSustainedMinutes = ReadPositiveInt(LowSustainedMinutesTextBox.Text, "低速长时间持续时间", errors);
-        var lowSustainedWriteMinGb = ReadPositiveDouble(LowSustainedWriteMinGbTextBox.Text, "低速长时间写入最小累计", errors);
-        var lowSustainedReadMinGb = ReadPositiveDouble(LowSustainedReadMinGbTextBox.Text, "低速长时间读取最小累计", errors);
-        var defaultApplicationWriteMbps = ReadPositiveDouble(DefaultApplicationWriteMbpsTextBox.Text, "默认应用写入速度上限", errors);
-        var defaultApplicationReadMbps = ReadPositiveDouble(DefaultApplicationReadMbpsTextBox.Text, "默认应用读取速度上限", errors);
-        var defaultApplicationSustainedMinutes = ReadPositiveInt(DefaultApplicationSustainedMinutesTextBox.Text, "默认应用持续时间", errors);
-        var defaultApplicationLastHourWriteGb = ReadPositiveDouble(DefaultApplicationLastHourWriteGbTextBox.Text, "默认应用近1小时写入上限", errors);
-        var defaultApplicationLastHourReadGb = ReadPositiveDouble(DefaultApplicationLastHourReadGbTextBox.Text, "默认应用近1小时读取上限", errors);
+        var csvFlushInterval = ReadPositiveInt(CsvFlushIntervalTextBox.Text, L.Get("Settings.Field.CsvFlushInterval"), errors);
+        var cautionWriteMbps = ReadPositiveDouble(CautionWriteMbpsTextBox.Text, L.Get("Settings.Field.CautionWriteMbps"), errors);
+        var cautionReadMbps = ReadPositiveDouble(CautionReadMbpsTextBox.Text, L.Get("Settings.Field.CautionReadMbps"), errors);
+        var cautionConsecutive = ReadPositiveInt(CautionConsecutiveCountTextBox.Text, L.Get("Settings.Field.CautionConsecutive"), errors);
+        var burstWriteGb = ReadPositiveDouble(BurstWriteGbTextBox.Text, L.Get("Settings.Field.BurstWriteGb"), errors);
+        var burstReadGb = ReadPositiveDouble(BurstReadGbTextBox.Text, L.Get("Settings.Field.BurstReadGb"), errors);
+        var burstWindowMinutes = ReadPositiveInt(BurstWindowMinutesTextBox.Text, L.Get("Settings.Field.BurstWindowMinutes"), errors);
+        var sustainedHighWriteMbps = ReadPositiveDouble(SustainedHighWriteMbpsTextBox.Text, L.Get("Settings.Field.SustainedHighWriteMbps"), errors);
+        var sustainedHighReadMbps = ReadPositiveDouble(SustainedHighReadMbpsTextBox.Text, L.Get("Settings.Field.SustainedHighReadMbps"), errors);
+        var lowSustainedWriteMbps = ReadPositiveDouble(LowSustainedWriteMbpsTextBox.Text, L.Get("Settings.Field.LowSustainedWriteMbps"), errors);
+        var lowSustainedReadMbps = ReadPositiveDouble(LowSustainedReadMbpsTextBox.Text, L.Get("Settings.Field.LowSustainedReadMbps"), errors);
+        var sustainedHighMinutes = ReadPositiveInt(SustainedHighMinutesTextBox.Text, L.Get("Settings.Field.SustainedHighMinutes"), errors);
+        var lowSustainedMinutes = ReadPositiveInt(LowSustainedMinutesTextBox.Text, L.Get("Settings.Field.LowSustainedMinutes"), errors);
+        var lowSustainedWriteMinGb = ReadPositiveDouble(LowSustainedWriteMinGbTextBox.Text, L.Get("Settings.Field.LowSustainedWriteMinGb"), errors);
+        var lowSustainedReadMinGb = ReadPositiveDouble(LowSustainedReadMinGbTextBox.Text, L.Get("Settings.Field.LowSustainedReadMinGb"), errors);
+        var defaultApplicationWriteMbps = ReadPositiveDouble(DefaultApplicationWriteMbpsTextBox.Text, L.Get("Settings.Field.DefaultAppWriteMbps"), errors);
+        var defaultApplicationReadMbps = ReadPositiveDouble(DefaultApplicationReadMbpsTextBox.Text, L.Get("Settings.Field.DefaultAppReadMbps"), errors);
+        var defaultApplicationSustainedMinutes = ReadPositiveInt(DefaultApplicationSustainedMinutesTextBox.Text, L.Get("Settings.Field.DefaultAppSustainedMinutes"), errors);
+        var defaultApplicationLastHourWriteGb = ReadPositiveDouble(DefaultApplicationLastHourWriteGbTextBox.Text, L.Get("Settings.Field.DefaultAppLastHourWriteGb"), errors);
+        var defaultApplicationLastHourReadGb = ReadPositiveDouble(DefaultApplicationLastHourReadGbTextBox.Text, L.Get("Settings.Field.DefaultAppLastHourReadGb"), errors);
 
         // SMART 磨损阈值校验:0-100 且 critical > threshold。
         // 非法输入必须显式提示并恢复原值,不能让 NormalizeSmart 静默改写用户已点击确定的非法输入。
@@ -293,14 +301,14 @@ public partial class SettingsWindow : Window
         // 显式提示并中止保存(0 合法,表示无冷却)。
         if (!int.TryParse(NotificationCooldownTextBox.Text, NumberStyles.Integer, CultureInfo.CurrentCulture, out var cooldown) || cooldown < 0)
         {
-            errors.Add("通知冷却时间必须是大于等于 0 的整数(秒)。");
+            errors.Add(L.Get("Settings.Error.CooldownInvalid"));
         }
 
         if (errors.Count > 0)
         {
             MessageBox.Show(this,
-                "以下输入需要修正后才能保存:\n\n• " + string.Join("\n• ", errors),
-                "设置", MessageBoxButton.OK, MessageBoxImage.Warning);
+                L.Format("Settings.Error.Summary", string.Join("\n• ", errors)),
+                L.Get("Settings.Title"), MessageBoxButton.OK, MessageBoxImage.Warning);
             if (smartWearError is not null)
             {
                 ReloadSmartThresholdControlsFromSettings();
@@ -366,6 +374,9 @@ public partial class SettingsWindow : Window
         // WP4:保存主题选择(经 SettingsStore 白名单规范化)
         _settings.Theme = ThemeComboBox.SelectedItem as string ?? "System";
 
+        // i18n(Task 3):保存界面语言选择(经 SettingsStore 白名单规范化)
+        _settings.Language = SettingsStore.NormalizeLanguage(LanguageComboBox.SelectedValue as string);
+
         // WP4:NotifyInStatusBar 已实现,正常读写配置。
         _settings.NotifyInStatusBar = NotifyInStatusBarCheckBox.IsChecked == true;
         _settings.NotifyByTrayBalloon = NotifyByTrayBalloonCheckBox.IsChecked == true;
@@ -391,8 +402,8 @@ public partial class SettingsWindow : Window
     {
         var result = MessageBox.Show(
             this,
-            "将所有设置恢复为默认值。\n此操作在点击\"确定\"保存后才会写入磁盘,点击\"取消\"可放弃。",
-            "恢复默认",
+            L.Get("Settings.RestoreDefaults.Message"),
+            L.Get("Settings.RestoreDefaultsTitle"),
             MessageBoxButton.OKCancel,
             MessageBoxImage.Question);
         if (result != MessageBoxResult.OK)
@@ -448,6 +459,7 @@ public partial class SettingsWindow : Window
         settings.NotifyByWindowsToast = defaults.NotifyByWindowsToast;
         settings.NotificationCooldownSeconds = defaults.NotificationCooldownSeconds;
         settings.Theme = defaults.Theme;
+        settings.Language = defaults.Language;
         settings.CheckForUpdatesOnStartup = defaults.CheckForUpdatesOnStartup;
         settings.RankingFocus = defaults.RankingFocus;
         settings.MinuteRetentionDays = defaults.MinuteRetentionDays;
@@ -521,6 +533,7 @@ public partial class SettingsWindow : Window
         MinimizeToTrayOnStartupCheckBox.IsChecked = _settings.MinimizeToTrayOnStartup;
         CloseToTrayEnabledCheckBox.IsChecked = _settings.CloseToTrayEnabled;
         ThemeComboBox.SelectedItem = SettingsStore.NormalizeTheme(_settings.Theme);
+        LanguageComboBox.SelectedValue = SettingsStore.NormalizeLanguage(_settings.Language);
         NotifyInStatusBarCheckBox.IsChecked = _settings.NotifyInStatusBar;
         NotifyByTrayBalloonCheckBox.IsChecked = _settings.NotifyByTrayBalloon;
         NotifyByWindowsToastCheckBox.IsChecked = _settings.NotifyByWindowsToast;
@@ -550,8 +563,8 @@ public partial class SettingsWindow : Window
         RefreshApplicationRulesList();
         LoadSelectedDiskRule();
         BuildColumnConfigs();
-        DiskRuleStatusTextBlock.Text = "已恢复默认，点击确定保存生效";
-        ApplicationRuleStatusTextBlock.Text = "已恢复默认，点击确定保存生效";
+        DiskRuleStatusTextBlock.Text = L.Get("Settings.Status.RestoredDefaults");
+        ApplicationRuleStatusTextBlock.Text = L.Get("Settings.Status.RestoredDefaults");
     }
 
     private void OnDiskRuleDiskChanged(object sender, SelectionChangedEventArgs e)
@@ -567,9 +580,9 @@ public partial class SettingsWindow : Window
             return;
         }
 
-        if (!TryReadPositiveDouble(DiskRuleWriteMbpsTextBox.Text, "磁盘写入速度上限", out var writeMbps)
-            || !TryReadPositiveDouble(DiskRuleReadMbpsTextBox.Text, "磁盘读取速度上限", out var readMbps)
-            || !TryReadPositiveInt(DiskRuleMinutesTextBox.Text, "磁盘持续时间", out var minutes))
+        if (!TryReadPositiveDouble(DiskRuleWriteMbpsTextBox.Text, L.Get("Settings.Field.DiskWriteLimit"), out var writeMbps)
+            || !TryReadPositiveDouble(DiskRuleReadMbpsTextBox.Text, L.Get("Settings.Field.DiskReadLimit"), out var readMbps)
+            || !TryReadPositiveInt(DiskRuleMinutesTextBox.Text, L.Get("Settings.Field.DiskSustainedMinutes"), out var minutes))
         {
             return;
         }
@@ -585,7 +598,7 @@ public partial class SettingsWindow : Window
             SustainedHighMinutes = minutes
         });
 
-        DiskRuleStatusTextBlock.Text = "已保存，点击确定后生效";
+        DiskRuleStatusTextBlock.Text = L.Get("Settings.Status.SavedPendingOk");
     }
 
     private void OnDeleteDiskRuleClick(object sender, RoutedEventArgs e)
@@ -599,7 +612,7 @@ public partial class SettingsWindow : Window
         _settings.AnomalyRules.DiskRules.RemoveAll(rule =>
             string.Equals(rule.DiskId, diskId, StringComparison.OrdinalIgnoreCase));
         LoadSelectedDiskRule();
-        DiskRuleStatusTextBlock.Text = "已删除，点击确定后生效";
+        DiskRuleStatusTextBlock.Text = L.Get("Settings.Status.DeletedPendingOk");
     }
 
     private void LoadSelectedDiskRule()
@@ -617,7 +630,9 @@ public partial class SettingsWindow : Window
         DiskRuleWriteMbpsTextBox.Text = FormatNumber((rule?.SustainedHighWriteBytesPerSec ?? _settings.AnomalyRules.SustainedHighWriteBytesPerSec) / BytesPerMegabyte);
         DiskRuleReadMbpsTextBox.Text = FormatNumber((rule?.SustainedHighReadBytesPerSec ?? _settings.AnomalyRules.SustainedHighReadBytesPerSec) / BytesPerMegabyte);
         DiskRuleMinutesTextBox.Text = (rule?.SustainedHighMinutes ?? _settings.AnomalyRules.SustainedHighMinutes).ToString(CultureInfo.CurrentCulture);
-        DiskRuleStatusTextBlock.Text = rule is null ? "未设置专属规则" : "已设置专属规则";
+        DiskRuleStatusTextBlock.Text = rule is null
+            ? L.Get("Settings.Status.NoDiskRule")
+            : L.Get("Settings.Status.HasDiskRule");
     }
 
     private void OnApplicationRuleSelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -644,7 +659,7 @@ public partial class SettingsWindow : Window
 
         _settings.AnomalyRules.ApplicationRules[selected.Index] = window.Rule.Clone();
         RefreshApplicationRulesList(selected.Index);
-        ApplicationRuleStatusTextBlock.Text = "已编辑，点击确定后生效";
+        ApplicationRuleStatusTextBlock.Text = L.Get("Settings.Status.EditedPendingOk");
     }
 
     private void OnToggleApplicationRuleClick(object sender, RoutedEventArgs e)
@@ -658,8 +673,8 @@ public partial class SettingsWindow : Window
         selected.Rule.Enabled = !selected.Rule.Enabled;
         RefreshApplicationRulesList(selected.Index);
         ApplicationRuleStatusTextBlock.Text = selected.Rule.Enabled
-            ? "已启用，点击确定后生效"
-            : "已停用，点击确定后生效";
+            ? L.Get("Settings.Status.EnabledPendingOk")
+            : L.Get("Settings.Status.DisabledPendingOk");
     }
 
     private void OnDeleteApplicationRuleClick(object sender, RoutedEventArgs e)
@@ -672,8 +687,8 @@ public partial class SettingsWindow : Window
 
         var result = MessageBox.Show(
             this,
-            $"删除应用规则“{selected.Rule.ProcessName}”？",
-            "应用专属规则",
+            L.Format("Settings.AppRules.DeleteConfirmMessage", selected.Rule.ProcessName),
+            L.Get("Settings.Alerts.AppRuleTitle"),
             MessageBoxButton.OKCancel,
             MessageBoxImage.Warning);
         if (result != MessageBoxResult.OK)
@@ -683,7 +698,7 @@ public partial class SettingsWindow : Window
 
         _settings.AnomalyRules.ApplicationRules.RemoveAt(selected.Index);
         RefreshApplicationRulesList(Math.Min(selected.Index, _settings.AnomalyRules.ApplicationRules.Count - 1));
-        ApplicationRuleStatusTextBlock.Text = "已删除，点击确定后生效";
+        ApplicationRuleStatusTextBlock.Text = L.Get("Settings.Status.DeletedPendingOk");
     }
 
     private ApplicationRuleListItem? GetSelectedApplicationRule()
@@ -707,8 +722,12 @@ public partial class SettingsWindow : Window
         }
 
         ApplicationRuleStatusTextBlock.Text = _applicationRuleItems.Count == 0
-            ? "暂无应用规则"
-            : $"{_applicationRuleItems.Count} 条应用规则";
+            ? L.Get("Settings.AppRules.Empty")
+            : L.Plural(
+                "Settings.AppRules.CountSingular",
+                "Settings.AppRules.CountPlural",
+                _applicationRuleItems.Count,
+                _applicationRuleItems.Count);
         UpdateApplicationRuleButtons();
     }
 
@@ -727,7 +746,7 @@ public partial class SettingsWindow : Window
         {
             return value;
         }
-        errors.Add($"{label}必须是大于 0 的整数。");
+        errors.Add(L.Format("Settings.Error.PositiveInt", label));
         return null;
     }
 
@@ -740,7 +759,7 @@ public partial class SettingsWindow : Window
         {
             return value;
         }
-        errors.Add($"{label}必须是大于 0 的数字。");
+        errors.Add(L.Format("Settings.Error.PositiveDouble", label));
         return null;
     }
 
@@ -751,7 +770,7 @@ public partial class SettingsWindow : Window
             return true;
         }
 
-        MessageBox.Show(this, $"{label}必须是大于 0 的整数。", "设置", MessageBoxButton.OK, MessageBoxImage.Warning);
+        MessageBox.Show(this, L.Format("Settings.Error.PositiveInt", label), L.Get("Settings.Title"), MessageBoxButton.OK, MessageBoxImage.Warning);
         return false;
     }
 
@@ -764,7 +783,7 @@ public partial class SettingsWindow : Window
             return true;
         }
 
-        MessageBox.Show(this, $"{label}必须是大于 0 的数字。", "设置", MessageBoxButton.OK, MessageBoxImage.Warning);
+        MessageBox.Show(this, L.Format("Settings.Error.PositiveDouble", label), L.Get("Settings.Title"), MessageBoxButton.OK, MessageBoxImage.Warning);
         return false;
     }
 
@@ -780,16 +799,16 @@ public partial class SettingsWindow : Window
         if (!int.TryParse(thresholdText, NumberStyles.Integer, CultureInfo.CurrentCulture, out threshold)
             || threshold is < 0 or > 100)
         {
-            return "磨损%告警阈值必须是 0-100 的整数。";
+            return L.Get("Settings.Error.SmartWearThresholdRange");
         }
         if (!int.TryParse(criticalText, NumberStyles.Integer, CultureInfo.CurrentCulture, out critical)
             || critical is < 0 or > 100)
         {
-            return "磨损%高危阈值必须是 0-100 的整数。";
+            return L.Get("Settings.Error.SmartWearCriticalRange");
         }
         if (critical <= threshold)
         {
-            return "磨损%高危阈值必须大于告警阈值。";
+            return L.Get("Settings.Error.SmartWearCriticalMustExceed");
         }
         return null;
     }
@@ -814,8 +833,8 @@ public partial class SettingsWindow : Window
 
     private void InitializeAboutCard()
     {
-        AboutVersionText.Text = $"版本 {AppVersionInfo.InformationalVersion}";
-        AboutBuildText.Text = $"内部编号 {AppVersionInfo.Build}";
+        AboutVersionText.Text = L.Format("Settings.About.Version", AppVersionInfo.InformationalVersion);
+        AboutBuildText.Text = L.Format("Settings.About.Build", AppVersionInfo.Build);
         CheckForUpdatesOnStartupCheckBox.IsChecked = _settings.CheckForUpdatesOnStartup;
         var hasOrigin = AppVersionInfo.HasNetworkOrigin;
         AboutNetworkPanel.Visibility = hasOrigin ? Visibility.Visible : Visibility.Collapsed;
@@ -839,7 +858,7 @@ public partial class SettingsWindow : Window
 
         if (!SupportUrlOpener.TryOpenFolder(dir))
         {
-            AboutStatusText.Text = "无法打开数据目录";
+            AboutStatusText.Text = L.Get("Settings.About.CannotOpenDataDirectory");
         }
     }
 
@@ -847,19 +866,19 @@ public partial class SettingsWindow : Window
     {
         if (_checkingUpdates)
         {
-            AboutStatusText.Text = "正在检查中";
+            AboutStatusText.Text = L.Get("Settings.About.CheckingAlready");
             return;
         }
 
         if (_updateCoordinator is null)
         {
-            AboutStatusText.Text = "此构建未配置发布服务器。";
+            AboutStatusText.Text = L.Get("Common.NoOrigin");
             return;
         }
 
         _checkingUpdates = true;
         CheckForUpdatesButton.IsEnabled = false;
-        AboutStatusText.Text = "检查中";
+        AboutStatusText.Text = L.Get("Settings.About.Checking");
         try
         {
             var outcome = await _updateCoordinator.CheckAsync(
@@ -876,7 +895,7 @@ public partial class SettingsWindow : Window
         catch (Exception ex)
         {
             ErrorLogger.Log(ex, "SettingsWindow.OnCheckForUpdatesClick");
-            AboutStatusText.Text = "暂时无法检查更新";
+            AboutStatusText.Text = L.Get("Support.Update.CheckFailed");
         }
         finally
         {
@@ -893,7 +912,7 @@ public partial class SettingsWindow : Window
         };
         if (window.ShowDialog() == true)
         {
-            AboutStatusText.Text = "已发送，感谢反馈";
+            AboutStatusText.Text = L.Get("Support.Feedback.Sent");
         }
     }
 
@@ -902,7 +921,7 @@ public partial class SettingsWindow : Window
         if (!SupportEndpoints.IsHttpsOrigin(SupportEndpoints.Origin)
             || !SupportUrlOpener.TryOpen(SupportEndpoints.Origin))
         {
-            AboutStatusText.Text = "无法打开网站";
+            AboutStatusText.Text = L.Get("Settings.About.CannotOpenWebsite");
         }
     }
 
@@ -942,7 +961,7 @@ public partial class SettingsWindow : Window
 
         public ApplicationAnomalyRuleSettings Rule { get; }
 
-        public string EnabledText => Rule.Enabled ? "启用" : "停用";
+        public string EnabledText => Rule.Enabled ? L.Get("Common.Enabled") : L.Get("Common.Disabled");
 
         public string ProcessName => string.IsNullOrWhiteSpace(Rule.ProcessName) ? "N/A" : Rule.ProcessName;
 
@@ -990,7 +1009,7 @@ public partial class SettingsWindow : Window
         else
         {
             // DB 删除失败:保留列表项,提示用户
-            MessageBox.Show(this, "撤销失败,数据库删除异常,请查看错误日志后重试。", "撤销失败",
+            MessageBox.Show(this, L.Get("Settings.Suppression.RevokeFailedMessage"), L.Get("Settings.Suppression.RevokeFailedTitle"),
                 MessageBoxButton.OK, MessageBoxImage.Warning);
         }
     }
@@ -1006,8 +1025,8 @@ public partial class SettingsWindow : Window
 
         public string TargetTypeText => _rule.TargetType switch
         {
-            "Disk" => "磁盘",
-            "Application" => "应用",
+            "Disk" => L.Get("Common.Disk"),
+            "Application" => L.Get("Common.App"),
             _ => _rule.TargetType
         };
 
@@ -1015,13 +1034,13 @@ public partial class SettingsWindow : Window
 
         public string DirectionText => _rule.Direction switch
         {
-            AnomalyDirection.Write => "写入",
-            AnomalyDirection.Read => "读取",
-            _ => "全部"
+            AnomalyDirection.Write => L.Get("Common.Write"),
+            AnomalyDirection.Read => L.Get("Common.Read"),
+            _ => L.Get("Common.All")
         };
 
         public string ExpiresAtText => _rule.ExpiresAt is null
-            ? "永久"
+            ? L.Get("Common.Permanent")
             : _rule.ExpiresAt.Value.ToString("MM-dd HH:mm");
     }
 }

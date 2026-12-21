@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using DiskIoStats.Localization;
 
 namespace DiskIoStats.Support;
 
@@ -20,7 +21,7 @@ internal static class LatestManifestParser
     public static bool TryParse(string json, bool enforceGitHubHost, out LatestManifest? manifest, out string error)
     {
         manifest = null;
-        error = "无效的版本清单";
+        error = L.Get("Support.Manifest.Invalid");
         if (string.IsNullOrWhiteSpace(json))
         {
             return false;
@@ -33,7 +34,7 @@ internal static class LatestManifestParser
         }
         catch
         {
-            error = "版本清单不是合法 JSON";
+            error = L.Get("Support.Manifest.NotJson");
             return false;
         }
 
@@ -45,32 +46,32 @@ internal static class LatestManifestParser
         var schema = dto.SchemaVersion ?? 1;
         if (schema > 1 && (dto.Build is null || string.IsNullOrWhiteSpace(dto.DownloadUrl)))
         {
-            error = "无法识别的清单版本";
+            error = L.Get("Support.Manifest.UnknownSchema");
             return false;
         }
 
         if (dto.Build is null or <= 0)
         {
-            error = "build 必须为正整数";
+            error = L.Get("Support.Manifest.InvalidBuild");
             return false;
         }
 
         if (string.IsNullOrWhiteSpace(dto.Version))
         {
-            error = "version 不能为空";
+            error = L.Get("Support.Manifest.MissingVersion");
             return false;
         }
 
         if (string.IsNullOrWhiteSpace(dto.DownloadUrl)
             || !TryValidateDownloadUrl(dto.DownloadUrl, enforceGitHubHost, out var normalizedUrl))
         {
-            error = "downloadUrl 不是合法的 GitHub Release 页";
+            error = L.Get("Support.Manifest.InvalidDownloadUrl");
             return false;
         }
 
         if (dto.RequiresFullFolder == false)
         {
-            error = "当前版本只支持整目录安装包";
+            error = L.Get("Support.Manifest.FullFolderOnly");
             return false;
         }
 

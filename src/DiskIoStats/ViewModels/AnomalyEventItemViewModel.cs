@@ -1,6 +1,7 @@
 using CommunityToolkit.Mvvm.ComponentModel;
 using DiskIoStats.Anomaly;
 using DiskIoStats.Helpers;
+using DiskIoStats.Localization;
 
 namespace DiskIoStats.ViewModels;
 
@@ -15,13 +16,14 @@ public sealed partial class AnomalyEventItemViewModel : ObservableObject
     {
         Id = ev.Id;
         DiskId = ev.DiskId;
-        DirectionText = ev.Direction == AnomalyDirection.Write ? "写入" : "读取";
+        Direction = ev.Direction;
+        DirectionText = ev.Direction == AnomalyDirection.Write ? L.Get("Common.Write") : L.Get("Common.Read");
         Severity = ev.Severity;
         SeverityText = ev.Severity switch
         {
-            AnomalySeverity.Critical => "严重",
-            AnomalySeverity.Warning => "警告",
-            _ => "提示"
+            AnomalySeverity.Critical => L.Get("Anomaly.Severity.Critical"),
+            AnomalySeverity.Warning => L.Get("Anomaly.Severity.Warning"),
+            _ => L.Get("Anomaly.Severity.Info")
         };
         ApplyFrom(ev);
     }
@@ -32,6 +34,12 @@ public sealed partial class AnomalyEventItemViewModel : ObservableObject
 
     /// <summary>原始开始时间,供筛选栏按时间范围过滤。</summary>
     public DateTime StartedAt => _startedAt;
+
+    /// <summary>方向枚举,供筛选栏直接按枚举过滤(不再反查 <see cref="DirectionText"/> 文案)。</summary>
+    public AnomalyDirection Direction { get; }
+
+    /// <summary>是否为应用级异常事件(取代 <c>DiskId == "应用"</c> 判断)。</summary>
+    public bool IsApplicationEvent { get; private set; }
 
     public string DirectionText { get; }
 
@@ -45,7 +53,7 @@ public sealed partial class AnomalyEventItemViewModel : ObservableObject
 
     /// <summary>关联应用 hover 时显示的完整列表文本(每行:进程名 + 读写量)。</summary>
     public string SuspectedProcessesToolTipText =>
-        SuspectedProcesses.Count == 0 ? "暂无关联应用" :
+        SuspectedProcesses.Count == 0 ? L.Get("Anomaly.Suspect.NoRelatedApps") :
         string.Join("\n", SuspectedProcesses.Select(s => $"{s.ProcessName}  {s.ReadWriteText}"));
 
     /// <summary>是否存在疑似应用。</summary>
@@ -165,10 +173,11 @@ public sealed partial class AnomalyEventItemViewModel : ObservableObject
         WriteText = FormatHelper.FormatBytes(ev.TotalWriteBytes);
 
         // 事件对象：磁盘事件显示磁盘 ID，应用事件显示主嫌疑进程名
-        var isAppEvent = ev.Type == AnomalyType.ApplicationLimit || ev.DiskId == "应用";
-        PeakSourceText = isAppEvent ? "进程 I/O" : "逻辑卷";
+        var isAppEvent = AnomalyConstants.IsApplicationEvent(ev);
+        IsApplicationEvent = isAppEvent;
+        PeakSourceText = isAppEvent ? L.Get("Anomaly.PeakSource.ProcessIo") : L.Get("Anomaly.PeakSource.LogicalVolume");
         EventObjectText = isAppEvent
-            ? (ev.SuspectedProcesses.FirstOrDefault()?.ProcessName ?? "未知应用")
+            ? (ev.SuspectedProcesses.FirstOrDefault()?.ProcessName ?? L.Get("Anomaly.EventObject.UnknownApp"))
             : ev.DiskId;
 
         // 累计数据量：根据方向显示对应的数据
@@ -178,13 +187,13 @@ public sealed partial class AnomalyEventItemViewModel : ObservableObject
 
         // 关联应用：主应用 + "+N"
         var suspects = ev.SuspectedProcesses;
-        PrimarySuspectText = suspects.Count == 0 ? "暂无" : suspects[0].ProcessName;
+        PrimarySuspectText = suspects.Count == 0 ? L.Get("Anomaly.Suspect.None") : suspects[0].ProcessName;
         AdditionalSuspectCount = Math.Max(0, suspects.Count - 1);
         HasSuspectedProcesses = suspects.Count > 0;
 
         // 保留旧属性兼容（主应用 + "+N" 格式）
         SuspectedProcessText = suspects.Count == 0
-            ? "暂无"
+            ? L.Get("Anomaly.Suspect.None")
             : suspects.Count == 1
                 ? suspects[0].ProcessName
                 : $"{suspects[0].ProcessName} +{suspects.Count - 1}";
@@ -195,18 +204,21 @@ public sealed partial class AnomalyEventItemViewModel : ObservableObject
                 s.ProcessName,
                 s.Source == AnomalySuspectSource.Unknown
                     ? s.SourceLabel
-                    : $"{s.SourceLabel} · {s.ReadDisplayText} / {s.WriteDisplayText}"))
+                    : L.Format("Anomaly.Suspect.ReadWriteLine", s.SourceLabel, s.ReadDisplayText, s.WriteDisplayText)))
             .ToList();
 
-        DetailText = $"{EventObjectText} {TypeText}，{PeakSourceText} 峰值 {PeakText}，累计 {TotalDataText}";
+        DetailText = L.Format("Anomaly.Detail.Summary", EventObjectText, TypeText, PeakSourceText, PeakText, TotalDataText);
 
         // 恢复时间文本(进行中显示"进行中")
-        EndedAtText = ev.EndedAt?.ToString("MM-dd HH:mm:ss") ?? "进行中";
+        EndedAtText = ev.EndedAt?.ToString("MM-dd HH:mm:ss") ?? L.Get("Anomaly.EndedAt.InProgress");
 
-        // 处理记录(用户操作)
+        // 处理记录(用户操作);持久化动作值统一映射到当前语言
         UserActionText = string.IsNullOrEmpty(ev.UserAction)
-            ? "暂无处理记录"
-            : $"{ev.UserActionAt?.ToString("MM-dd HH:mm:ss") ?? "未知时间"}  {ev.UserAction}";
+            ? L.Get("Anomaly.UserAction.None")
+            : L.Format(
+                "Anomaly.UserAction.Line",
+                ev.UserActionAt?.ToString("MM-dd HH:mm:ss") ?? L.Get("Anomaly.UserAction.UnknownTime"),
+                AnomalyUserActions.ToDisplayText(ev.UserAction));
     }
 
     /// <summary>
@@ -227,11 +239,11 @@ public sealed partial class AnomalyEventItemViewModel : ObservableObject
 
     private static string MapStatusText(AnomalyStatus status) => status switch
     {
-        AnomalyStatus.Active => "持续中",
-        AnomalyStatus.Recovered => "已恢复",
-        AnomalyStatus.Acknowledged => "已确认",
-        AnomalyStatus.Ignored => "已忽略",
-        AnomalyStatus.Trusted => "已信任",
+        AnomalyStatus.Active => L.Get("Anomaly.Status.Active"),
+        AnomalyStatus.Recovered => L.Get("Anomaly.Status.Recovered"),
+        AnomalyStatus.Acknowledged => L.Get("Anomaly.Status.Acknowledged"),
+        AnomalyStatus.Ignored => L.Get("Anomaly.Status.Ignored"),
+        AnomalyStatus.Trusted => L.Get("Anomaly.Status.Trusted"),
         _ => status.ToString()
     };
 
@@ -242,15 +254,15 @@ public sealed partial class AnomalyEventItemViewModel : ObservableObject
 
         if (duration.TotalHours >= 1)
         {
-            return $"{(int)duration.TotalHours} 小时 {duration.Minutes} 分";
+            return L.Format("Common.Duration.HoursMinutes", (int)duration.TotalHours, duration.Minutes);
         }
 
         if (duration.TotalMinutes >= 1)
         {
-            return $"{(int)duration.TotalMinutes} 分 {duration.Seconds} 秒";
+            return L.Format("Common.Duration.MinutesSeconds", (int)duration.TotalMinutes, duration.Seconds);
         }
 
-        return $"{Math.Max(0, (int)duration.TotalSeconds)} 秒";
+        return L.Format("Common.Duration.Seconds", Math.Max(0, (int)duration.TotalSeconds));
     }
 }
 

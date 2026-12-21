@@ -15,6 +15,7 @@ using DiskIoStats.Export;
 using DiskIoStats.Helpers;
 using DiskIoStats.History;
 using DiskIoStats.Ipc;
+using DiskIoStats.Localization;
 using DiskIoStats.Models;
 using DiskIoStats.Services;
 using DiskIoStats.Stats;
@@ -316,31 +317,31 @@ public partial class MainViewModel : ObservableObject, IDisposable
     private ObservableCollection<DiskViewModel> _disks = new();
 
     [ObservableProperty]
-    private ObservableCollection<string> _overviewDiskViewOptions = new(new[] { "卡片视图", "紧凑视图" });
+    private ObservableCollection<LocalizedOption> _overviewDiskViewOptions = new(OverviewDiskViewModes.Options);
 
     [ObservableProperty]
-    private string _selectedOverviewDiskView = "卡片视图";
+    private string _selectedOverviewDiskView = OverviewDiskViewModes.Cards;
 
     public bool IsOverviewCardDiskView
     {
-        get => SelectedOverviewDiskView == "卡片视图";
+        get => SelectedOverviewDiskView == OverviewDiskViewModes.Cards;
         set
         {
             if (value)
             {
-                SelectedOverviewDiskView = "卡片视图";
+                SelectedOverviewDiskView = OverviewDiskViewModes.Cards;
             }
         }
     }
 
     public bool IsOverviewCompactDiskView
     {
-        get => SelectedOverviewDiskView == "紧凑视图";
+        get => SelectedOverviewDiskView == OverviewDiskViewModes.Compact;
         set
         {
             if (value)
             {
-                SelectedOverviewDiskView = "紧凑视图";
+                SelectedOverviewDiskView = OverviewDiskViewModes.Compact;
             }
         }
     }
@@ -383,7 +384,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
     /// 普通用户可理解的摘要;失败/丢失/质量降级仍在摘要中可见,不静默。
     /// </summary>
     [ObservableProperty]
-    private string _actualDiskAttributionStatusText = "高级精准定位未启用";
+    private string _actualDiskAttributionStatusText = L.Get("Attribution.Status.Disabled");
 
     /// <summary>
     /// P2:高级精准定位技术明细(完整计数器/映射表/IPC 指标),悬停状态文本时以 ToolTip 展示。
@@ -406,7 +407,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
     /// <summary>SMART 状态文本(供 UI 显示运行/未启用/失败状态)。Phase 1 仅诊断状态行。</summary>
     [ObservableProperty]
-    private string _smartStatusText = "SMART 未启用";
+    private string _smartStatusText = L.Get("Smart.Status.Disabled");
 
     /// <summary>是否显示 SMART 状态面板(禁用时隐藏,启用/错误/运行时可见)。</summary>
     [ObservableProperty]
@@ -504,7 +505,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
     }
 
     [ObservableProperty]
-    private string _statusText = "初始化中...";
+    private string _statusText = L.Get("Status.Initializing");
 
     /// <summary>
     /// 持久化警告文本(独立于 StatusText,不被 Refresh 覆盖)。
@@ -536,7 +537,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
     /// 顶部状态栏"监控已运行"文本(如"监控已运行 · 1:12:23"),随每次采样刷新。
     /// </summary>
     [ObservableProperty]
-    private string _appRunningTimeText = "监控已运行 · 0:00:00";
+    private string _appRunningTimeText = L.Format("Status.RunningTime", "0:00:00");
 
     /// <summary>
     /// 显式暂停状态,替代 MonitorStatusText 对中文字符串的包含判断。
@@ -552,7 +553,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
     private System.Windows.Threading.DispatcherTimer? _resetFlashTimer;
 
     /// <summary>重置按钮显示文本:反馈期间显示"已重置",否则"重置"。</summary>
-    public string ResetButtonText => IsResetFlash ? "已重置" : "重置";
+    public string ResetButtonText => IsResetFlash ? L.Get("Status.ResetDone") : L.Get("Status.Reset");
 
     /// <summary>暂停/恢复状态变更时触发,TrayHost 订阅以同步菜单文本。</summary>
     public event EventHandler<bool>? PausedStateChanged;
@@ -587,7 +588,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
             if (!ProcessCollectionEnabled)
             {
-                return $"数据更新于 · {DateTime.Now:HH:mm:ss}";
+                return L.Format("Status.DataUpdatedAt", DateTime.Now.ToString("HH:mm:ss"));
             }
 
             return StatusText;
@@ -595,8 +596,12 @@ public partial class MainViewModel : ObservableObject, IDisposable
     }
 
     public string OverviewActiveAnomalyText => HasActiveAnomalies
-        ? $"{ActiveAnomalyCount} 个持续中"
-        : "暂无异常";
+        ? L.Plural(
+            "Overview.Anomaly.Active.Singular",
+            "Overview.Anomaly.Active.Plural",
+            ActiveAnomalyCount,
+            ActiveAnomalyCount)
+        : L.Get("Overview.Anomaly.None");
 
     /// <summary>
     /// 当前活跃异常事件数(直接查 _anomalyHistory,与 HasActiveAnomalies 同源),
@@ -614,7 +619,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
         long bestRate = -1;
         foreach (var disk in PhysicalDisks)
         {
-            if (!string.Equals(disk.StatusText, "正常", StringComparison.Ordinal)) continue;
+            if (!disk.IsStatusNormal) continue;
             var rate = write ? disk.WriteBytesPerSec : disk.ReadBytesPerSec;
             if (rate > bestRate)
             {
@@ -625,41 +630,55 @@ public partial class MainViewModel : ObservableObject, IDisposable
         return best;
     }
 
-    public string OverviewHighestWriteName => FindHighestPhysical(write: true)?.DriveTitleText ?? "暂无有效采样";
+    public string OverviewHighestWriteName => FindHighestPhysical(write: true)?.DriveTitleText ?? L.Get("Overview.Highest.NoSample");
 
     public string OverviewHighestWriteRateText => FindHighestPhysical(write: true)?.WriteSpeedText ?? "—";
 
-    public string OverviewHighestReadName => FindHighestPhysical(write: false)?.DriveTitleText ?? "暂无有效采样";
+    public string OverviewHighestReadName => FindHighestPhysical(write: false)?.DriveTitleText ?? L.Get("Overview.Highest.NoSample");
 
     public string OverviewHighestReadRateText => FindHighestPhysical(write: false)?.ReadSpeedText ?? "—";
 
     public string OverviewLogText => _settings.CsvExportEnabled
-        ? $"CSV 已开启，每 {_settings.CsvFlushInterval} 次采样写入"
-        : "CSV 未开启";
+        ? L.Format("Overview.Log.CsvOn", _settings.CsvFlushInterval)
+        : L.Get("Overview.Log.CsvOff");
 
-    public string DiskSummaryOnlineText => $"{PhysicalDisks.Count} 块";
+    public string DiskSummaryOnlineText
+    {
+        get
+        {
+            var count = PhysicalDisks.Count;
+            return L.Plural("Disk.Summary.Count.Singular", "Disk.Summary.Count.Plural", count, count);
+        }
+    }
 
     /// <summary>设备卡数量只在身份/清单可确认时用于主统计;缺测按"本轮无有效差分"计数。</summary>
-    public string DiskSummaryAlertText => $"{PhysicalDisks.Count(d => d.StatusText != "正常")} 块";
+    public string DiskSummaryAlertText
+    {
+        get
+        {
+            var count = PhysicalDisks.Count(d => !d.IsStatusNormal);
+            return L.Plural("Disk.Summary.Count.Singular", "Disk.Summary.Count.Plural", count, count);
+        }
+    }
 
-    public string DiskHighestWriteName => FindHighestPhysical(write: true)?.DriveTitleText ?? "暂无有效物理盘采样";
+    public string DiskHighestWriteName => FindHighestPhysical(write: true)?.DriveTitleText ?? L.Get("Disk.Highest.NoSample");
 
     public string DiskHighestWriteSpeed => FindHighestPhysical(write: true)?.WriteSpeedText ?? "—";
 
-    public string DiskHighestReadName => FindHighestPhysical(write: false)?.DriveTitleText ?? "暂无有效物理盘采样";
+    public string DiskHighestReadName => FindHighestPhysical(write: false)?.DriveTitleText ?? L.Get("Disk.Highest.NoSample");
 
     public string DiskHighestReadSpeed => FindHighestPhysical(write: false)?.ReadSpeedText ?? "—";
 
     /// <summary>有设备卡但没有一块本轮拿到有效差分时,合计显示"缺测"而不是实测 0 B/s。</summary>
     private bool HasLivePhysicalSpeed =>
-        PhysicalDisks.Any(d => string.Equals(d.StatusText, "正常", StringComparison.Ordinal));
+        PhysicalDisks.Any(d => d.IsStatusNormal);
 
     private string FormatPhysicalTotalSpeed(Func<PhysicalDiskViewModel, long> selector) =>
         PhysicalDisks.Count == 0
             ? "—"
             : HasLivePhysicalSpeed
                 ? FormatHelper.FormatBytesPerSecond(PhysicalDisks.Sum(selector))
-                : "缺测";
+                : L.Get("Disk.Total.Missing");
 
     public string DiskTotalWriteSpeedText => FormatPhysicalTotalSpeed(d => d.WriteBytesPerSec);
 
@@ -681,18 +700,27 @@ public partial class MainViewModel : ObservableObject, IDisposable
             // 且与托盘菜单"继续监控"互相打架。
             if (IsPaused)
             {
-                return "已暂停 · 累计已冻结";
+                return L.Get("Status.Global.Paused");
             }
 
             if (!_hasReceivedValidDiskSample && PhysicalDisks.Count == 0)
             {
-                return "正在检测磁盘活动…";
+                return L.Get("Status.Global.Detecting");
             }
 
             var status = HasActiveAnomalies
-                ? $"{ActiveAnomalyCount} 个异常持续中"
-                : HasAlerts ? "读写偏高" : "监控正常";
-            return $"{status} · {PhysicalDisks.Count} 块物理盘";
+                ? L.Plural(
+                    "Status.Global.Anomaly.Singular",
+                    "Status.Global.Anomaly.Plural",
+                    ActiveAnomalyCount,
+                    ActiveAnomalyCount)
+                : HasAlerts ? L.Get("Status.Global.Alert") : L.Get("Status.Global.Normal");
+            return L.Plural(
+                "Status.Global.Summary.Singular",
+                "Status.Global.Summary.Plural",
+                PhysicalDisks.Count,
+                status,
+                PhysicalDisks.Count);
         }
     }
 
@@ -771,13 +799,17 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
     /// <summary>当前状态卡主文案。</summary>
     public string OverviewCurrentStateText => HasActiveAnomalies
-        ? $"{ActiveAnomalyCount} 个异常持续中"
-        : HasAlerts ? "磁盘读写偏高" : "磁盘读写正常";
+        ? L.Plural(
+            "Overview.State.Anomaly.Singular",
+            "Overview.State.Anomaly.Plural",
+            ActiveAnomalyCount,
+            ActiveAnomalyCount)
+        : HasAlerts ? L.Get("Overview.State.Alert") : L.Get("Overview.State.Normal");
 
     /// <summary>当前状态卡副标题。</summary>
     public string OverviewCurrentStateSubtitle => HasActiveAnomalies
-        ? "请查看异常详情"
-        : HasAlerts ? "存在短时高读写" : "所有磁盘运行正常";
+        ? L.Get("Overview.State.Subtitle.Anomaly")
+        : HasAlerts ? L.Get("Overview.State.Subtitle.Alert") : L.Get("Overview.State.Subtitle.Normal");
 
     /// <summary>活跃应用卡:当前 IO 最高的应用名。</summary>
     public string OverviewTopAppName
@@ -785,7 +817,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
         get
         {
             var p = ProcessList.OverviewProcesses.FirstOrDefault();
-            return p is null ? "暂无数据" : p.ProcessName;
+            return p is null ? L.Get("Overview.TopApp.NoData") : p.ProcessName;
         }
     }
 
@@ -799,26 +831,47 @@ public partial class MainViewModel : ObservableObject, IDisposable
         }
     }
 
+    /// <summary>活跃应用卡:速度行(方向 + 数值),整句本地化,避免 XAML 用 StringFormat 拼中文。</summary>
+    public string OverviewTopAppSpeedLineText => L.Format("Overview.Card.WriteLine", OverviewTopAppSpeed);
+
+    /// <summary>概览"磁盘状态"标题旁的物理盘数量标签(含括号,单复数)。</summary>
+    public string PhysicalDiskCountLabelText
+    {
+        get
+        {
+            var count = PhysicalDisks.Count;
+            return L.Plural(
+                "Overview.Disks.CountLabel.Singular",
+                "Overview.Disks.CountLabel.Plural",
+                count,
+                count);
+        }
+    }
+
     /// <summary>活跃应用卡:当前 IO 最高应用的真实图标(从 exe 提取)。</summary>
     public ImageSource? OverviewTopAppIcon => AppIconCache.GetIcon(ProcessList.OverviewProcesses.FirstOrDefault()?.ExecutablePath);
 
     public string GlobalStatusTitle => HasActiveAnomalies
-        ? $"{ActiveAnomalyCount} 个异常读写事件持续中"
-        : HasAlerts ? "磁盘读写偏高" : "磁盘读写正常";
+        ? L.Plural(
+            "Overview.GlobalTitle.Anomaly.Singular",
+            "Overview.GlobalTitle.Anomaly.Plural",
+            ActiveAnomalyCount,
+            ActiveAnomalyCount)
+        : HasAlerts ? L.Get("Overview.State.Alert") : L.Get("Overview.State.Normal");
 
     public string GlobalStatusDescription => HasActiveAnomalies
         ? AnomalySummaryText
         : HasAlerts && ActiveAlerts.Count > 0
             ? ActiveAlerts[0]
-            : "当前未发现持续或短时大量读写活动。";
+            : L.Get("Overview.GlobalDescription.NoActivity");
 
     /// <summary>
     /// 概览状态卡在无 Active 异常事件时的正文。
     /// BH-002:须尊重 HasAlerts,避免标题「偏高」与正文「系统运行稳定」并存。
     /// </summary>
     public string OverviewAnomalyEmptyBodyText => HasAlerts
-        ? "暂无异常事件，磁盘读写偏高"
-        : "暂无异常事件，系统运行稳定";
+        ? L.Get("Overview.AnomalyEmptyBody.Alert")
+        : L.Get("Overview.AnomalyEmptyBody.Normal");
 
     /// <summary>概览快捷处理目标:优先匹配当前轮播嫌疑所属 Active 事件,否则取最近 Active。</summary>
     public AnomalyEventItemViewModel? ResolveOverviewAnomalyTarget()
@@ -844,7 +897,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
     /// </summary>
     public string? OverviewSuspectCaveatText =>
         HasActiveAnomalies && !IsActualDiskAttributionRunning
-            ? "疑似应用来自进程 I/O（可能含网络/管道）。物理盘读写见磁盘页，应用与文件统计用于排查来源。"
+            ? L.Get("Overview.SuspectCaveat")
             : null;
 
     public bool HasOverviewSuspectCaveat => !string.IsNullOrEmpty(OverviewSuspectCaveatText);
@@ -953,11 +1006,11 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
     /// <summary>异常事件页的磁盘筛选。WP7-R2:默认"全部"与下拉 options 对齐，修复筛选器显示空白。</summary>
     [ObservableProperty]
-    private string _anomalyDiskFilter = "全部";
+    private string _anomalyDiskFilter = AnomalyDiskFilterKeys.All;
 
-    /// <summary>异常事件页签选中项："当前异常"/"历史事件"/"已忽略"。</summary>
+    /// <summary>异常事件页签选中项:<see cref="AnomalyTabKeys"/> 定义的稳定 Key。</summary>
     [ObservableProperty]
-    private string _selectedAnomalyTab = "当前异常";
+    private string _selectedAnomalyTab = AnomalyTabKeys.Active;
 
     /// <summary>当前异常页签计数(Active 状态)。</summary>
     public int ActiveTabCount => _anomalyHistory.Count(e => e.Status == AnomalyStatus.Active);
@@ -983,37 +1036,72 @@ public partial class MainViewModel : ObservableObject, IDisposable
     /// <summary>统计卡:已忽略数(Ignored + Trusted)。</summary>
     public int StatsIgnoredCount => _anomalyHistory.Count(e => e.Status is AnomalyStatus.Ignored or AnomalyStatus.Trusted);
 
-    /// <summary>筛选栏:时间范围("全部"/"今天"/"最近24小时"/"最近7天")。默认最近24小时。</summary>
+    /// <summary>筛选栏:时间范围(<see cref="AnomalyTimeFilterKeys"/>)。默认最近 24 小时。</summary>
     [ObservableProperty]
-    private string _anomalyTimeFilter = "最近24小时";
+    private string _anomalyTimeFilter = AnomalyTimeFilterKeys.Last24Hours;
 
-    /// <summary>筛选栏:事件对象("全部"/"磁盘事件"/"应用事件")。</summary>
+    /// <summary>筛选栏:事件对象(<see cref="AnomalyObjectFilterKeys"/>)。</summary>
     [ObservableProperty]
-    private string _anomalyObjectFilter = "全部";
+    private string _anomalyObjectFilter = AnomalyObjectFilterKeys.All;
 
-    /// <summary>筛选栏:方向("全部"/"写入"/"读取")。</summary>
+    /// <summary>筛选栏:方向(<see cref="AnomalyDirectionFilterKeys"/>)。</summary>
     [ObservableProperty]
-    private string _anomalyDirectionFilter = "全部";
+    private string _anomalyDirectionFilter = AnomalyDirectionFilterKeys.All;
 
-    /// <summary>筛选栏:状态("全部"/"持续中"/"已恢复"/"已确认"/"已忽略")。</summary>
+    /// <summary>筛选栏:状态(<see cref="AnomalyStatusFilterKeys"/>)。</summary>
     [ObservableProperty]
-    private string _anomalyStatusFilter = "全部";
+    private string _anomalyStatusFilter = AnomalyStatusFilterKeys.All;
 
-    /// <summary>筛选栏:异常类型("全部"/"严重"/"警告"/"提示")。</summary>
+    /// <summary>筛选栏:级别(<see cref="AnomalySeverityFilterKeys"/>)。</summary>
     [ObservableProperty]
-    private string _anomalyTypeFilter = "全部";
+    private string _anomalyTypeFilter = AnomalySeverityFilterKeys.All;
 
     /// <summary>筛选栏:搜索文本(匹配磁盘ID/事件对象/主嫌疑应用名)。</summary>
     [ObservableProperty]
     private string _anomalySearchText = string.Empty;
 
-        public ObservableCollection<string> AnomalyTimeFilterOptions { get; } = new(new[] { "全部", "今天", "最近24小时", "最近7天" });
-        public ObservableCollection<string> AnomalyObjectFilterOptions { get; } = new(new[] { "全部", "磁盘事件", "应用事件" });
-        public ObservableCollection<string> AnomalyDirectionFilterOptions { get; } = new(new[] { "全部", "写入", "读取" });
-        public ObservableCollection<string> AnomalyStatusFilterOptions { get; } = new(new[] { "全部", "持续中", "已恢复", "已确认", "已忽略" });
-        public ObservableCollection<string> AnomalyTypeFilterOptions { get; } = new(new[] { "全部", "严重", "警告", "提示" });
-        /// <summary>异常事件页磁盘筛选可选列表(首项"全部",其余来自当前磁盘集合)。</summary>
-        public ObservableCollection<string> AnomalyDiskFilterOptions { get; } = new ObservableCollection<string> { "全部" };
+    public ObservableCollection<LocalizedOption> AnomalyTimeFilterOptions { get; } = new(new[]
+    {
+        new LocalizedOption(AnomalyTimeFilterKeys.All, L.Get("Filter.All")),
+        new LocalizedOption(AnomalyTimeFilterKeys.Today, L.Get("Common.Range.Today")),
+        new LocalizedOption(AnomalyTimeFilterKeys.Last24Hours, L.Get("Filter.Time.Last24Hours")),
+        new LocalizedOption(AnomalyTimeFilterKeys.Last7Days, L.Get("Filter.Time.Last7Days"))
+    });
+
+    public ObservableCollection<LocalizedOption> AnomalyObjectFilterOptions { get; } = new(new[]
+    {
+        new LocalizedOption(AnomalyObjectFilterKeys.All, L.Get("Filter.All")),
+        new LocalizedOption(AnomalyObjectFilterKeys.Disk, L.Get("Filter.Object.Disk")),
+        new LocalizedOption(AnomalyObjectFilterKeys.Application, L.Get("Filter.Object.Application"))
+    });
+
+    public ObservableCollection<LocalizedOption> AnomalyDirectionFilterOptions { get; } = new(new[]
+    {
+        new LocalizedOption(AnomalyDirectionFilterKeys.All, L.Get("Filter.All")),
+        new LocalizedOption(AnomalyDirectionFilterKeys.Write, L.Get("Common.Write")),
+        new LocalizedOption(AnomalyDirectionFilterKeys.Read, L.Get("Common.Read"))
+    });
+
+    public ObservableCollection<LocalizedOption> AnomalyStatusFilterOptions { get; } = new(new[]
+    {
+        new LocalizedOption(AnomalyStatusFilterKeys.All, L.Get("Filter.All")),
+        new LocalizedOption(AnomalyStatusFilterKeys.Active, L.Get("Anomaly.Status.Active")),
+        new LocalizedOption(AnomalyStatusFilterKeys.Recovered, L.Get("Anomaly.Status.Recovered")),
+        new LocalizedOption(AnomalyStatusFilterKeys.Acknowledged, L.Get("Anomaly.Status.Acknowledged")),
+        new LocalizedOption(AnomalyStatusFilterKeys.Ignored, L.Get("Anomaly.Status.Ignored"))
+    });
+
+    public ObservableCollection<LocalizedOption> AnomalyTypeFilterOptions { get; } = new(new[]
+    {
+        new LocalizedOption(AnomalySeverityFilterKeys.All, L.Get("Filter.All")),
+        new LocalizedOption(AnomalySeverityFilterKeys.Critical, L.Get("Anomaly.Severity.Critical")),
+        new LocalizedOption(AnomalySeverityFilterKeys.Warning, L.Get("Anomaly.Severity.Warning")),
+        new LocalizedOption(AnomalySeverityFilterKeys.Info, L.Get("Anomaly.Severity.Info"))
+    });
+
+    /// <summary>异常事件页磁盘筛选可选列表(首项"全部",其余来自当前磁盘集合)。</summary>
+    public ObservableCollection<LocalizedOption> AnomalyDiskFilterOptions { get; } =
+        new() { new LocalizedOption(AnomalyDiskFilterKeys.All, L.Get("Filter.All")) };
 
     /// <summary>筛选后的异常事件(按页签 + 磁盘筛选 + 筛选栏)。</summary>
     public IEnumerable<AnomalyEventItemViewModel> FilteredAnomalyEvents
@@ -1024,59 +1112,65 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
             query = SelectedAnomalyTab switch
             {
-                "当前异常" => query.Where(e => e.Status == AnomalyStatus.Active),
-                "历史事件" => query.Where(e => e.Status is AnomalyStatus.Recovered or AnomalyStatus.Acknowledged),
-                "已忽略" => query.Where(e => e.Status is AnomalyStatus.Ignored or AnomalyStatus.Trusted),
+                AnomalyTabKeys.Active => query.Where(e => e.Status == AnomalyStatus.Active),
+                AnomalyTabKeys.History => query.Where(e => e.Status is AnomalyStatus.Recovered or AnomalyStatus.Acknowledged),
+                AnomalyTabKeys.Ignored => query.Where(e => e.Status is AnomalyStatus.Ignored or AnomalyStatus.Trusted),
                 _ => query
             };
 
-            if (!string.IsNullOrEmpty(AnomalyDiskFilter) && AnomalyDiskFilter.Trim() != "全部")
+            if (!string.IsNullOrEmpty(AnomalyDiskFilter) && AnomalyDiskFilter.Trim() != AnomalyDiskFilterKeys.All)
             {
                 var filter = AnomalyDiskFilter.Trim();
                 query = query.Where(e =>
                     string.Equals(e.DiskId?.Trim(), filter, StringComparison.OrdinalIgnoreCase));
             }
 
-            if (AnomalyTimeFilter != "全部")
+            if (AnomalyTimeFilter != AnomalyTimeFilterKeys.All)
             {
                 var cutoff = AnomalyTimeFilter switch
                 {
-                    "今天" => DateTime.Today,
-                    "最近24小时" => DateTime.Now.AddHours(-24),
-                    "最近7天" => DateTime.Now.AddDays(-7),
+                    AnomalyTimeFilterKeys.Today => DateTime.Today,
+                    AnomalyTimeFilterKeys.Last24Hours => DateTime.Now.AddHours(-24),
+                    AnomalyTimeFilterKeys.Last7Days => DateTime.Now.AddDays(-7),
                     _ => DateTime.MinValue
                 };
                 if (cutoff > DateTime.MinValue)
                     query = query.Where(e => e.StartedAt >= cutoff);
             }
 
-            if (AnomalyObjectFilter == "磁盘事件")
-                query = query.Where(e => e.DiskId != "应用");
-            else if (AnomalyObjectFilter == "应用事件")
-                query = query.Where(e => e.DiskId == "应用");
+            if (AnomalyObjectFilter == AnomalyObjectFilterKeys.Disk)
+                query = query.Where(e => !e.IsApplicationEvent);
+            else if (AnomalyObjectFilter == AnomalyObjectFilterKeys.Application)
+                query = query.Where(e => e.IsApplicationEvent);
 
-            if (AnomalyDirectionFilter != "全部")
-                query = query.Where(e => e.DirectionText == AnomalyDirectionFilter);
+            // 方向筛选直接比对枚举,不再反查 DirectionText 文案;未知 Key 与旧实现一致返回空集。
+            query = AnomalyDirectionFilter switch
+            {
+                AnomalyDirectionFilterKeys.All => query,
+                AnomalyDirectionFilterKeys.Write => query.Where(e => e.Direction == AnomalyDirection.Write),
+                AnomalyDirectionFilterKeys.Read => query.Where(e => e.Direction == AnomalyDirection.Read),
+                _ => query.Where(_ => false)
+            };
 
-            if (AnomalyStatusFilter != "全部")
+            if (AnomalyStatusFilter != AnomalyStatusFilterKeys.All)
             {
                 query = AnomalyStatusFilter switch
                 {
-                    "持续中" => query.Where(e => e.Status == AnomalyStatus.Active),
-                    "已恢复" => query.Where(e => e.Status == AnomalyStatus.Recovered),
-                    "已确认" => query.Where(e => e.Status == AnomalyStatus.Acknowledged),
-                    "已忽略" => query.Where(e => e.Status is AnomalyStatus.Ignored or AnomalyStatus.Trusted),
+                    AnomalyStatusFilterKeys.Active => query.Where(e => e.Status == AnomalyStatus.Active),
+                    AnomalyStatusFilterKeys.Recovered => query.Where(e => e.Status == AnomalyStatus.Recovered),
+                    AnomalyStatusFilterKeys.Acknowledged => query.Where(e => e.Status == AnomalyStatus.Acknowledged),
+                    AnomalyStatusFilterKeys.Ignored => query.Where(e => e.Status is AnomalyStatus.Ignored or AnomalyStatus.Trusted),
                     _ => query
                 };
             }
 
-            if (AnomalyTypeFilter != "全部")
+            if (AnomalyTypeFilter != AnomalySeverityFilterKeys.All)
             {
                 query = AnomalyTypeFilter switch
                 {
-                    "严重" => query.Where(e => e.Severity == AnomalySeverity.Critical),
-                    "警告" => query.Where(e => e.Severity == AnomalySeverity.Warning),
-                    "提示" => query.Where(e => e.Severity == AnomalySeverity.Info),
+                    AnomalySeverityFilterKeys.Critical => query.Where(e => e.Severity == AnomalySeverity.Critical),
+                    AnomalySeverityFilterKeys.Warning => query.Where(e => e.Severity == AnomalySeverity.Warning),
+                    AnomalySeverityFilterKeys.Info => query.Where(e => e.Severity == AnomalySeverity.Info),
                     _ => query
                 };
             }
@@ -1104,9 +1198,15 @@ public partial class MainViewModel : ObservableObject, IDisposable
         {
             var diskCount = Disks.Count;
             var elapsed = DateTime.Now - _appStartTime;
-            var elapsedText = FormatElapsedChinese(elapsed);
-            var status = IsPaused ? "监控已暂停" : "监控正常";
-            return $"{status} · {diskCount} 个磁盘 · 已运行 {elapsedText}";
+            var elapsedText = FormatElapsed(elapsed);
+            var status = IsPaused ? L.Get("AnomalyPage.Status.Paused") : L.Get("AnomalyPage.Status.Normal");
+            return L.Plural(
+                "AnomalyPage.StatusBar.Singular",
+                "AnomalyPage.StatusBar.Plural",
+                diskCount,
+                status,
+                diskCount,
+                elapsedText);
         }
     }
 
@@ -1123,14 +1223,14 @@ public partial class MainViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(AnomalyPageStatusBarText));
     }
 
-    /// <summary>格式化运行时长为中文(小时/分/秒)。</summary>
-    private static string FormatElapsedChinese(TimeSpan elapsed)
+    /// <summary>格式化运行时长(小时/分/秒),按当前语言渲染单位。</summary>
+    private static string FormatElapsed(TimeSpan elapsed)
     {
         if (elapsed.TotalHours >= 1)
-            return $"{(int)elapsed.TotalHours} 小时 {elapsed.Minutes} 分";
+            return L.Format("Common.Duration.HoursMinutes", (int)elapsed.TotalHours, elapsed.Minutes);
         if (elapsed.TotalMinutes >= 1)
-            return $"{(int)elapsed.TotalMinutes} 分 {elapsed.Seconds} 秒";
-        return $"{(int)elapsed.TotalSeconds} 秒";
+            return L.Format("Common.Duration.MinutesSeconds", (int)elapsed.TotalMinutes, elapsed.Seconds);
+        return L.Format("Common.Duration.Seconds", (int)elapsed.TotalSeconds);
     }
 
     /// <summary>设置磁盘筛选并刷新视图。</summary>
@@ -1143,14 +1243,14 @@ public partial class MainViewModel : ObservableObject, IDisposable
     /// <summary>从应用排行跳转到实时异常事件页时,按应用名搜索磁盘事件与应用事件。</summary>
     public void ShowAnomalyEventsForApp(string processName)
     {
-        AnomalyObjectFilter = "全部";
+        AnomalyObjectFilter = AnomalyObjectFilterKeys.All;
         AnomalySearchText = processName ?? string.Empty;
     }
 
     /// <summary>清除磁盘筛选。</summary>
     public void ClearAnomalyDiskFilter()
     {
-        AnomalyDiskFilter = "全部";
+        AnomalyDiskFilter = AnomalyDiskFilterKeys.All;
         RefreshAnomalyFilter();
     }
 
@@ -1171,13 +1271,13 @@ public partial class MainViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private void ClearAnomalyFilters()
     {
-        AnomalyTimeFilter = "最近24小时";
-        AnomalyObjectFilter = "全部";
-        AnomalyDirectionFilter = "全部";
-        AnomalyStatusFilter = "全部";
-        AnomalyTypeFilter = "全部";
+        AnomalyTimeFilter = AnomalyTimeFilterKeys.Last24Hours;
+        AnomalyObjectFilter = AnomalyObjectFilterKeys.All;
+        AnomalyDirectionFilter = AnomalyDirectionFilterKeys.All;
+        AnomalyStatusFilter = AnomalyStatusFilterKeys.All;
+        AnomalyTypeFilter = AnomalySeverityFilterKeys.All;
         AnomalySearchText = string.Empty;
-        AnomalyDiskFilter = "全部"; // P0-3:一并清除磁盘筛选(WP7-R2:用"全部"哨兵而非 null,保持下拉可读)
+        AnomalyDiskFilter = AnomalyDiskFilterKeys.All; // P0-3:一并清除磁盘筛选(WP7-R2:用"全部"哨兵而非 null,保持下拉可读)
     }
 
     /// <summary>
@@ -1190,7 +1290,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
         var sb = new StringBuilder();
         // UTF-8 BOM:确保 Excel 正确识别中文(Excel 默认 GBK,无 BOM 会乱码)
         sb.Append('\uFEFF');
-        sb.AppendLine("时间,事件对象,异常类型,方向,严重程度,峰值,持续时间,累计数据量,状态,主嫌疑应用,额外应用数");
+        sb.AppendLine(L.Get("Anomaly.Export.CsvHeader"));
         foreach (var e in FilteredAnomalyEvents)
         {
             sb.AppendLine(string.Join(",",
@@ -1231,7 +1331,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
     }
 
     [ObservableProperty]
-    private string _anomalySummaryText = "未发现异常读写活动";
+    private string _anomalySummaryText = L.Get("Anomaly.Summary.None");
 
     [ObservableProperty]
     private bool _hasActiveAnomalies;
@@ -1308,7 +1408,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
     /// </summary>
     public void SetProcessCollectorError(string message)
     {
-        ProcessList.SetError($"进程采集器不可用:{message}");
+        ProcessList.SetError(L.Format("Status.ProcessCollectorUnavailable", message));
     }
 
     /// <summary>
@@ -1874,10 +1974,10 @@ public partial class MainViewModel : ObservableObject, IDisposable
             {
                 IsActualDiskAttributionRunning = false;
                 ShowAttributionStatus = false;
-                ActualDiskAttributionStatusText = "高级精准定位未启用";
+                ActualDiskAttributionStatusText = L.Get("Attribution.Status.Disabled");
                 IsSmartRunning = false;
                 ShowSmartStatus = false;
-                SmartStatusText = "SMART 未启用";
+                SmartStatusText = L.Get("Smart.Status.Disabled");
                 ApplyActualDriveColumnVisibility();
                 _lastWriteDriveByApp.Clear();
                 _lastReadDriveByApp.Clear();
@@ -1901,7 +2001,9 @@ public partial class MainViewModel : ObservableObject, IDisposable
                 {
                     IsActualDiskAttributionRunning = false;
                     ShowAttributionStatus = true;
-                    ActualDiskAttributionStatusText = $"高级精准定位启动失败:{_launcher.LastError ?? "未知错误"}（已降级为未启用）";
+                    ActualDiskAttributionStatusText = L.Format(
+                        "Attribution.Status.StartFailed",
+                        _launcher.LastError ?? L.Get("Common.UnknownError"));
                 }
                 else
                 {
@@ -1911,7 +2013,9 @@ public partial class MainViewModel : ObservableObject, IDisposable
                 {
                     IsSmartRunning = false;
                     ShowSmartStatus = true;
-                    SmartStatusText = $"SMART 启动失败(需启用提权辅助进程):{_launcher.LastError ?? "未知错误"}（已降级为未启用）";
+                    SmartStatusText = L.Format(
+                        "Smart.Status.StartFailed",
+                        _launcher.LastError ?? L.Get("Common.UnknownError"));
                 }
                 else
                 {
@@ -1945,7 +2049,9 @@ public partial class MainViewModel : ObservableObject, IDisposable
                 if (etwEnabled)
                 {
                     ShowAttributionStatus = true;
-                    ActualDiskAttributionStatusText = $"高级精准定位连接失败:{_ipcClient.LastError ?? "未知错误"}";
+                    ActualDiskAttributionStatusText = L.Format(
+                        "Attribution.Status.ConnectFailed",
+                        _ipcClient.LastError ?? L.Get("Common.UnknownError"));
                 }
                 else
                 {
@@ -1954,7 +2060,9 @@ public partial class MainViewModel : ObservableObject, IDisposable
                 if (smartEnabled)
                 {
                     ShowSmartStatus = true;
-                    SmartStatusText = $"SMART 连接失败:{_ipcClient.LastError ?? "未知错误"}";
+                    SmartStatusText = L.Format(
+                        "Smart.Status.ConnectFailed",
+                        _ipcClient.LastError ?? L.Get("Common.UnknownError"));
                 }
                 else
                 {
@@ -1984,7 +2092,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
                 if (_cts.IsCancellationRequested) return;
                 ActualDiskAttributionStatusText = status != null
                     ? FormatTraceHostStatus(status)
-                    : "高级精准定位已连接(状态待获取)";
+                    : L.Get("Attribution.Status.ConnectedPending");
             }
             else
             {
@@ -1995,12 +2103,12 @@ public partial class MainViewModel : ObservableObject, IDisposable
             if (smartEnabled)
             {
                 ShowSmartStatus = true;
-                SmartStatusText = "SMART 已连接,等待首采样";
+                SmartStatusText = L.Get("Smart.Status.ConnectedWaiting");
             }
             else
             {
                 ShowSmartStatus = false;
-                SmartStatusText = "SMART 未启用";
+                SmartStatusText = L.Get("Smart.Status.Disabled");
             }
         }
         catch (OperationCanceledException)
@@ -2014,13 +2122,13 @@ public partial class MainViewModel : ObservableObject, IDisposable
             {
                 IsActualDiskAttributionRunning = false;
                 ShowAttributionStatus = true;
-                ActualDiskAttributionStatusText = $"高级精准定位配置失败:{ex.Message}";
+                ActualDiskAttributionStatusText = L.Format("Attribution.Status.ConfigFailed", ex.Message);
             }
             if (_settings.Smart.Enabled)
             {
                 IsSmartRunning = false;
                 ShowSmartStatus = true;
-                SmartStatusText = $"SMART 配置失败:{ex.Message}";
+                SmartStatusText = L.Format("Smart.Status.ConfigFailed", ex.Message);
             }
             ErrorLogger.Log(ex, "MainViewModel.ApplyActualDiskAttributionSettingsAsync");
         }
@@ -2228,7 +2336,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
         // 若与在途刷新并发会导致旧请求读到半截响应;闸门 5s 超时则跳过本轮重连。
         if (!await _ipcGate.WaitAsync(TimeSpan.FromSeconds(5), cancellationToken))
         {
-            _ipcClient.LastError = "IPC 闸门超时,跳过重连";
+            _ipcClient.LastError = L.Get("Ipc.GateTimeoutSkipReconnect");
             return false;
         }
 
@@ -2239,7 +2347,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
                 // 检查 TraceHost 是否仍在运行(UAC 拒绝后可能已退出)
                 if (!_launcher.IsHostRunning)
                 {
-                    _ipcClient.LastError = "TraceHost 进程已退出";
+                    _ipcClient.LastError = L.Get("Ipc.TraceHostExited");
                     return false;
                 }
 
@@ -2288,7 +2396,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
         // (启动失败/测试注入的伪启动器),后者不走此分支。
         if (launcher is { HostProcess: not null } && !launcher.IsHostRunning)
         {
-            ActualDiskAttributionStatusText = "高级精准定位:TraceHost 已退出,请重新启用";
+            ActualDiskAttributionStatusText = L.Get("Attribution.Status.HostExited");
             ClearActualDriveAttributionDisplay();
             return;
         }
@@ -2299,7 +2407,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
             // 提示重新启用,并清理可能残留的归因展示(F-16)。
             if (launcher != null && !launcher.IsHostRunning && _etwAttributorLastEnabled)
             {
-                ActualDiskAttributionStatusText = "高级精准定位:TraceHost 已退出,请重新启用";
+                ActualDiskAttributionStatusText = L.Get("Attribution.Status.HostExited");
                 ClearActualDriveAttributionDisplay();
                 return;
             }
@@ -2312,7 +2420,8 @@ public partial class MainViewModel : ObservableObject, IDisposable
                 // F-16:放弃重连后归因数据已过期,同样清理展示,不留冻结旧值。
                 if (_ipcReconnect.IsExhausted)
                 {
-                    ActualDiskAttributionStatusText = $"高级精准定位:IPC 重连失败({_ipcReconnect.FailureCount} 次),请重新启用";
+                    ActualDiskAttributionStatusText = L.Format(
+                        "Attribution.Status.ReconnectExhausted", _ipcReconnect.FailureCount);
                     ClearActualDriveAttributionDisplay();
                     return;
                 }
@@ -2321,12 +2430,14 @@ public partial class MainViewModel : ObservableObject, IDisposable
                 var now = DateTime.UtcNow;
                 if (!_ipcReconnect.CanAttempt(now))
                 {
-                    ActualDiskAttributionStatusText = $"高级精准定位:IPC 断开,等待重连(已失败 {_ipcReconnect.FailureCount} 次)...";
+                    ActualDiskAttributionStatusText = L.Format(
+                        "Attribution.Status.DisconnectedWaiting", _ipcReconnect.FailureCount);
                     ShowAttributionStatus = true;
                     return;
                 }
 
-                ActualDiskAttributionStatusText = $"高级精准定位:IPC 断开,正在重连(第 {_ipcReconnect.FailureCount + 1} 次)...";
+                ActualDiskAttributionStatusText = L.Format(
+                    "Attribution.Status.Reconnecting", _ipcReconnect.FailureCount + 1);
                 ShowAttributionStatus = true;
 
                 // 执行重连(单次尝试,异步不阻塞 UI)
@@ -2405,7 +2516,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
                 if (snapshotError != null)
                 {
                     // 快照请求失败:显示失败信息,优先于 GetStatus(可能成功)覆盖
-                    ActualDiskAttributionStatusText = $"高级精准定位:快照获取失败 - {snapshotError}";
+                    ActualDiskAttributionStatusText = L.Format("Attribution.Status.SnapshotFailed", snapshotError);
                     ShowAttributionStatus = true;
                     return;
                 }
@@ -2423,7 +2534,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
                     catch (OperationCanceledException) { return; }
                     if (ipcClient.LastError != null)
                     {
-                        ActualDiskAttributionStatusText = $"高级精准定位:快照获取失败 - {ipcClient.LastError}";
+                        ActualDiskAttributionStatusText = L.Format("Attribution.Status.SnapshotFailed", ipcClient.LastError);
                         ShowAttributionStatus = true;
                         return;
                     }
@@ -2695,12 +2806,12 @@ public partial class MainViewModel : ObservableObject, IDisposable
     {
         var coverageText = status.Coverage switch
         {
-            CoverageState.Full => "覆盖:完整",
+            CoverageState.Full => L.Get("Attribution.Coverage.Full"),
             // 补充原因说明:ETW Name 事件只在文件打开时触发,已打开文件不产生 Name 事件,
             // 其 IO 归因为 unknown 是预期行为(非 bug)。随运行时间增长,新打开文件增多,覆盖率会提高。
-            CoverageState.Partial => "覆盖:部分(启动前已打开文件不可归因,新打开文件可归因)",
-            CoverageState.Unknown => "覆盖:未知(启动中/无数据)",
-            _ => "覆盖:未知"
+            CoverageState.Partial => L.Get("Attribution.Coverage.Partial"),
+            CoverageState.Unknown => L.Get("Attribution.Coverage.Unknown"),
+            _ => L.Get("Attribution.Coverage.UnknownShort")
         };
 
         // 工作包 B P1-2:分类错误诊断,仅在有失败时显示
@@ -2710,28 +2821,48 @@ public partial class MainViewModel : ObservableObject, IDisposable
         {
             // P2:状态行只保留普通用户可理解的摘要;完整技术指标进 ToolTip 明细。
             // 失败/丢失/质量降级必须保留在摘要中("不能静默显示为零"),但用通俗措辞。
-            ActualDiskAttributionStatusDetailText =
-                $"已处理 {status.EventsProcessed}(命中 {status.MappingHits}/未归属 {status.UnmappedEvents}) · 名称事件 {status.FileNameEvents}(解析 {status.ResolvedNameEvents}/盘符未知 {status.UnresolvedNames}) · 映射表 {status.FileKeyMapSize}(FileObject {status.FileObjectMapSize}) · 丢失 {status.EventsLost} · 驱逐 {status.MappingsEvicted}{FormatAttributionQuality(status)} · 快照 {status.SnapshotDurationMs}ms{(status.SnapshotSkipped > 0 ? $"(跳过 {status.SnapshotSkipped})" : "")} · IPC {_lastIpcRoundTripMs}ms/重连 {_ipcReconnectCount}{failureText} · {coverageText}";
+            var skippedText = status.SnapshotSkipped > 0
+                ? L.Format("Attribution.Detail.Skipped", status.SnapshotSkipped)
+                : string.Empty;
+            ActualDiskAttributionStatusDetailText = L.Format(
+                "Attribution.Detail.Line",
+                status.EventsProcessed,
+                status.MappingHits,
+                status.UnmappedEvents,
+                status.FileNameEvents,
+                status.ResolvedNameEvents,
+                status.UnresolvedNames,
+                status.FileKeyMapSize,
+                status.FileObjectMapSize,
+                status.EventsLost,
+                status.MappingsEvicted,
+                FormatAttributionQuality(status),
+                status.SnapshotDurationMs,
+                skippedText,
+                _lastIpcRoundTripMs,
+                _ipcReconnectCount,
+                failureText,
+                coverageText);
 
-            var summary = "运行中 · " + (status.Coverage switch
+            var summary = L.Format("Attribution.Summary.Running", status.Coverage switch
             {
-                CoverageState.Full => "覆盖完整",
-                CoverageState.Partial => "部分覆盖(新打开的文件可定位)",
-                _ => "正在建立覆盖"
+                CoverageState.Full => L.Get("Attribution.Summary.CoverageFull"),
+                CoverageState.Partial => L.Get("Attribution.Summary.CoveragePartial"),
+                _ => L.Get("Attribution.Summary.CoverageBuilding")
             });
             if (status.EventsLost > 0)
             {
-                summary += $" · 丢失事件 {status.EventsLost}";
+                summary += L.Format("Attribution.Summary.EventsLost", status.EventsLost);
             }
             if (status.TotalBytes > 0 && status.AttributionQuality != AttributionQualityState.Normal)
             {
                 summary += status.AttributionQuality == AttributionQualityState.Alert
-                    ? " · 定位质量告警"
-                    : " · 定位质量降级";
+                    ? L.Get("Attribution.Summary.QualityAlert")
+                    : L.Get("Attribution.Summary.QualityDegraded");
             }
             if (failureText.Length > 0)
             {
-                summary += " · 近期有失败(悬停查看详情)";
+                summary += L.Get("Attribution.Summary.RecentFailures");
             }
             return summary;
         }
@@ -2740,10 +2871,12 @@ public partial class MainViewModel : ObservableObject, IDisposable
         ActualDiskAttributionStatusDetailText = null;
         return status.EtwState switch
         {
-            EtwAttributionState.PermissionDenied => $"权限不足:{status.ErrorMessage}",
-            EtwAttributionState.Failed => $"失败:{status.ErrorMessage}",
-            EtwAttributionState.Stopped => status.StopFailures > 0 ? $"已停止({failureText.TrimStart(' ', '·')})" : "已停止",
-            _ => "未启用"
+            EtwAttributionState.PermissionDenied => L.Format("Attribution.State.PermissionDenied", status.ErrorMessage),
+            EtwAttributionState.Failed => L.Format("Attribution.State.Failed", status.ErrorMessage),
+            EtwAttributionState.Stopped => status.StopFailures > 0
+                ? L.Format("Attribution.State.StoppedWithFailures", failureText.TrimStart(' ', '·'))
+                : L.Get("Attribution.State.Stopped"),
+            _ => L.Get("Attribution.State.Disabled")
         };
     }
 
@@ -2761,9 +2894,9 @@ public partial class MainViewModel : ObservableObject, IDisposable
         if (status.RundownFailures > 0)
             parts.Add($"Rundown {status.RundownFailures}");
         if (status.ShutdownFailures > 0)
-            parts.Add($"停止 {status.ShutdownFailures}");
+            parts.Add(L.Format("Attribution.Failure.Shutdown", status.ShutdownFailures));
         if (status.SnapshotFailures > 0)
-            parts.Add($"快照 {status.SnapshotFailures}");
+            parts.Add(L.Format("Attribution.Failure.Snapshot", status.SnapshotFailures));
 
         var summary = parts.Count > 0 ? " · " + string.Join(" · ", parts) : string.Empty;
 
@@ -2773,7 +2906,10 @@ public partial class MainViewModel : ObservableObject, IDisposable
             var msg = status.LastFailureMessage;
             if (!string.IsNullOrEmpty(msg) && msg.Length > 60)
                 msg = msg[..60] + "...";
-            summary += $" · 最后:{status.LastFailureStage}:{msg ?? "未知"}";
+            summary += L.Format(
+                "Attribution.Failure.Last",
+                status.LastFailureStage,
+                msg ?? L.Get("Common.Unknown"));
         }
         return summary;
     }
@@ -2791,12 +2927,12 @@ public partial class MainViewModel : ObservableObject, IDisposable
         var pct = status.LastWindowUnmappedRatio * 100;
         var qualityText = status.AttributionQuality switch
         {
-            AttributionQualityState.Normal => "正常",
-            AttributionQualityState.Degraded => "降级",
-            AttributionQualityState.Alert => "告警",
-            _ => "未知"
+            AttributionQualityState.Normal => L.Get("Attribution.Quality.Normal"),
+            AttributionQualityState.Degraded => L.Get("Attribution.Quality.Degraded"),
+            AttributionQualityState.Alert => L.Get("Attribution.Quality.Alert"),
+            _ => L.Get("Attribution.Quality.Unknown")
         };
-        return $" · 未识别 {pct:F1}%(质量:{qualityText})";
+        return L.Format("Attribution.Quality.UnmappedLine", pct, qualityText);
     }
 
     /// <summary>
@@ -2825,7 +2961,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
         {
             // 构造失败(目录无法创建等)降级为不写 CSV,记录到 error.log 供诊断
             _csvExporter = null;
-            CsvWriteStatusText = $"CSV 初始化失败:{ex.Message}";
+            CsvWriteStatusText = L.Format("Status.CsvInitFailed", ex.Message);
             ErrorLogger.Log(ex, "MainViewModel.ReconfigureCsvExporter");
         }
     }
@@ -2984,7 +3120,9 @@ public partial class MainViewModel : ObservableObject, IDisposable
                 var connected = await TryConnectIpcAsync(retryCount: 1, delayMs: 500, ct);
                 if (!connected)
                 {
-                    SmartStatusText = $"SMART 连接失败:{_ipcClient?.LastError ?? "未知错误"}";
+                    SmartStatusText = L.Format(
+                        "Smart.Status.ConnectFailed",
+                        _ipcClient?.LastError ?? L.Get("Common.UnknownError"));
                     return;
                 }
                 ipcClient = _ipcClient;
@@ -3010,7 +3148,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
             if (ipcClient.LastError != null)
             {
                 // IPC 失败:更新 SMART 状态文本,不覆盖 ETW 状态
-                SmartStatusText = $"SMART 数据获取失败:{ipcClient.LastError}";
+                SmartStatusText = L.Format("Smart.Status.DataFailed", ipcClient.LastError);
                 return;
             }
 
@@ -3030,7 +3168,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
                     catch (OperationCanceledException) { return; }
                     if (ipcClient.LastError != null)
                     {
-                        SmartStatusText = $"SMART 数据获取失败:{ipcClient.LastError}";
+                        SmartStatusText = L.Format("Smart.Status.DataFailed", ipcClient.LastError);
                         return;
                     }
                     if (snapshots.Count == 0)
@@ -3087,7 +3225,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
                 // 下一轮用同一快照重试(IPC 增量按序号拉取,游标未推进自然重拉)。
                 if (!_historyStore.TryUpsertSmartSnapshots(dbRecords))
                 {
-                    SmartStatusText = "SMART 快照落库失败,将在下一轮重试";
+                    SmartStatusText = L.Get("Smart.Status.SnapshotPersistFailed");
                     ErrorLogger.Log(new InvalidOperationException("SMART 快照落库失败,游标未推进,等待下一轮重试"),
                         "MainViewModel.RefreshSmartAsync");
                     return;
@@ -3096,14 +3234,14 @@ public partial class MainViewModel : ObservableObject, IDisposable
                 var errorRecords = dbRecords.Where(record => !string.IsNullOrWhiteSpace(record.Error)).ToList();
                 if (errorRecords.Count == 0)
                 {
-                    SmartStatusText = $"SMART 正常(已采集 {dbRecords.Count} 条)";
+                    SmartStatusText = L.Format("Smart.Status.Healthy", dbRecords.Count);
                 }
                 else
                 {
                     var firstError = errorRecords[0].Error;
                     SmartStatusText = errorRecords.Count == dbRecords.Count
-                        ? $"SMART 读取失败({errorRecords.Count} 个物理盘):{firstError}"
-                        : $"SMART 部分失败(成功 {dbRecords.Count - errorRecords.Count} 条,失败 {errorRecords.Count} 条):{firstError}";
+                        ? L.Format("Smart.Status.ReadFailed", errorRecords.Count, firstError)
+                        : L.Format("Smart.Status.PartialFailed", dbRecords.Count - errorRecords.Count, errorRecords.Count, firstError);
                 }
 
                 // 磨损告警检测闭环:快照成功且检测闭环完成(含无变化)才推进游标。
@@ -3129,7 +3267,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
         }
         catch (Exception ex)
         {
-            SmartStatusText = $"SMART 刷新异常:{ex.Message}";
+            SmartStatusText = L.Format("Smart.Status.RefreshFailed", ex.Message);
             ErrorLogger.Log(ex, "MainViewModel.RefreshSmartAsync");
         }
         finally
@@ -3170,7 +3308,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
             {
                 // 数据库不可用或查询失败:本轮跳过告警检测,显示可诊断的降级文案,下一轮重试。
                 // 不能把失败误判为空表——否则会重复创建/通知同一 Active 告警。
-                SmartStatusText = "SMART 告警暂不可用:告警状态恢复失败";
+                SmartStatusText = L.Get("Smart.Status.AlertUnavailable");
                 return false;
             }
         }
@@ -3195,7 +3333,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
         //    下一轮 Detect 重算同一变化(upsert 同 id 幂等覆盖),不静默丢告警。
         if (!_historyStore.TryUpsertSmartAlerts(changes.Select(c => c.Alert).ToList()))
         {
-            SmartStatusText = "SMART 告警落库失败,将在下一轮重试";
+            SmartStatusText = L.Get("Smart.Status.AlertPersistFailed");
             ErrorLogger.Log(new InvalidOperationException("SMART 告警变化落库失败,检测器状态未提交,游标保留,下一轮重试"),
                 "MainViewModel.RunSmartWearDetection");
             return false;
@@ -3245,8 +3383,8 @@ public partial class MainViewModel : ObservableObject, IDisposable
         var alert = change.Alert;
         var label = string.IsNullOrWhiteSpace(alert.Model) ? alert.PhysicalSerial : alert.Model;
         return change.Action == SmartAlertAction.Upgraded
-            ? $"磁盘 {label} 磨损% 已升至 {alert.WearPercent}%,达到高危阈值 {_settings.Smart.WearCriticalPercent}%"
-            : $"磁盘 {label} 磨损% 已达 {alert.WearPercent}%(阈值 {_settings.Smart.WearThresholdPercent}%),建议关注";
+            ? L.Format("Smart.Alert.Upgraded", label, alert.WearPercent, _settings.Smart.WearCriticalPercent)
+            : L.Format("Smart.Alert.Created", label, alert.WearPercent, _settings.Smart.WearThresholdPercent);
     }
 
     /// <summary>
@@ -3573,12 +3711,12 @@ public partial class MainViewModel : ObservableObject, IDisposable
         RefreshPhysicalDisksSync();
         if (_collector is null)
         {
-            StatusText = "采集器未就绪";
+            StatusText = L.Get("Status.CollectorNotReady");
             return;
         }
         if (_aggregator is null)
         {
-            StatusText = "统计器未就绪";
+            StatusText = L.Get("Status.AggregatorNotReady");
             return;
         }
 
@@ -3611,12 +3749,12 @@ public partial class MainViewModel : ObservableObject, IDisposable
             || generation != Volatile.Read(ref _physicalSampleGeneration)) return;
         if (_collector is null)
         {
-            StatusText = "采集器未就绪";
+            StatusText = L.Get("Status.CollectorNotReady");
             return;
         }
         if (_aggregator is null)
         {
-            StatusText = "统计器未就绪";
+            StatusText = L.Get("Status.AggregatorNotReady");
             return;
         }
 
@@ -3669,7 +3807,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
     /// </summary>
     private void ReportDiskCollectFailure(string message)
     {
-        StatusText = $"采集失败:{message}";
+        StatusText = L.Format("Status.CollectFailed", message);
         _consecutiveDiskCollectFailures++;
         if (_consecutiveDiskCollectFailures == DiskCollectFailureWarningThreshold)
         {
@@ -3678,7 +3816,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
         }
         if (_consecutiveDiskCollectFailures >= DiskCollectFailureWarningThreshold)
         {
-            DiskCollectorErrorText = $"磁盘采集持续失败:{message}";
+            DiskCollectorErrorText = L.Format("Status.DiskCollectPersistentFailure", message);
         }
     }
 
@@ -3709,7 +3847,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
             // 采集器首次调用返回空集(预热阶段),不更新 UI 数据,只更新状态文案
             if (samples.Count == 0 && Disks.Count == 0)
             {
-                StatusText = "监控运行中(预热中,下一周期将显示数据)...";
+                StatusText = L.Get("Status.WarmingUp");
                 return;
             }
 
@@ -3810,7 +3948,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
                 }
             }
 
-            StatusText = $"数据更新于 · {DateTime.Now:HH:mm:ss}";
+            StatusText = L.Format("Status.DataUpdatedAt", DateTime.Now.ToString("HH:mm:ss"));
             UpdateAppRunningTime();
             RefreshOverviewProperties();
             // 同步 CSV 写入状态到状态栏(A1):故障时持续显示"CSV 写入失败:xxx",
@@ -3825,7 +3963,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
             // (此前完全无日志,持续异常时状态栏永远"采集失败"且无法区分根因),
             // 并用"数据处理失败"文案与真正的采集失败(RefreshAsync 内捕获)区分。
             ErrorLogger.Log(ex, "MainViewModel.ApplySamples");
-            StatusText = $"数据处理失败:{ex.Message}";
+            StatusText = L.Format("Status.DataProcessFailed", ex.Message);
             RefreshOverviewProperties();
         }
     }
@@ -3863,8 +4001,8 @@ public partial class MainViewModel : ObservableObject, IDisposable
         }
         else
         {
-            var msg = _csvExporter.LastFailureMessage ?? "文件不可写";
-            var text = $"CSV 写入失败:{msg}";
+            var msg = _csvExporter.LastFailureMessage ?? L.Get("Status.CsvFileNotWritable");
+            var text = L.Format("Status.CsvWriteFailed", msg);
             if (CsvWriteStatusText != text)
             {
                 CsvWriteStatusText = text;
@@ -3952,7 +4090,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(IsPaused));
         RefreshRankingSignals();
         PausedStateChanged?.Invoke(this, true);
-        StatusText = "已暂停 · 累计已冻结";
+        StatusText = L.Get("Status.Global.Paused");
         OnPropertyChanged(nameof(ToggleMonitorButtonText));
         // F-05:暂停后采样回调停止,状态条/状态灯/运行时长不会再被采样路径刷新,
         // 必须在此主动通知,否则界面停留在"监控正常"+绿灯。
@@ -3978,7 +4116,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
     }
 
     /// <summary>顶部按钮文本:运行中显示"暂停",暂停中显示"继续"。</summary>
-    public string ToggleMonitorButtonText => IsPaused ? "继续" : "暂停";
+    public string ToggleMonitorButtonText => IsPaused ? L.Get("Status.Resume") : L.Get("Status.Pause");
 
     [RelayCommand]
     public void Reset()
@@ -4037,7 +4175,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
         _lastDiskMinuteAccumulators.Clear();
         // Fix-6:重置分钟内速度聚合器
         foreach (var agg in _diskMinuteAggregators.Values) agg.Reset();
-        StatusText = "已重置 · 本次启动后累计与折线图已清空(最近1小时与当天继续累计)";
+        StatusText = L.Get("Status.ResetDoneDetail");
         RefreshOverviewProperties();
 
         // 需求10:重置成功短暂反馈(约800ms 显示"已重置"),随后恢复普通状态,不持续高亮。
@@ -4138,16 +4276,16 @@ public partial class MainViewModel : ObservableObject, IDisposable
             .OrderBy(d => d, StringComparer.OrdinalIgnoreCase)
             .ToList();
 
-        // 保留"全部"在首位,其余按盘符同步
+        // 保留"全部"在首位,其余按盘符同步;Key 即盘符,Label 当前语言下与盘符一致。
         for (int i = AnomalyDiskFilterOptions.Count - 1; i >= 1; i--)
         {
-            if (!drives.Contains(AnomalyDiskFilterOptions[i], StringComparer.OrdinalIgnoreCase))
+            if (!drives.Contains(AnomalyDiskFilterOptions[i].Key, StringComparer.OrdinalIgnoreCase))
                 AnomalyDiskFilterOptions.RemoveAt(i);
         }
         foreach (var drive in drives)
         {
-            if (!AnomalyDiskFilterOptions.Contains(drive, StringComparer.OrdinalIgnoreCase))
-                AnomalyDiskFilterOptions.Add(drive);
+            if (!AnomalyDiskFilterOptions.Any(o => string.Equals(o.Key, drive, StringComparison.OrdinalIgnoreCase)))
+                AnomalyDiskFilterOptions.Add(new LocalizedOption(drive, drive));
         }
     }
 
@@ -4203,15 +4341,15 @@ public partial class MainViewModel : ObservableObject, IDisposable
     {
         return sortMode switch
         {
-            "写入优先" or "写入速度" => disks
+            OverviewDiskSortModes.WriteFirst or OverviewDiskSortModes.WriteSpeed => disks
                 .OrderByDescending(d => d.WriteBytesPerSec)
                 .ThenBy(d => d.DiskId, StringComparer.OrdinalIgnoreCase)
                 .ToList(),
-            "读取优先" or "读取速度" => disks
+            OverviewDiskSortModes.ReadFirst or OverviewDiskSortModes.ReadSpeed => disks
                 .OrderByDescending(d => d.ReadBytesPerSec)
                 .ThenBy(d => d.DiskId, StringComparer.OrdinalIgnoreCase)
                 .ToList(),
-            "总速度" => disks
+            OverviewDiskSortModes.TotalSpeed => disks
                 .OrderByDescending(d => d.TotalBytesPerSec)
                 .ThenBy(d => d.DiskId, StringComparer.OrdinalIgnoreCase)
                 .ToList(),
@@ -4241,14 +4379,14 @@ public partial class MainViewModel : ObservableObject, IDisposable
     [RelayCommand]
     public void AcknowledgeAnomaly(AnomalyEventItemViewModel? item)
     {
-        UpdateAnomalyUserAction(item, AnomalyStatus.Acknowledged, "确认", clearDetectorBinding: false);
+        UpdateAnomalyUserAction(item, AnomalyStatus.Acknowledged, AnomalyUserActions.Acknowledge, clearDetectorBinding: false);
     }
 
     [RelayCommand]
     public void IgnoreAnomalyOnce(AnomalyEventItemViewModel? item)
     {
         // BH-001:保留检测器绑定,条件仍成立时不立即重建 Active;恢复后再偏高才允许新事件。
-        UpdateAnomalyUserAction(item, AnomalyStatus.Ignored, "本次忽略", clearDetectorBinding: false);
+        UpdateAnomalyUserAction(item, AnomalyStatus.Ignored, AnomalyUserActions.IgnoreOnce, clearDetectorBinding: false);
     }
 
     [RelayCommand]
@@ -4299,7 +4437,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
                 "MainViewModel.SnoozeAnomaly");
             return;
         }
-        UpdateAnomalyUserAction(item, AnomalyStatus.Ignored, "暂停 1 小时", clearDetectorBinding: true);
+        UpdateAnomalyUserAction(item, AnomalyStatus.Ignored, AnomalyUserActions.SnoozeOneHour, clearDetectorBinding: true);
     }
 
     [RelayCommand]
@@ -4309,7 +4447,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
         var suspect = ev?.SuspectedProcesses.FirstOrDefault();
         if (ev is null || suspect is null)
         {
-            ShowTransientNotice("当前事件暂无可信任的关联应用。", TimeSpan.FromSeconds(4));
+            ShowTransientNotice(L.Get("Anomaly.Trust.NoSuspect"), TimeSpan.FromSeconds(4));
             return;
         }
 
@@ -4325,7 +4463,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
                 "MainViewModel.TrustAnomalyApplication");
             return;
         }
-        UpdateAnomalyUserAction(item, AnomalyStatus.Trusted, "永久信任疑似应用", clearDetectorBinding: true);
+        UpdateAnomalyUserAction(item, AnomalyStatus.Trusted, AnomalyUserActions.TrustApplication, clearDetectorBinding: true);
     }
 
     /// <summary>
@@ -4663,7 +4801,9 @@ public partial class MainViewModel : ObservableObject, IDisposable
             var disk = Disks.FirstOrDefault(d => string.Equals(d.DiskId, a.DiskId, StringComparison.OrdinalIgnoreCase));
             if (disk is not null)
             {
-                var direction = a.Direction == ThresholdDirection.Read ? "读取" : "写入";
+                var direction = a.Direction == ThresholdDirection.Read
+                    ? L.Get("Common.Read")
+                    : L.Get("Common.Write");
                 disk.ApplyAlertStatus(direction, a.CurrentValue, a.ThresholdValue);
             }
         }
@@ -4870,12 +5010,21 @@ public partial class MainViewModel : ObservableObject, IDisposable
                     HistoryReviewAnomalies.Add(new AnomalyEventItemViewModel(ev));
                 }
 
-                HistoryReviewSessionText = $"上次运行 {s.StartedAt:MM-dd HH:mm} ~ {s.EndedAt:HH:mm}";
+                HistoryReviewSessionText = L.Format(
+                    "HistoryReview.Session",
+                    s.StartedAt.ToString("MM-dd HH:mm"),
+                    s.EndedAt.ToString("HH:mm"));
                 HistoryReviewTotalReadText = physicalTrend.Count == 0 ? "—"
                     : FormatHelper.FormatBytes(physicalTrend.Sum(p => p.ReadBytes));
                 HistoryReviewTotalWriteText = physicalTrend.Count == 0 ? "—"
                     : FormatHelper.FormatBytes(physicalTrend.Sum(p => p.WriteBytes));
-                HistoryReviewAnomalyCountText = anomalies.Count == 0 ? "—" : $"{anomalies.Count} 条";
+                HistoryReviewAnomalyCountText = anomalies.Count == 0
+                    ? "—"
+                    : L.Plural(
+                        "HistoryReview.AnomalyCount.Singular",
+                        "HistoryReview.AnomalyCount.Plural",
+                        anomalies.Count,
+                        anomalies.Count);
                 HistoryReviewPeakWriteText = physicalTrend.Count == 0 ? "—"
                     : FormatHelper.FormatBytesPerSecond(physicalTrend.Max(p => p.PeakWriteBps));
 
@@ -4886,12 +5035,12 @@ public partial class MainViewModel : ObservableObject, IDisposable
                 HistoryReviewNoPhysicalText = physicalTrend.Count > 0
                     ? string.Empty
                     : hasLegacyVolumeData
-                        ? "该会话无物理盘采样;下方旧卷明细只作参考,不计入物理主统计"
-                        : "该会话无物理盘采样,也没有可用的旧卷明细";
+                        ? L.Get("HistoryReview.NoPhysical.WithLegacy")
+                        : L.Get("HistoryReview.NoPhysical.WithoutLegacy");
 
                 var (legacyRead, legacyWrite) = BuildDiskBreakdown(diskSummaries);
                 HistoryReviewLegacyVolumeText = hasLegacyVolumeData
-                    ? $"旧卷参考(逻辑盘):读 {legacyRead} · 写 {legacyWrite}"
+                    ? L.Format("HistoryReview.LegacyVolume", legacyRead, legacyWrite)
                     : string.Empty;
 
                 HasLastSession = true;
@@ -4971,9 +5120,11 @@ public partial class MainViewModel : ObservableObject, IDisposable
     private void UpdateAppRunningTime()
     {
         var elapsed = DateTime.Now - _appStartTime;
-        var text = $"监控已运行 · {(int)elapsed.TotalHours}:{elapsed.Minutes:D2}:{elapsed.Seconds:D2}";
+        var text = L.Format(
+            "Status.RunningTime",
+            $"{(int)elapsed.TotalHours}:{elapsed.Minutes:D2}:{elapsed.Seconds:D2}");
         // F-05:暂停期间该文本不再被采样回调刷新而静默冻结,补"已暂停"标记消除歧义
-        AppRunningTimeText = IsPaused ? $"{text}(已暂停)" : text;
+        AppRunningTimeText = IsPaused ? L.Format("Status.RunningTimePaused", text) : text;
     }
 
     private void RefreshOverviewProperties()
@@ -5006,6 +5157,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(OverviewCurrentStateSubtitle));
         OnPropertyChanged(nameof(OverviewTopAppName));
         OnPropertyChanged(nameof(OverviewTopAppSpeed));
+        OnPropertyChanged(nameof(OverviewTopAppSpeedLineText));
         OnPropertyChanged(nameof(OverviewTopAppIcon));
     }
 

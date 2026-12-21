@@ -5,6 +5,7 @@ using CommunityToolkit.Mvvm.Input;
 using DiskIoStats.Anomaly;
 using DiskIoStats.Config;
 using DiskIoStats.Helpers;
+using DiskIoStats.Localization;
 using DiskIoStats.Models;
 using DiskIoStats.Stats;
 
@@ -74,10 +75,10 @@ public partial class ProcessListViewModel : ObservableObject
     private bool _isCollectionEnabled = true;
 
     [ObservableProperty]
-    private string _statusText = "等待采集...";
+    private string _statusText = L.Get("Process.Status.Waiting");
 
     [ObservableProperty]
-    private string _hintText = "按应用名聚合同名进程 I/O；周期累计分为本次启动后、最近 1 小时、当天。应用所在盘表示可执行文件所在盘，不等同于读写目标盘。";
+    private string _hintText = L.Get("Process.Hint");
 
     [ObservableProperty]
     private bool _showAppDriveColumn = true;
@@ -118,10 +119,13 @@ public partial class ProcessListViewModel : ObservableObject
     [ObservableProperty]
     private string _rankingFocus = RankingFocusMode.Speed;
 
-    [ObservableProperty]
-    private string _rankingFocusLabel = "速率";
-
-    public ObservableCollection<string> RankingFocusLabels { get; } = new(new[] { "速率", "本次", "近 1h" });
+    /// <summary>排行口径可选项(稳定 Key = <see cref="RankingFocusMode"/> 口径值)。</summary>
+    public ObservableCollection<LocalizedOption> RankingFocusOptions { get; } = new(new[]
+    {
+        new LocalizedOption(RankingFocusMode.Speed, RankingFocusMode.DisplayName(RankingFocusMode.Speed)),
+        new LocalizedOption(RankingFocusMode.SinceStart, RankingFocusMode.DisplayName(RankingFocusMode.SinceStart)),
+        new LocalizedOption(RankingFocusMode.LastHour, RankingFocusMode.DisplayName(RankingFocusMode.LastHour))
+    });
 
     private IReadOnlyDictionary<string, string> _ruleHits =
         new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -246,14 +250,19 @@ public partial class ProcessListViewModel : ObservableObject
     private long _filterSpeedThreshold;
 
     /// <summary>
-    /// 活跃筛选:"仅活跃"(默认,隐藏零速应用)或"全部应用"。
-    /// 仅活跃时 TotalBytesPerSec<=0 的应用不进入 FilteredProcesses,但仍在 Processes 中保留。
+    /// 活跃筛选:<see cref="ProcessFilterKeys.Active"/>(默认,隐藏零速应用)或
+    /// <see cref="ProcessFilterKeys.All"/>。
+    /// 仅活跃时 TotalBytesPerSec&lt;=0 的应用不进入 FilteredProcesses,但仍在 Processes 中保留。
     /// </summary>
     [ObservableProperty]
-    private string _filterActivity = "仅活跃";
+    private string _filterActivity = ProcessFilterKeys.Active;
 
     /// <summary>活跃筛选可选列表。</summary>
-    public ObservableCollection<string> ActivityFilterOptions { get; } = new(new[] { "仅活跃", "全部应用" });
+    public ObservableCollection<LocalizedOption> ActivityFilterOptions { get; } = new(new[]
+    {
+        new LocalizedOption(ProcessFilterKeys.Active, L.Get("Process.Filter.ActivityOption.Active")),
+        new LocalizedOption(ProcessFilterKeys.All, L.Get("Process.Filter.ActivityOption.All"))
+    });
 
     /// <summary>本次运行已隐藏的应用名集合(P2-5)。会话级,重启后清空。</summary>
     private readonly HashSet<string> _hiddenApplications = new(StringComparer.OrdinalIgnoreCase);
@@ -265,19 +274,31 @@ public partial class ProcessListViewModel : ObservableObject
     [ObservableProperty]
     private int _hiddenApplicationCount;
 
-    /// <summary>累计数据时间周期可选列表(P1-3)。</summary>
-    public ObservableCollection<string> AccumulationPeriodOptions { get; } = new(new[] { "本次", "1小时", "今天" });
+    /// <summary>"已隐藏 N 个应用"的数量后缀文案:英文按单复数取不同键,中文两个键同值。</summary>
+    public string HiddenApplicationSuffixText =>
+        L.Plural("Process.Hidden.Suffix", "Process.Hidden.SuffixPlural", HiddenApplicationCount);
 
-    /// <summary>当前选中的累计数据时间周期(P1-3)。默认"本次"。</summary>
+    partial void OnHiddenApplicationCountChanged(int value) =>
+        OnPropertyChanged(nameof(HiddenApplicationSuffixText));
+
+    /// <summary>累计数据时间周期可选列表(P1-3)。</summary>
+    public ObservableCollection<LocalizedOption> AccumulationPeriodOptions { get; } = new(new[]
+    {
+        new LocalizedOption(AccumulationPeriodKeys.SinceStart, L.Get("Process.Detail.Period.SinceStart")),
+        new LocalizedOption(AccumulationPeriodKeys.LastHour, L.Get("Process.Detail.Period.LastHour")),
+        new LocalizedOption(AccumulationPeriodKeys.Today, L.Get("Process.Detail.Period.Today"))
+    });
+
+    /// <summary>当前选中的累计数据时间周期(P1-3),取值见 <see cref="AccumulationPeriodKeys"/>。默认"本次"。</summary>
     [ObservableProperty]
-    private string _selectedAccumulationPeriod = "本次";
+    private string _selectedAccumulationPeriod = AccumulationPeriodKeys.SinceStart;
 
     /// <summary>筛选面板是否展开。</summary>
     [ObservableProperty]
     private bool _isFilterPanelOpen;
 
     /// <summary>可选盘符列表,从当前进程列表的 AppDriveText 汇总(diff 更新以保留选中)。</summary>
-    public ObservableCollection<string> AvailableDrives { get; } = new();
+    public ObservableCollection<LocalizedOption> AvailableDrives { get; } = new();
 
     /// <summary>速度阈值单位可选列表(B/s, KB/s, MB/s, GB/s)。</summary>
     public ObservableCollection<string> SpeedUnitOptions { get; } = new(new[] { "B/s", "KB/s", "MB/s", "GB/s" });
@@ -310,7 +331,6 @@ public partial class ProcessListViewModel : ObservableObject
         ShowTotalSpeedColumn = columns.ShowTotalSpeed;
 
         RankingFocus = RankingFocusMode.Normalize(settings.RankingFocus);
-        RankingFocusLabel = RankingFocusMode.DisplayName(RankingFocus);
 
         // 从有序布局构建 ColumnConfigs。布局为空时用默认(兼容极旧配置)。
         var layout = settings.ProcessColumnLayout;
@@ -332,21 +352,21 @@ public partial class ProcessListViewModel : ObservableObject
     /// <summary>列 Key -> 显示表头文本。</summary>
     private string GetColumnHeader(string key) => key switch
     {
-        ProcessColumnKeys.App => "应用",
-        ProcessColumnKeys.ActualWriteDrive => "文件请求写卷（ETW）",
-        ProcessColumnKeys.ActualReadDrive => "文件请求读卷（ETW）",
+        ProcessColumnKeys.App => L.Get("ProcessColumn.App"),
+        ProcessColumnKeys.ActualWriteDrive => L.Get("ProcessColumn.ActualWriteDrive"),
+        ProcessColumnKeys.ActualReadDrive => L.Get("ProcessColumn.ActualReadDrive"),
         ProcessColumnKeys.TotalSpeed => RankingFocusMode.TotalHeader(RankingFocus),
-        ProcessColumnKeys.Sparkline => "走势",
+        ProcessColumnKeys.Sparkline => L.Get("ProcessColumn.Sparkline"),
         ProcessColumnKeys.WriteSpeed => RankingFocusMode.WriteHeader(RankingFocus),
         ProcessColumnKeys.ReadSpeed => RankingFocusMode.ReadHeader(RankingFocus),
-        ProcessColumnKeys.LastHourWrite => "近1h写入",
-        ProcessColumnKeys.LastHourRead => "近1h读取",
-        ProcessColumnKeys.SinceStartWrite => "本次写",
-        ProcessColumnKeys.SinceStartRead => "本次读",
-        ProcessColumnKeys.Instance => "实例",
+        ProcessColumnKeys.LastHourWrite => L.Get("ProcessColumn.LastHourWrite"),
+        ProcessColumnKeys.LastHourRead => L.Get("ProcessColumn.LastHourRead"),
+        ProcessColumnKeys.SinceStartWrite => L.Get("ProcessColumn.SinceStartWrite"),
+        ProcessColumnKeys.SinceStartRead => L.Get("ProcessColumn.SinceStartRead"),
+        ProcessColumnKeys.Instance => L.Get("ProcessColumn.Instance"),
         ProcessColumnKeys.Pid => "PID",
-        ProcessColumnKeys.AppDrive => "程序盘",
-        ProcessColumnKeys.Operation => "操作",
+        ProcessColumnKeys.AppDrive => L.Get("ProcessColumn.AppDrive"),
+        ProcessColumnKeys.Operation => L.Get("ProcessColumn.Operation"),
         _ => key
     };
 
@@ -481,9 +501,9 @@ public partial class ProcessListViewModel : ObservableObject
         var search = FilterSearchText?.Trim() ?? string.Empty;
         var hasSearch = !string.IsNullOrEmpty(search);
         // P0-4:"全部"等价不按盘筛选。
-        var hasDrive = !string.IsNullOrEmpty(FilterDrive) && FilterDrive != "全部";
+        var hasDrive = !string.IsNullOrEmpty(FilterDrive) && FilterDrive != ProcessFilterKeys.All;
         var hasThreshold = FilterSpeedThreshold > 0;
-        var activeOnly = FilterActivity == "仅活跃";
+        var activeOnly = FilterActivity == ProcessFilterKeys.Active;
 
         // 计算通过筛选的项集合(保留选中项锁定)
         var passing = new HashSet<ProcessItemViewModel>(ReferenceEqualityComparer.Instance);
@@ -574,16 +594,16 @@ public partial class ProcessListViewModel : ObservableObject
             .OrderBy(d => d, StringComparer.OrdinalIgnoreCase)
             .ToList();
 
-        // P0-4:保留"全部"在首位,用于切回全局筛选。
-        if (AvailableDrives.Count == 0 || AvailableDrives[0] != "全部")
+        // P0-4:保留"全部"在首位,用于切回全局筛选;Key 为稳定 ASCII 哨兵,Label 为展示文案。
+        if (AvailableDrives.Count == 0 || AvailableDrives[0].Key != ProcessFilterKeys.All)
         {
-            AvailableDrives.Insert(0, "全部");
+            AvailableDrives.Insert(0, new LocalizedOption(ProcessFilterKeys.All, L.Get("Common.All")));
         }
 
         // 移除不再存在的盘符(跳过索引 0 的"全部")
         for (int i = AvailableDrives.Count - 1; i >= 1; i--)
         {
-            if (!drives.Contains(AvailableDrives[i], StringComparer.OrdinalIgnoreCase))
+            if (!drives.Contains(AvailableDrives[i].Key, StringComparer.OrdinalIgnoreCase))
             {
                 AvailableDrives.RemoveAt(i);
             }
@@ -591,9 +611,9 @@ public partial class ProcessListViewModel : ObservableObject
 
         foreach (var drive in drives)
         {
-            if (!AvailableDrives.Contains(drive, StringComparer.OrdinalIgnoreCase))
+            if (!AvailableDrives.Any(o => string.Equals(o.Key, drive, StringComparison.OrdinalIgnoreCase)))
             {
-                AvailableDrives.Add(drive);
+                AvailableDrives.Add(new LocalizedOption(drive, drive));
             }
         }
     }
@@ -601,7 +621,7 @@ public partial class ProcessListViewModel : ObservableObject
 
     public void SetError(string message)
     {
-        StatusText = $"采集失败: {message}";
+        StatusText = L.Format("Process.Status.CollectFailed", message);
     }
 
     public void SetDisabled()
@@ -619,7 +639,7 @@ public partial class ProcessListViewModel : ObservableObject
         _accumulators.Clear();
         _applicationAnomalyCandidates = Array.Empty<AnomalySuspect>();
         AvailableDrives.Clear();
-        StatusText = "应用排行已关闭";
+        StatusText = L.Get("Process.Status.Disabled");
         ApplyFilters();
     }
 
@@ -629,7 +649,7 @@ public partial class ProcessListViewModel : ObservableObject
         {
             accumulator.ResetSinceStart();
         }
-        StatusText = "应用排行本次启动后统计已重置";
+        StatusText = L.Get("Process.Status.ResetSinceStart");
     }
 
     /// <summary>
@@ -759,7 +779,12 @@ public partial class ProcessListViewModel : ObservableObject
 
         return executablePathCount <= 1
             ? primaryExecutablePath
-            : $"{primaryExecutablePath}（另 {executablePathCount - 1} 个路径）";
+            : L.Plural(
+                "Process.Path.MorePaths",
+                "Process.Path.MorePathsPlural",
+                executablePathCount - 1,
+                primaryExecutablePath,
+                executablePathCount - 1);
     }
 
     private static string BuildAppDriveText(IReadOnlyList<string> appDrives, string? primaryAppDrive)
@@ -786,25 +811,30 @@ public partial class ProcessListViewModel : ObservableObject
     {
         if (knownPathInstanceCount <= 0)
         {
-            return "路径未知";
+            return L.Get("Process.Path.Unknown");
         }
 
         if (instanceCount <= knownPathInstanceCount)
         {
-            return "路径完整";
+            return L.Get("Process.Path.Complete");
         }
 
-        return $"部分路径未知（{knownPathInstanceCount}/{instanceCount}）";
+        return L.Format("Process.Path.Partial", knownPathInstanceCount, instanceCount);
     }
 
     private static string BuildLocationSummaryText(string appDriveText, int executablePathCount)
     {
         if (executablePathCount <= 0 || appDriveText == "N/A")
         {
-            return "无法定位可执行文件所在盘";
+            return L.Get("Process.Path.NoDrive");
         }
 
-        return $"可执行文件所在盘：{appDriveText}；已识别 {executablePathCount} 个路径";
+        return L.Plural(
+            "Process.Path.Summary",
+            "Process.Path.SummaryPlural",
+            executablePathCount,
+            appDriveText,
+            executablePathCount);
     }
 
     private void OnConfigureApplicationRuleRequested(object? sender, EventArgs e)

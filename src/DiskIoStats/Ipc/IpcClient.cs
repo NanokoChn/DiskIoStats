@@ -3,6 +3,7 @@ using System.IO.Pipes;
 using System.Text.Json;
 using DiskIoStats.Attribution.Contracts;
 using DiskIoStats.Helpers;
+using DiskIoStats.Localization;
 
 namespace DiskIoStats.Ipc;
 
@@ -94,7 +95,7 @@ public sealed class IpcClient : IIpcClient
 
             if (!_stream.IsConnected)
             {
-                LastError = "管道连接失败";
+                LastError = L.Get("Ipc.Error.PipeConnectFailed");
                 _stream.Dispose();
                 _stream = null;
                 return false;
@@ -107,7 +108,7 @@ public sealed class IpcClient : IIpcClient
         {
             // U5:UAC 拒绝/归因未启用时连接超时是预期降级,节流日志避免刷屏
             LogConnectErrorThrottled(ex);
-            LastError = $"连接超时({timeoutMs}ms)";
+            LastError = L.Format("Ipc.Error.ConnectTimeout", timeoutMs);
             CleanupStream();
             return false;
         }
@@ -147,14 +148,14 @@ public sealed class IpcClient : IIpcClient
 
             if (response == null)
             {
-                LastError = "TraceHost 关闭连接(握手阶段)";
+                LastError = L.Get("Ipc.Error.HostClosedHandshake");
                 CleanupStream();
                 return false;
             }
 
             if (!response!.OK)
             {
-                LastError = $"握手失败: {response.ErrorCode}";
+                LastError = L.Format("Ipc.Error.HandshakeFailed", response.ErrorCode);
                 CleanupStream();
                 return false;
             }
@@ -195,7 +196,7 @@ public sealed class IpcClient : IIpcClient
     {
         if (_stream == null || !_stream.IsConnected)
         {
-            LastError = "未连接";
+            LastError = L.Get("Ipc.Error.NotConnected");
             return null;
         }
 
@@ -218,7 +219,7 @@ public sealed class IpcClient : IIpcClient
             if (response == null)
             {
                 // TraceHost 关闭连接
-                LastError = "TraceHost 关闭连接";
+                LastError = L.Get("Ipc.Error.HostClosed");
                 CleanupStream();
                 return null;
             }
@@ -332,30 +333,48 @@ public sealed class IpcClient : IIpcClient
 internal static class IpcClientErrors
 {
     public static string ConnectIoFailed(IOException ex)
-        => $"管道 IO 错误 ({ex.GetType().Name}, HResult=0x{ex.HResult:X})";
+        => L.Format("Ipc.Error.ConnectIo", ex.GetType().Name, FormatHResult(ex));
 
     public static string ConnectFailed(Exception ex)
-        => $"连接异常 ({ex.GetType().Name}, HResult=0x{ex.HResult:X})";
+        => L.Format("Ipc.Error.Connect", ex.GetType().Name, FormatHResult(ex));
 
     public static string HandshakeFrameError(IpcFrameException ex)
-        => $"握手帧错误 ({ex.GetType().Name}, HResult=0x{ex.HResult:X})";
+        => L.Format("Ipc.Error.HandshakeFrame", ex.GetType().Name, FormatHResult(ex));
 
     public static string HandshakeIoFailed(IOException ex)
-        => $"握手 IO 错误 ({ex.GetType().Name}, HResult=0x{ex.HResult:X})";
+        => L.Format("Ipc.Error.HandshakeIo", ex.GetType().Name, FormatHResult(ex));
 
     public static string HandshakeFailed(Exception ex)
-        => $"握手异常 ({ex.GetType().Name}, HResult=0x{ex.HResult:X})";
+        => L.Format("Ipc.Error.Handshake", ex.GetType().Name, FormatHResult(ex));
 
     public static string FrameError(IpcFrameException ex)
-        => $"帧错误 ({ex.GetType().Name}, HResult=0x{ex.HResult:X})";
+        => L.Format("Ipc.Error.Frame", ex.GetType().Name, FormatHResult(ex));
 
     public static string RequestIoFailed(IOException ex)
-        => $"请求 IO 错误 ({ex.GetType().Name}, HResult=0x{ex.HResult:X})";
+        => L.Format("Ipc.Error.RequestIo", ex.GetType().Name, FormatHResult(ex));
 
     public static string RequestFailed(Exception ex)
-        => $"请求异常 ({ex.GetType().Name}, HResult=0x{ex.HResult:X})";
+        => L.Format("Ipc.Error.Request", ex.GetType().Name, FormatHResult(ex));
 
-    /// <summary>TraceHost 返回的错误响应:仅暴露错误码和服务端预定义的脱敏消息。</summary>
+    /// <summary>
+    /// TraceHost 返回的错误响应:仅暴露错误码与按错误码本地化的说明。
+    /// i18n(Task 5B):服务端消息是 TraceHost 侧文案,不随界面语言切换,
+    /// 因此 UI 只显示错误码名称 + 本地化说明(服务端消息保留在协议里,不再拼进 LastError)。
+    /// </summary>
     public static string TraceHostError(IpcErrorCode code, string traceHostMessage)
-        => $"TraceHost 错误: {code} - {traceHostMessage}";
+        => L.Format("Ipc.Error.TraceHost", code, DescribeCode(code));
+
+    private static string FormatHResult(Exception ex) => $"0x{ex.HResult:X}";
+
+    /// <summary>错误码 -> 本地化说明(未知码回退到通用未知错误)。</summary>
+    private static string DescribeCode(IpcErrorCode code) => code switch
+    {
+        IpcErrorCode.Unauthorized => L.Get("Ipc.ErrorCode.Unauthorized"),
+        IpcErrorCode.VersionMismatch => L.Get("Ipc.ErrorCode.VersionMismatch"),
+        IpcErrorCode.MalformedRequest => L.Get("Ipc.ErrorCode.MalformedRequest"),
+        IpcErrorCode.InvalidRequestKind => L.Get("Ipc.ErrorCode.InvalidRequestKind"),
+        IpcErrorCode.RequestTooLarge => L.Get("Ipc.ErrorCode.RequestTooLarge"),
+        IpcErrorCode.ResponseTooLarge => L.Get("Ipc.ErrorCode.ResponseTooLarge"),
+        _ => L.Get("Ipc.ErrorCode.Unknown")
+    };
 }

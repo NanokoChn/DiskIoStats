@@ -1,3 +1,5 @@
+using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.IO.Pipes;
 using System.Linq;
@@ -5,9 +7,11 @@ using System.Security.AccessControl;
 using System.Security.Principal;
 using System.Threading;
 using System.Windows;
+using System.Windows.Media;
 using System.Windows.Threading;
 using DiskIoStats.Config;
 using DiskIoStats.Helpers;
+using DiskIoStats.Localization;
 using DiskIoStats.Tray;
 using DiskIoStats.Views;
 using Microsoft.Win32;
@@ -33,6 +37,12 @@ public partial class App : Application
     private TrayHost? _trayHost;
     private CancellationTokenSource? _pipeCts;
     private MainWindow? _mainWindow;
+
+    /// <summary>i18n(Task 3):用户确认"立即重启"后置位,OnExit 完成全部清理后再拉起新实例。</summary>
+    private bool _restartRequested;
+
+    /// <summary>i18n(Task 3):测试 seam,替换"拉起新实例"的实现(默认 Process.Start)。</summary>
+    internal static Func<string?, bool>? RestartLauncherForTesting;
 
     /// <summary>WP4:供 MainWindow 获取 TrayHost 引用,用于首次关闭到托盘的非阻塞气泡提示。</summary>
     internal TrayHost? GetTrayHost() => _trayHost;
@@ -64,6 +74,10 @@ public partial class App : Application
         // 应用主题(读取配置,默认跟随系统):在创建 MainWindow 之前替换资源字典,
         // 使窗口加载时 DynamicResource 即解析到正确主题,避免主题切换闪烁
         var settings = SettingsStore.Load();
+        // i18n(Task 1):先解析并加载语言包,再应用主题与创建窗口,
+        // 使窗口加载时 {DynamicResource AppFontFamily} 已解析到当前语言的根字体族。
+        L.Initialize(settings.Language, CultureInfo.CurrentUICulture);
+        ApplyLanguageFont();
         App.ApplyTheme(settings.Theme);
 
         // WP9.7:首次启动引导。OnboardingCompleted 缺失(旧配置)或为 false 时弹出一次性引导对话框
@@ -154,7 +168,7 @@ public partial class App : Application
     {
         // M-09:取消电源事件订阅
         SystemEvents.PowerModeChanged -= OnPowerModeChanged;
-        // 顺序:停管道 -> 释放托盘图标 -> 释放 Mutex(仅持有者)
+        // 顺序:停管道 -> 释放托盘图标 -> 释放并 Dispose Mutex(仅持有者释放锁,句柄始终释放)
         _pipeCts?.Cancel();
         _pipeCts?.Dispose();
         _trayHost?.Dispose();
@@ -162,7 +176,69 @@ public partial class App : Application
         {
             try { _mutex?.ReleaseMutex(); } catch { /* 未持有则忽略 */ }
         }
+        // i18n(Task 3):释放句柄,确保紧接着拉起的新实例能通过单实例检测(旧进程尚未完全退出也不受影响)
+        _mutex?.Dispose();
+        _mutex = null;
         base.OnExit(e);
+
+        // i18n(Task 3):全部清理完成后再拉起新实例(仅用户确认"立即重启"时置位)
+        if (_restartRequested)
+        {
+            LaunchRestartInstance(Environment.ProcessPath);
+        }
+    }
+
+    /// <summary>
+    /// i18n(Task 3):用户确认"立即重启"后调用。置位重启标志并走正常关闭流程
+    /// (MainWindow.ForceExit → 会话结束与尾段分钟落盘 → OnClosed 清理 → OnExit),
+    /// 真正的拉起放在 OnExit 末尾,确保 Mutex 已释放并 Dispose。
+    /// </summary>
+    internal static void RequestRestart()
+    {
+        if (Current is not App app || app._restartRequested)
+        {
+            return;
+        }
+
+        app._restartRequested = true;
+        app._mainWindow?.ForceExit();
+
+        // ForceExit 走正常关闭流程;若仍有其他窗口导致未自动退出,显式 Shutdown 兜底,
+        // 避免重启退化成"只退出不启动"(OnExit 不执行则新实例不会被拉起)。
+        if (!app.Dispatcher.HasShutdownStarted && !app.Dispatcher.HasShutdownFinished)
+        {
+            app.Shutdown();
+        }
+    }
+
+    /// <summary>i18n(Task 3):拉起新实例。失败只记日志不崩溃(用户仍可手动重新启动)。</summary>
+    private static bool LaunchRestartInstance(string? exePath)
+    {
+        var launcher = RestartLauncherForTesting;
+        if (launcher is not null)
+        {
+            return launcher(exePath);
+        }
+
+        if (string.IsNullOrWhiteSpace(exePath))
+        {
+            ErrorLogger.Log(
+                new InvalidOperationException("Environment.ProcessPath 为空,无法自动重启。"),
+                "App.OnExit.Restart");
+            return false;
+        }
+
+        try
+        {
+            // UseShellExecute 兼容 .NET 8 single-file exe(Environment.ProcessPath 即 exe 自身)。
+            Process.Start(new ProcessStartInfo(exePath) { UseShellExecute = true });
+            return true;
+        }
+        catch (Exception ex)
+        {
+            ErrorLogger.Log(ex, "App.OnExit.Restart");
+            return false;
+        }
     }
 
     /// <summary>
@@ -175,8 +251,8 @@ public partial class App : Application
         {
             ErrorLogger.Log(args.Exception, "Dispatcher");
             MessageBox.Show(
-                $"发生未处理异常,已记录到日志:\n{args.Exception.Message}\n\n应用将继续运行。",
-                "磁盘读写周期统计小工具",
+                L.Format("App.UnhandledException.Message", args.Exception.Message),
+                L.Get("App.Title"),
                 MessageBoxButton.OK,
                 MessageBoxImage.Warning);
             args.Handled = true;
@@ -247,6 +323,44 @@ public partial class App : Application
         // 资源替换后,把已打开窗口的非客户区(标题栏)同步切换到新主题。
         // 必须在 Resources 替换完成后调用,确保 s_resolvedIsDark 与视觉一致。
         ApplyTitleBarThemeToAllWindows();
+
+        // i18n(Task 1):主题字典整体替换后重新写入根字体族,
+        // 确保语言字体不随主题切换丢失(即便 MergedDictionaries 被清空重建)。
+        ApplyLanguageFont();
+    }
+
+    /// <summary>
+    /// i18n(Task 1):把当前语言的根字体族写入应用资源。
+    /// 直接写入 app.Resources 优先于 SharedStyles.xaml 的默认值,且不受 ApplyTheme 清空
+    /// MergedDictionaries 影响;此处仍在 OnStartup 与 ApplyTheme 末尾各调用一次作为兜底。
+    /// </summary>
+    internal static void ApplyLanguageFont()
+    {
+        App? app;
+        try
+        {
+            app = Current as App;
+        }
+        catch
+        {
+            // App.Current 在关闭阶段可能抛异常或返回 null,此时无需再写字体资源。
+            return;
+        }
+
+        if (app is null)
+        {
+            return;
+        }
+
+        try
+        {
+            app.Resources["AppFontFamily"] = new FontFamily(L.RootFontFamilyName);
+        }
+        catch (Exception ex)
+        {
+            // 字体资源写入失败不应阻断启动/主题切换:窗口退回到 SharedStyles 的默认字体族。
+            Helpers.ErrorLogger.Log(ex, "App.ApplyLanguageFont");
+        }
     }
 
     /// <summary>

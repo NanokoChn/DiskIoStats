@@ -4,6 +4,7 @@ using System.Net.Http;
 using System.Text;
 using System.Text.Json;
 using DiskIoStats.Helpers;
+using DiskIoStats.Localization;
 
 namespace DiskIoStats.Support;
 
@@ -63,25 +64,25 @@ internal sealed class SupportClient : IDisposable
                 .ConfigureAwait(false);
             if ((int)response.StatusCode is >= 300 and < 400)
             {
-                return LatestCheckOutcome.Fail("暂时无法检查更新");
+                return LatestCheckOutcome.Fail(L.Get("Support.Update.CheckFailed"));
             }
 
             if (!response.IsSuccessStatusCode)
             {
-                return LatestCheckOutcome.Fail("暂时无法检查更新");
+                return LatestCheckOutcome.Fail(L.Get("Support.Update.CheckFailed"));
             }
 
             var body = await ReadLimitedStringAsync(response, SupportEndpoints.LatestMaxBytes, cancellationToken)
                 .ConfigureAwait(false);
             if (body is null)
             {
-                return LatestCheckOutcome.Fail("暂时无法检查更新");
+                return LatestCheckOutcome.Fail(L.Get("Support.Update.CheckFailed"));
             }
 
             if (!LatestManifestParser.TryParse(body, _enforceGitHubHost, out var manifest, out _)
                 || manifest is null)
             {
-                return LatestCheckOutcome.Fail("暂时无法检查更新");
+                return LatestCheckOutcome.Fail(L.Get("Support.Update.CheckFailed"));
             }
 
             return LatestCheckOutcome.Ok(manifest);
@@ -89,12 +90,12 @@ internal sealed class SupportClient : IDisposable
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
             ErrorLogger.Log(new TimeoutException("SupportClient.GetLatest timed out"), "SupportClient.GetLatest");
-            return LatestCheckOutcome.Fail("暂时无法检查更新");
+            return LatestCheckOutcome.Fail(L.Get("Support.Update.CheckFailed"));
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             ErrorLogger.Log(ex, "SupportClient.GetLatest");
-            return LatestCheckOutcome.Fail("暂时无法检查更新");
+            return LatestCheckOutcome.Fail(L.Get("Support.Update.CheckFailed"));
         }
     }
 
@@ -106,7 +107,7 @@ internal sealed class SupportClient : IDisposable
             var bytes = Encoding.UTF8.GetByteCount(json);
             if (bytes > SupportEndpoints.FeedbackMaxBytes)
             {
-                return FeedbackSendOutcome.Fail("发送失败");
+                return FeedbackSendOutcome.Fail(L.Get("Support.Feedback.SendFailed"));
             }
 
             using var content = new StringContent(json, Encoding.UTF8, "application/json");
@@ -114,12 +115,12 @@ internal sealed class SupportClient : IDisposable
                 .ConfigureAwait(false);
             if ((int)response.StatusCode is >= 300 and < 400)
             {
-                return FeedbackSendOutcome.Fail("发送失败");
+                return FeedbackSendOutcome.Fail(L.Get("Support.Feedback.SendFailed"));
             }
 
             if ((int)response.StatusCode == 429)
             {
-                return FeedbackSendOutcome.Fail("发送过于频繁");
+                return FeedbackSendOutcome.Fail(L.Get("Support.Feedback.TooFrequent"));
             }
 
             if ((int)response.StatusCode == 204)
@@ -137,17 +138,17 @@ internal sealed class SupportClient : IDisposable
                 }
             }
 
-            return FeedbackSendOutcome.Fail("发送失败");
+            return FeedbackSendOutcome.Fail(L.Get("Support.Feedback.SendFailed"));
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
             ErrorLogger.Log(new TimeoutException("SupportClient.SendFeedback timed out"), "SupportClient.SendFeedback");
-            return FeedbackSendOutcome.Fail("发送失败");
+            return FeedbackSendOutcome.Fail(L.Get("Support.Feedback.SendFailed"));
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             ErrorLogger.Log(ex, "SupportClient.SendFeedback");
-            return FeedbackSendOutcome.Fail("发送失败");
+            return FeedbackSendOutcome.Fail(L.Get("Support.Feedback.SendFailed"));
         }
     }
 
@@ -205,12 +206,12 @@ internal sealed record LatestCheckOutcome(bool Succeeded, LatestManifest? Manife
 {
     public static LatestCheckOutcome Ok(LatestManifest manifest) => new(true, manifest, "");
     public static LatestCheckOutcome Fail(string status) => new(false, null, status);
-    public static LatestCheckOutcome Skipped() => new(false, null, "已跳过", true);
+    public static LatestCheckOutcome Skipped() => new(false, null, L.Get("Support.Update.Skipped"), true);
 }
 
 internal sealed record FeedbackSendOutcome(bool Succeeded, string Message)
 {
-    public static FeedbackSendOutcome Ok() => new(true, "已发送，感谢反馈");
+    public static FeedbackSendOutcome Ok() => new(true, L.Get("Support.Feedback.Sent"));
     public static FeedbackSendOutcome Fail(string message) => new(false, message);
 }
 

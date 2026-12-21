@@ -10,7 +10,13 @@
     <conv:SpeedToColorConverter x:Key="SpeedColorConverter"/>
     <conv:BytesCompactConverter x:Key="BytesCompactConverter"/>
     <conv:AttributionConfidenceTextConverter x:Key="AttributionConfidenceTextConverter"/>
+    <conv:RawBytesTooltipConverter x:Key="RawBytesTooltipConverter"/>
     <conv:StringEqualsToBoolConverter x:Key="StringEqualsToBoolConverter"/>
+
+    <!-- i18n(Task 1):根字体族默认值(中文优先 Microsoft YaHei UI)。
+         运行时由 App.ApplyLanguageFont 按当前语言覆盖 app.Resources["AppFontFamily"],
+         所有窗口通过 {DynamicResource AppFontFamily} 跟随,切英文时改为 Segoe UI 优先。 -->
+    <FontFamily x:Key="AppFontFamily">Microsoft YaHei UI, Segoe UI</FontFamily>
 
     <!-- 共享按钮样式:全局统一小号按钮 -->
     <Style x:Key="ShellButtonStyle" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">

@@ -2,7 +2,8 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:vm="clr-namespace:DiskIoStats.ViewModels"
-        Title="应用详情"
+        xmlns:loc="clr-namespace:DiskIoStats.Localization"
+        Title="{loc:Tr AppDetail.Title}"
         Width="640"
         SizeToContent="Height"
         WindowStartupLocation="CenterOwner"
@@ -10,7 +11,7 @@
         MinWidth="520"
         Background="{DynamicResource ControlBackgroundBrush}"
         Foreground="{DynamicResource ForegroundBrush}"
-        FontFamily="Microsoft YaHei UI"
+        FontFamily="{DynamicResource AppFontFamily}"
         TextOptions.TextFormattingMode="Display"
         TextOptions.TextRenderingMode="Auto"
         UseLayoutRounding="True">
@@ -24,14 +25,14 @@
         <StackPanel Grid.Row="0" Margin="0,0,0,12">
             <!-- WP7-R2(T7/G13):窗口标题统一 20 SemiBold(WindowTitleStyle) -->
             <TextBlock Text="{Binding ApplicationName}" Style="{StaticResource WindowTitleStyle}"/>
-            <TextBlock Text="运行期临时数据：进程实例展示进程 I/O，文件页展示 ETW 文件读写请求，均按采样窗口实时刷新。"
+            <TextBlock Text="{loc:Tr AppDetail.Subtitle}"
                        FontSize="11" Foreground="{DynamicResource HintForegroundBrush}" Margin="0,4,0,0"/>
         </StackPanel>
 
         <TabControl Grid.Row="1"
                     Foreground="{DynamicResource ForegroundBrush}">
             <!-- 进程实例页签 -->
-            <TabItem Header="进程实例（进程 I/O）">
+            <TabItem Header="{loc:Tr AppDetail.Tab.Instances}">
                 <Grid Margin="4,8,4,4">
                     <!-- 列标题 -->
                     <Grid Margin="0,0,0,6">
@@ -42,9 +43,9 @@
                             <ColumnDefinition Width="Auto"/>
                         </Grid.ColumnDefinitions>
                         <TextBlock Text="PID" Style="{StaticResource MetricLabelStyle}" FontSize="11"/>
-                        <TextBlock Grid.Column="1" Text="写入速度" Style="{StaticResource MetricLabelStyle}" TextAlignment="Right" FontSize="11"/>
-                        <TextBlock Grid.Column="2" Text="读取速度" Style="{StaticResource MetricLabelStyle}" TextAlignment="Right" FontSize="11"/>
-                        <TextBlock Grid.Column="3" Text="运行时长" Style="{StaticResource MetricLabelStyle}" Margin="8,0,0,0" FontSize="11"/>
+                        <TextBlock Grid.Column="1" Text="{loc:Tr AppDetail.Col.WriteSpeed}" Style="{StaticResource MetricLabelStyle}" TextAlignment="Right" FontSize="11"/>
+                        <TextBlock Grid.Column="2" Text="{loc:Tr AppDetail.Col.ReadSpeed}" Style="{StaticResource MetricLabelStyle}" TextAlignment="Right" FontSize="11"/>
+                        <TextBlock Grid.Column="3" Text="{loc:Tr AppDetail.Col.Uptime}" Style="{StaticResource MetricLabelStyle}" Margin="8,0,0,0" FontSize="11"/>
                     </Grid>
                     <ListView ItemsSource="{Binding Instances}" Margin="0,20,0,0"
                               BorderThickness="0" Background="Transparent"
@@ -84,7 +85,7 @@
             </TabItem>
 
             <!-- 实际读写文件页签(仅高级模式) -->
-            <TabItem Header="文件读写请求（ETW）">
+            <TabItem Header="{loc:Tr AppDetail.Tab.Files}">
                 <TabItem.Style>
                     <Style TargetType="TabItem">
                         <Setter Property="Visibility" Value="Collapsed"/>
@@ -102,7 +103,7 @@
                         <RowDefinition Height="Auto"/>
                         <RowDefinition Height="*"/>
                     </Grid.RowDefinitions>
-                    <TextBlock Grid.Row="0" Text="最近 30 秒滚动窗口内的文件读写请求（ETW），最多 100 条，按请求字节合计降序。仅高级精准定位模式可用。"
+                    <TextBlock Grid.Row="0" Text="{loc:Tr AppDetail.FilesHint}"
                                FontSize="11" Foreground="{DynamicResource HintForegroundBrush}" Margin="0,0,0,8" TextWrapping="Wrap"/>
                     <!-- 列标题 -->
                     <Grid Grid.Row="1" Margin="0,0,0,6">
@@ -114,15 +115,15 @@
                             <ColumnDefinition Width="70"/>
                             <ColumnDefinition Width="Auto"/>
                         </Grid.ColumnDefinitions>
-                        <TextBlock Text="文件路径" Style="{StaticResource MetricLabelStyle}" FontSize="11"/>
-                        <TextBlock Grid.Column="1" Text="读取" Style="{StaticResource MetricLabelStyle}" TextAlignment="Right" FontSize="11"/>
-                        <TextBlock Grid.Column="2" Text="写入" Style="{StaticResource MetricLabelStyle}" TextAlignment="Right" FontSize="11"/>
-                        <TextBlock Grid.Column="3" Text="合计" Style="{StaticResource MetricLabelStyle}" TextAlignment="Right" FontSize="11"/>
-                        <TextBlock Grid.Column="4" Text="最后访问" Style="{StaticResource MetricLabelStyle}" TextAlignment="Right" FontSize="11"/>
-                        <TextBlock Grid.Column="5" Text="操作" Style="{StaticResource MetricLabelStyle}" Margin="8,0,0,0" FontSize="11"/>
+                        <TextBlock Text="{loc:Tr AppDetail.Col.FilePath}" Style="{StaticResource MetricLabelStyle}" FontSize="11"/>
+                        <TextBlock Grid.Column="1" Text="{loc:Tr Common.Read}" Style="{StaticResource MetricLabelStyle}" TextAlignment="Right" FontSize="11"/>
+                        <TextBlock Grid.Column="2" Text="{loc:Tr Common.Write}" Style="{StaticResource MetricLabelStyle}" TextAlignment="Right" FontSize="11"/>
+                        <TextBlock Grid.Column="3" Text="{loc:Tr AppDetail.Col.Total}" Style="{StaticResource MetricLabelStyle}" TextAlignment="Right" FontSize="11"/>
+                        <TextBlock Grid.Column="4" Text="{loc:Tr AppDetail.Col.LastSeen}" Style="{StaticResource MetricLabelStyle}" TextAlignment="Right" FontSize="11"/>
+                        <TextBlock Grid.Column="5" Text="{loc:Tr AppDetail.Col.Action}" Style="{StaticResource MetricLabelStyle}" Margin="8,0,0,0" FontSize="11"/>
                     </Grid>
                     <!-- 无数据占位 -->
-                    <TextBlock Grid.Row="2" Text="暂无文件级归因数据"
+                    <TextBlock Grid.Row="2" Text="{loc:Tr AppDetail.NoFileData}"
                                FontSize="11" Foreground="{DynamicResource HintForegroundBrush}"
                                HorizontalAlignment="Center" VerticalAlignment="Center">
                         <TextBlock.Style>
@@ -171,11 +172,11 @@
                                                FontFamily="Consolas" FontSize="11"/>
                                     <TextBlock Grid.Column="4" Text="{Binding LastSeenText}" TextAlignment="Right"
                                                FontFamily="Consolas" FontSize="11" Foreground="{DynamicResource HintForegroundBrush}"/>
-                                    <Button Grid.Column="5" Content="打开" Padding="8,2" Margin="8,0,0,0" FontSize="11"
+                                    <Button Grid.Column="5" Content="{loc:Tr AppDetail.Open}" Padding="8,2" Margin="8,0,0,0" FontSize="11"
                                             Command="{Binding DataContext.OpenFileLocationCommand, RelativeSource={RelativeSource AncestorType=Window}}"
                                             CommandParameter="{Binding}"
                                             IsEnabled="{Binding CanOpenLocation}"
-                                            ToolTip="在资源管理器中定位文件"/>
+                                            ToolTip="{loc:Tr AppDetail.OpenTooltip}"/>
                                 </Grid>
                             </DataTemplate>
                         </ListView.ItemTemplate>

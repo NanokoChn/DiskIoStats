@@ -1,3 +1,4 @@
+using DiskIoStats.Localization;
 using DiskIoStats.Models;
 using DiskIoStats.Stats;
 
@@ -517,7 +518,7 @@ public sealed partial class AnomalyDetector
         // StartedAt 用当前触发时刻,而非滑动窗口首样本时间(同 CreateEvent 修复)。
         var ev = new AnomalyEvent
         {
-            DiskId = "应用",
+            DiskId = AnomalyConstants.ApplicationDiskId,
             Direction = direction,
             Type = AnomalyType.ApplicationLimit,
             Severity = direction == AnomalyDirection.Write ? AnomalySeverity.Warning : AnomalySeverity.Info,
@@ -701,13 +702,13 @@ public sealed partial class AnomalyDetector
             var readFloor = GetSustainedHighThreshold(AnomalyDirection.Read, FindDiskRule(sample.DiskId), sample.DiskId, sample.Timestamp) / 2;
             if (writeFloor > 0 && sample.WriteBytesPerSec >= writeFloor && sample.WriteBytesPerSec < writeFloor * 2)
             {
-                CautionStatusText = $"{sample.DiskId} 写入注意（未达偏高）";
+                CautionStatusText = L.Format("Anomaly.Caution.Write", sample.DiskId);
                 return;
             }
 
             if (readFloor > 0 && sample.ReadBytesPerSec >= readFloor && sample.ReadBytesPerSec < readFloor * 2)
             {
-                CautionStatusText = $"{sample.DiskId} 读取注意（未达偏高）";
+                CautionStatusText = L.Format("Anomaly.Caution.Read", sample.DiskId);
                 return;
             }
         }
@@ -796,22 +797,26 @@ public sealed partial class AnomalyDetector
 
     private static string BuildRuleSummary(AnomalyType type, AnomalyDirection direction)
     {
-        var directionText = direction == AnomalyDirection.Write ? "写入" : "读取";
+        var directionText = direction == AnomalyDirection.Write
+            ? L.Get("Anomaly.Summary.Direction.Write")
+            : L.Get("Anomaly.Summary.Direction.Read");
         return type switch
         {
-            AnomalyType.Burst => $"短时大量{directionText}",
-            AnomalyType.SustainedHigh => $"中高速持续{directionText}",
-            AnomalyType.LowSustained => $"低速长时持续{directionText}",
-            AnomalyType.ApplicationLimit => $"应用{directionText}超过自定义上限",
-            AnomalyType.SlowIo => "响应偏慢",
-            _ => directionText
+            AnomalyType.Burst => L.Format("Anomaly.Summary.Burst", directionText),
+            AnomalyType.SustainedHigh => L.Format("Anomaly.Summary.SustainedHigh", directionText),
+            AnomalyType.LowSustained => L.Format("Anomaly.Summary.LowSustained", directionText),
+            AnomalyType.ApplicationLimit => L.Format("Anomaly.Summary.ApplicationLimit", directionText),
+            AnomalyType.SlowIo => L.Get("Anomaly.Summary.SlowIo"),
+            _ => direction == AnomalyDirection.Write ? L.Get("Common.Write") : L.Get("Common.Read")
         };
     }
 
     private static string BuildApplicationRuleSummary(ApplicationAnomalyRuleSettings rule, AnomalyDirection direction)
     {
-        var directionText = direction == AnomalyDirection.Write ? "写入" : "读取";
-        return $"{rule.ProcessName} {directionText}超过自定义上限";
+        var directionText = direction == AnomalyDirection.Write
+            ? L.Get("Anomaly.Summary.Direction.Write")
+            : L.Get("Anomaly.Summary.Direction.Read");
+        return L.Format("Anomaly.Summary.ApplicationRule", rule.ProcessName, directionText);
     }
 
     private sealed class RuleState

@@ -1,5 +1,6 @@
-﻿using DiskIoStats.Helpers;
+using DiskIoStats.Helpers;
 using DiskIoStats.History;
+using DiskIoStats.Models;
 using DiskIoStats.ViewModels;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
@@ -493,10 +494,10 @@ public sealed class HistoryIoCaliberTests
         Assert.AreEqual("400 B", vm.TrendTotalReadText);
         vm.SelectedCompareApp = "notepad";
 
-        vm.SelectApp("全部应用");
+        vm.SelectApp(HistoryFilterKeys.AllApps);
         await WaitForTrendQueryAsync(vm);
 
-        Assert.AreEqual("全部应用", vm.SelectedApp);
+        Assert.AreEqual(HistoryFilterKeys.AllApps, vm.SelectedApp);
         Assert.IsNull(vm.SelectedCompareApp);
         Assert.AreEqual("500 B", vm.TrendTotalReadText);
         Assert.AreEqual("700 B", vm.TrendTotalWriteText);

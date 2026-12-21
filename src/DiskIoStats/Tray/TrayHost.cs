@@ -2,6 +2,7 @@ using System.Drawing;
 using System.Windows;
 using System.Windows.Controls;
 using DiskIoStats.Helpers;
+using DiskIoStats.Localization;
 using DiskIoStats.Support;
 using DiskIoStats.Views;
 using Hardcodet.Wpf.TaskbarNotification;
@@ -34,7 +35,7 @@ public sealed class TrayHost : IDisposable
 
         _trayIcon = new TaskbarIcon
         {
-            ToolTipText = "磁盘读写周期统计小工具",
+            ToolTipText = L.Get("App.Title"),
             // 从嵌入资源加载自定义应用图标,替代系统默认图标。
             // 加载失败时回退 SystemIcons.Application,避免图标问题阻断启动。
             Icon = LoadApplicationIcon()
@@ -49,13 +50,13 @@ public sealed class TrayHost : IDisposable
 
         _topWriterItem = new MenuItem { Header = TrayTopWriterText.Format(false, null, 0), IsEnabled = false };
 
-        var showItem = new MenuItem { Header = "显示主窗口" };
+        var showItem = new MenuItem { Header = L.Get("Tray.Menu.ShowMainWindow") };
         showItem.Click += (_, _) => ShowMainWindow();
 
-        _togglePauseItem = new MenuItem { Header = "暂停监控" };
+        _togglePauseItem = new MenuItem { Header = L.Get("Tray.Menu.Pause") };
         _togglePauseItem.Click += OnTogglePauseClick;
 
-        var exitItem = new MenuItem { Header = "退出" };
+        var exitItem = new MenuItem { Header = L.Get("Tray.Menu.Exit") };
         exitItem.Click += (_, _) => ExitApplication();
 
         var menu = new ContextMenu();
@@ -91,7 +92,7 @@ public sealed class TrayHost : IDisposable
     private void OnPausedStateChanged(object? sender, bool isPaused)
     {
         _isPaused = isPaused;
-        _togglePauseItem.Header = isPaused ? "继续监控" : "暂停监控";
+        _togglePauseItem.Header = isPaused ? L.Get("Tray.Menu.Resume") : L.Get("Tray.Menu.Pause");
         ApplyTrayStatus();
     }
 
@@ -128,7 +129,7 @@ public sealed class TrayHost : IDisposable
             return;
         }
         _balloon.SetAnomaly();
-        _trayIcon.ShowBalloonTip("磁盘读写异常提示", message, BalloonIcon.Warning);
+        _trayIcon.ShowBalloonTip(L.Get("Tray.Balloon.AnomalyTitle"), message, BalloonIcon.Warning);
     }
 
     /// <summary>
@@ -145,7 +146,7 @@ public sealed class TrayHost : IDisposable
         try
         {
             _balloon.SetSmart();
-            _trayIcon.ShowBalloonTip("磁盘磨损告警", message, BalloonIcon.Warning);
+            _trayIcon.ShowBalloonTip(L.Get("Tray.Balloon.SmartTitle"), message, BalloonIcon.Warning);
         }
         catch (Exception ex)
         {
@@ -170,7 +171,7 @@ public sealed class TrayHost : IDisposable
                 case BalloonNavigationKind.Update:
                     if (string.IsNullOrWhiteSpace(updateUrl) || !SupportUrlOpener.TryOpen(updateUrl))
                     {
-                        _viewModel.ShowTransientNotice("无法打开下载页", TimeSpan.FromSeconds(6));
+                        _viewModel.ShowTransientNotice(L.Get("Tray.Notice.CannotOpenDownloadPage"), TimeSpan.FromSeconds(6));
                     }
                     break;
             }
@@ -192,7 +193,7 @@ public sealed class TrayHost : IDisposable
         try
         {
             _balloon.SetUpdate(downloadUrl);
-            _trayIcon.ShowBalloonTip("DiskIoStats", message, BalloonIcon.Info);
+            _trayIcon.ShowBalloonTip(L.Get("App.ProductName"), message, BalloonIcon.Info);
         }
         catch (Exception ex)
         {
@@ -211,8 +212,8 @@ public sealed class TrayHost : IDisposable
         {
             _balloon.SetNone();
             _trayIcon.ShowBalloonTip(
-                "DiskIoStats",
-                "窗口已最小化到系统托盘,磁盘监控继续在后台运行。\n右键托盘图标可选择\"退出\"彻底关闭。",
+                L.Get("App.ProductName"),
+                L.Get("Tray.Balloon.CloseToTrayHint"),
                 BalloonIcon.Info);
             return true;
         }
