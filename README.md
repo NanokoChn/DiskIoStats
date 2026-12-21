@@ -1,29 +1,41 @@
-# DiskIoStats
+# DiskIoStats — Windows Disk Activity & SSD Read/Write Monitor
 
 English | [中文](README.zh-CN.md)
 
-A lightweight, low-overhead Windows desktop utility for monitoring real-time disk read/write activity, cumulative I/O volume, high-I/O applications, and anomaly events. It runs quietly in the system tray to help you spot unusual disk activity and investigate likely sources without adding unnecessary disk load.
+[![Latest Release](https://img.shields.io/github/v/release/NanokoChn/DiskIoStats?include_prereleases&label=release)](https://github.com/NanokoChn/DiskIoStats/releases)
+[![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-0078D4)](https://github.com/NanokoChn/DiskIoStats/releases)
+[![License: MIT](https://img.shields.io/github/license/NanokoChn/DiskIoStats)](LICENSE)
 
-![DiskIoStats overview showing real-time read/write speeds, trends, and cumulative totals across physical disks](docs/screenshots/overview.png)
+A free, open-source, lightweight Windows 10/11 disk read/write monitor that runs quietly in the system tray. Track live physical disk speed, cumulative SSD writes, which apps are reading or writing in the background, and long-term I/O history — without adding unnecessary disk load.
+
+![DiskIoStats Windows disk activity monitor overview showing real-time SSD read and write speed, trend charts, and top I/O apps](docs/screenshots/overview.png)
 
 *Rendered from the application UI using synthetic demo data (no personal device or application information).*
 
 ## Features
 
-- **Physical disk monitoring (Windows)**: Live read, write, and total throughput, 60-point trend charts, and cumulative totals for three windows (since start, last 1 hour, and today), sourced from Windows `PhysicalDisk` cumulative counter deltas (excluding `_Total`).
-- **Process I/O ranking & details**: Aggregated by application with sorting, search, active-only filter, hidden-app suppression, 60-second sparklines/trend charts, per-PID breakdowns, and executable path inspection.
-- **Anomaly detection**: Detects Burst, Sustained High, and Low Sustained activity with global, per-disk, and per-application rules. Supports acknowledge, ignore once, snooze 1 hour, and permanent trust actions using neutral, non-alarmist wording.
-- **History & reports**: SQLite (WAL) persistence with minute-level Replay, App Trends, Daily & Weekly summaries, heatmaps, and CSV/JSON exports.
+- **Real-time physical disk monitoring (Windows)**: Live read, write, and total throughput, 60-point trend charts, and cumulative volume written/read across three windows (since start, last 1 hour, and today), sourced from Windows `PhysicalDisk` cumulative counter deltas (excluding `_Total`).
+- **Per-app & process I/O ranking**: See which programs are active right now, grouped by application with sorting, search, active-only filter, hidden-app suppression, 60-second sparklines/trend charts, per-PID breakdowns, and executable path inspection.
+- **Disk activity anomaly alerts**: Detects Burst, Sustained High, and Low Sustained read/write activity with global, per-disk, and per-application rules. Supports acknowledge, ignore once, snooze 1 hour, and permanent trust actions using neutral, non-alarmist wording.
+- **Long-term history & daily reports**: SQLite (WAL) persistence with minute-level Replay, App Trends, Daily & Weekly summaries, heatmaps, and CSV/JSON exports.
 - **Multi-language UI**: Built-in English (`en-US`) and Simplified Chinese (`zh-CN`). Defaults to `System` (Chinese locales use `zh-CN`; all other locales use `en-US`). Switching languages takes effect after restart.
-- **Optional ETW attribution**: Attributes file read/write requests to target volumes via an independent, on-demand elevated helper (`DiskIoStats.TraceHost.exe`). Disabled by default.
-- **Optional read-only SMART corroboration**: Displays power-on hours, SSD wear percentage, and cumulative counters alongside disk monitoring, with SSD wear threshold alerts and device-counter reconciliation. Disabled by default.
+- **Optional ETW file I/O attribution**: Attributes file read/write requests to target volumes via an independent, on-demand elevated helper (`DiskIoStats.TraceHost.exe`) when you need to pinpoint disk writes beyond approximate process I/O. Disabled by default.
+- **Optional read-only SMART SSD health & wear tracking**: Displays power-on hours, SSD wear/health percentage, and cumulative counters alongside disk monitoring, with SSD wear threshold alerts and device-counter reconciliation. Disabled by default.
 - **Desktop integration**: Single-instance execution, system tray menu with top-writer summary, configurable sampling intervals (1 / 5 / 10 / 30 s), light/dark/system themes, and optional start-with-Windows.
 
-> **Scope note**: DiskIoStats does **not** perform disk cleanup, antivirus scanning, bad-sector scanning, temperature dashboards, or system optimization.
+> **Scope note**: DiskIoStats focuses strictly on disk I/O monitoring. It does **not** perform disk cleanup, antivirus scanning, bad-sector repair, temperature dashboards, or system optimization.
 
-![History daily report showing cumulative physical disk read/write totals, coverage days, and daily bar charts](docs/screenshots/daily-report.png)
+![DiskIoStats history daily report showing cumulative physical disk read and write volume, coverage days, and daily bar charts](docs/screenshots/daily-report.png)
 
 *History daily report rendered from the application UI using synthetic physical disk data.*
+
+## Download
+
+Grab the latest Windows 10/11 x64 portable package from [GitHub Releases](https://github.com/NanokoChn/DiskIoStats/releases) (each release includes a `.sha256` checksum file).
+
+- **Basic monitoring**: Extract and run the self-contained `DiskIoStats.exe` — no .NET runtime installation required.
+- **Optional ETW attribution or SMART**: Keep the **entire extracted folder** so `DiskIoStats.TraceHost.exe` and its dependencies remain alongside `DiskIoStats.exe`, and install the .NET 8 Desktop Runtime (x64). Both features prompt for UAC only when explicitly enabled.
+- **Upgrading**: Exit the running instance from the system tray menu first, then extract the new archive over the **entire folder** (do not replace only `DiskIoStats.exe`).
 
 ## Data Sources
 
@@ -36,6 +48,20 @@ Each data source keeps its own label and is never summed across layers:
 | Process I/O | `GetProcessIoCounters` | Approximate app ranking (includes non-disk I/O such as network/pipes) |
 | File Requests (ETW) | Kernel FileIO trace | Optional per-volume attribution (includes page-cache requests; top-N per window) |
 | SMART Corroboration | Read-only SMART snapshots | Optional SSD wear alerts and device-counter reconciliation |
+
+## FAQ
+
+### How do I see which program is writing to my disk on Windows?
+Open **App Ranking** to sort active applications by write speed, last-hour writes, or total speed (based on Windows `GetProcessIoCounters`). Because process I/O can include network or pipe traffic, enable optional **ETW attribution** under **Settings → Performance** when you need file-level read/write requests attributed to a specific target volume.
+
+### How is DiskIoStats different from Task Manager or Resource Monitor?
+Windows Task Manager and Resource Monitor show real-time snapshots only. DiskIoStats keeps running quietly in the system tray to record cumulative totals (since start, last 1 hour, today), minute-level replay, daily/weekly summaries, sustained anomaly alerts, and optional SMART wear reconciliation — so you can still investigate spikes hours or days later.
+
+### Does continuous monitoring wear out my SSD?
+DiskIoStats is designed for low overhead. Live CSV export is disabled by default, sampling runs on a background thread at a configurable interval (1 / 5 / 10 / 30 s), and history is aggregated into a local SQLite (WAL) database rather than logging every raw sample to disk.
+
+### Do I need administrator rights?
+No. Basic physical disk monitoring, process I/O ranking, anomaly alerts, and history reports run as a standard user (`asInvoker`). Only the optional `DiskIoStats.TraceHost.exe` helper prompts for UAC when you explicitly enable ETW attribution or read-only SMART corroboration.
 
 ## Run from Source
 
@@ -59,11 +85,7 @@ dotnet restore DiskIoStats.sln --locked-mode
 dotnet publish src/DiskIoStats -c Release -r win-x64 --no-restore
 ```
 
-Output is generated in `src/DiskIoStats/bin/Release/net8.0-windows/win-x64/publish/`.
-
-- **Basic monitoring**: The self-contained single-file `DiskIoStats.exe` runs standalone without pre-installing .NET. Language packs are embedded directly in the main assembly (no satellite folders).
-- **ETW attribution or SMART**: Keep the full publish folder so `DiskIoStats.TraceHost.exe` and its dependencies remain alongside `DiskIoStats.exe`, and ensure the target machine has the .NET 8 Desktop Runtime (x64). Both features prompt for UAC only when explicitly enabled.
-- **Upgrading**: Exit the running instance from the system tray menu first, then extract the new release archive over the **entire folder** (do not replace only `DiskIoStats.exe`).
+Output is generated in `src/DiskIoStats/bin/Release/net8.0-windows/win-x64/publish/`. Language packs are embedded directly in the main assembly (no satellite folders).
 
 ## Data, Permissions & Privacy
 
