@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using DiskIoStats.Collector;
 using DiskIoStats.Helpers;
+using DiskIoStats.Localization;
 using DiskIoStats.Models;
 
 namespace DiskIoStats.ViewModels;
@@ -27,7 +28,7 @@ public partial class PhysicalDiskViewModel : ObservableObject
     /// <summary>盘符主标题;无盘符时用物理盘编号,避免把型号/序列号当主标题。</summary>
     public string DriveTitleText => HasVolumeMapping
         ? VolumeText
-        : $"物理磁盘 {Device.Number}";
+        : L.Format("PhysicalDisk.Title.ByNumber", Device.Number);
 
     public string DiskTitleText => DriveTitleText;
 
@@ -35,11 +36,11 @@ public partial class PhysicalDiskViewModel : ObservableObject
 
     /// <summary>型号只作副标题;序列号不进入展示层,但仍保留在采集 Label/历史中。</summary>
     public string ModelText => string.IsNullOrWhiteSpace(Device.Model)
-        ? "型号未知"
+        ? L.Get("PhysicalDisk.Model.Unknown")
         : Device.Model;
 
     public string VolumeText => Device.VolumeIds.Count == 0
-        ? "无盘符"
+        ? L.Get("PhysicalDisk.Volume.None")
         : string.Join(" / ", Device.VolumeIds
             .OrderBy(v => v, StringComparer.OrdinalIgnoreCase));
 
@@ -56,9 +57,9 @@ public partial class PhysicalDiskViewModel : ObservableObject
 
     public string VolumeEventButtonText => Device.VolumeIds.Count switch
     {
-        0 => "无卷映射",
-        1 => "查看卷事件",
-        _ => "选择卷事件"
+        0 => L.Get("PhysicalDisk.VolumeEvent.None"),
+        1 => L.Get("PhysicalDisk.VolumeEvent.Single"),
+        _ => L.Get("PhysicalDisk.VolumeEvent.Multiple")
     };
 
     /// <summary>固定为空:物理卡不继承按盘符得到的健康/异常结论。</summary>
@@ -93,13 +94,13 @@ public partial class PhysicalDiskViewModel : ObservableObject
     }
 
     [ObservableProperty]
-    private string _readSpeedText = "缺测";
+    private string _readSpeedText = L.Get("PhysicalDisk.Speed.Missing");
 
     [ObservableProperty]
-    private string _writeSpeedText = "缺测";
+    private string _writeSpeedText = L.Get("PhysicalDisk.Speed.Missing");
 
     [ObservableProperty]
-    private string _totalSpeedText = "缺测";
+    private string _totalSpeedText = L.Get("PhysicalDisk.Speed.Missing");
 
     [ObservableProperty]
     private long _readBytesPerSec;
@@ -111,7 +112,23 @@ public partial class PhysicalDiskViewModel : ObservableObject
     private long _totalBytesPerSec;
 
     [ObservableProperty]
-    private string _statusText = "待采样";
+    private string _statusText = L.Get("PhysicalDisk.Status.Pending");
+
+    /// <summary>状态语义键;展示文案可本地化,逻辑判断只认它。</summary>
+    [ObservableProperty]
+    private DiskStatusKind _statusKind = DiskStatusKind.WarmingUp;
+
+    /// <summary>是否处于正常状态(取代 <c>StatusText == "正常"</c> 判断)。</summary>
+    public bool IsStatusNormal => StatusKind == DiskStatusKind.Normal;
+
+    /// <summary>是否处于读写偏高状态(物理盘不参与阈值告警,恒为 false,保留模板兼容)。</summary>
+    public bool IsStatusAlert => StatusKind == DiskStatusKind.Alert;
+
+    partial void OnStatusKindChanged(DiskStatusKind value)
+    {
+        OnPropertyChanged(nameof(IsStatusNormal));
+        OnPropertyChanged(nameof(IsStatusAlert));
+    }
 
     [ObservableProperty]
     private bool _isActive;
@@ -143,16 +160,54 @@ public partial class PhysicalDiskViewModel : ObservableObject
     [ObservableProperty]
     private string _todayTotalText = "0 B";
 
+    /// <summary>累计行文案(方向 + 数值),整句本地化,避免 XAML 用 StringFormat 拼中文。</summary>
+    public string SinceStartWriteLineText => L.Format("Disk.Card.WriteShort", SinceStartWriteText);
+
+    public string SinceStartReadLineText => L.Format("Disk.Card.ReadShort", SinceStartReadText);
+
+    public string LastHourWriteLineText => L.Format("Disk.Card.WriteShort", LastHourWriteText);
+
+    public string LastHourReadLineText => L.Format("Disk.Card.ReadShort", LastHourReadText);
+
+    public string TodayWriteLineText => L.Format("Disk.Card.WriteShort", TodayWriteText);
+
+    public string TodayReadLineText => L.Format("Disk.Card.ReadShort", TodayReadText);
+
+    partial void OnSinceStartWriteTextChanged(string value) => OnPropertyChanged(nameof(SinceStartWriteLineText));
+
+    partial void OnSinceStartReadTextChanged(string value) => OnPropertyChanged(nameof(SinceStartReadLineText));
+
+    partial void OnLastHourWriteTextChanged(string value) => OnPropertyChanged(nameof(LastHourWriteLineText));
+
+    partial void OnLastHourReadTextChanged(string value) => OnPropertyChanged(nameof(LastHourReadLineText));
+
+    partial void OnTodayWriteTextChanged(string value) => OnPropertyChanged(nameof(TodayWriteLineText));
+
+    partial void OnTodayReadTextChanged(string value) => OnPropertyChanged(nameof(TodayReadLineText));
+
+    /// <summary>磁盘页紧凑行的整句文案(方向/时间 + 数值),避免 XAML 用 StringFormat 拼中文。</summary>
+    public string WriteSpeedLineText => L.Format("Disk.Compact.WriteSpeedLine", WriteSpeedText);
+
+    public string ReadSpeedLineText => L.Format("Disk.Compact.ReadSpeedLine", ReadSpeedText);
+
+    public string TodayTotalLineText => L.Format("Disk.Compact.TodayLine", TodayTotalText);
+
+    partial void OnWriteSpeedTextChanged(string value) => OnPropertyChanged(nameof(WriteSpeedLineText));
+
+    partial void OnReadSpeedTextChanged(string value) => OnPropertyChanged(nameof(ReadSpeedLineText));
+
+    partial void OnTodayTotalTextChanged(string value) => OnPropertyChanged(nameof(TodayTotalLineText));
+
     public ObservableCollection<double> ReadSpeedSeries { get; } = new();
 
     public ObservableCollection<double> WriteSpeedSeries { get; } = new();
 
     // 物理卡不参与逻辑卷阈值告警;保留模板兼容字段,默认值即"无告警"。
-    public string StatusThresholdText => "未触发";
+    public string StatusThresholdText => L.Get("Disk.Status.NotTriggered");
 
     public string StatusDurationText => "-";
 
-    public string StatusPeakLabelText => "峰值写入";
+    public string StatusPeakLabelText => L.Format("Disk.Status.PeakLabel", L.Get("Common.Write"));
 
     public string StatusPeakText => "0 B/s";
 
@@ -167,7 +222,8 @@ public partial class PhysicalDiskViewModel : ObservableObject
         WriteSpeedText = FormatHelper.FormatBytesPerSecond(writeBytesPerSec);
         TotalSpeedText = FormatHelper.FormatBytesPerSecond(readBytesPerSec + writeBytesPerSec);
         IsActive = readBytesPerSec > 0 || writeBytesPerSec > 0;
-        StatusText = "正常";
+        StatusText = L.Get("Disk.Status.Normal");
+        StatusKind = DiskStatusKind.Normal;
     }
 
     public void MarkMissing(string reason)
@@ -175,11 +231,12 @@ public partial class PhysicalDiskViewModel : ObservableObject
         ReadBytesPerSec = 0;
         WriteBytesPerSec = 0;
         TotalBytesPerSec = 0;
-        ReadSpeedText = "缺测";
-        WriteSpeedText = "缺测";
-        TotalSpeedText = "缺测";
+        ReadSpeedText = L.Get("PhysicalDisk.Speed.Missing");
+        WriteSpeedText = L.Get("PhysicalDisk.Speed.Missing");
+        TotalSpeedText = L.Get("PhysicalDisk.Speed.Missing");
         IsActive = false;
         StatusText = reason;
+        StatusKind = DiskStatusKind.Missing;
     }
 
     public void ApplyAccumulator(DiskAccumulator acc)

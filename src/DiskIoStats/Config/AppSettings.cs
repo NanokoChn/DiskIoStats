@@ -156,6 +156,12 @@ public sealed class AppSettings
     public string Theme { get; set; } = "System";
 
     /// <summary>
+    /// 界面语言:System / zh-CN / en-US(默认 System,跟随系统 UI 语言)。
+    /// 旧 settings.json 无此字段时取默认值,向后兼容;非法值由 SettingsStore.NormalizeLanguage 归一。
+    /// </summary>
+    public string Language { get; set; } = "System";
+
+    /// <summary>
     /// 解析实际使用的 CSV 目录:配置为空时回落到 %AppData%\DiskIoStats\logs。
     /// </summary>
     public string ResolveCsvDirectory()
@@ -199,7 +205,8 @@ public sealed class AppSettings
             NotifyByTrayBalloon = NotifyByTrayBalloon,
             NotifyByWindowsToast = NotifyByWindowsToast,
             NotificationCooldownSeconds = NotificationCooldownSeconds,
-            Theme = Theme
+            Theme = Theme,
+            Language = Language
         };
     }
 }
@@ -261,6 +268,12 @@ public static class ProcessColumnKeys
     public const string LastHourRead = "LastHourRead";
     public const string SinceStartWrite = "SinceStartWrite";
     public const string SinceStartRead = "SinceStartRead";
+
+    /// <summary>当天读取(兼容列,不出现在默认布局中,仅用于列头 Tag/排序键)。</summary>
+    public const string TodayRead = "TodayRead";
+
+    /// <summary>当天写入(兼容列,不出现在默认布局中,仅用于列头 Tag/排序键)。</summary>
+    public const string TodayWrite = "TodayWrite";
     public const string Instance = "Instance";
     public const string Pid = "Pid";
     public const string AppDrive = "AppDrive";

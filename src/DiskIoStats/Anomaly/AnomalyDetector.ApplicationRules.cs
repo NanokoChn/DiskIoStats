@@ -1,3 +1,4 @@
+using DiskIoStats.Localization;
 using DiskIoStats.Models;
 
 namespace DiskIoStats.Anomaly;
@@ -86,7 +87,7 @@ public sealed partial class AnomalyDetector
 
             UpdateApplicationRuleDirection(
                 stateKey,
-                "应用写入超过默认上限",
+                L.Get("Anomaly.Summary.DefaultApplication.Write"),
                 suspect,
                 AnomalyDirection.Write,
                 suspect.WriteBytesPerSec,
@@ -102,7 +103,7 @@ public sealed partial class AnomalyDetector
 
             UpdateApplicationRuleDirection(
                 stateKey,
-                "应用读取超过默认上限",
+                L.Get("Anomaly.Summary.DefaultApplication.Read"),
                 suspect,
                 AnomalyDirection.Read,
                 suspect.ReadBytesPerSec,
@@ -190,7 +191,7 @@ public sealed partial class AnomalyDetector
         if (trackedEvent is null)
         {
             var eventSuspects = new[] { suspect };
-            if (IsSuppressed("应用", AnomalyType.ApplicationLimit, direction, eventSuspects, suppressions, now))
+            if (IsSuppressed(AnomalyConstants.ApplicationDiskId, AnomalyType.ApplicationLimit, direction, eventSuspects, suppressions, now))
             {
                 return;
             }

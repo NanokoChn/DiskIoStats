@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Windows.Data;
 using DiskIoStats.Attribution.Contracts;
+using DiskIoStats.Localization;
 
 namespace DiskIoStats.Converters;
 
@@ -13,8 +14,8 @@ public class AttributionConfidenceTextConverter : IValueConverter
     public object Convert(object value, Type targetType, object parameter, CultureInfo culture)
         => value switch
         {
-            AttributionConfidence.High => "高置信",
-            AttributionConfidence.Low => "低置信",
+            AttributionConfidence.High => L.Get("Attribution.Confidence.High"),
+            AttributionConfidence.Low => L.Get("Attribution.Confidence.Low"),
             _ => value?.ToString() ?? string.Empty
         };
 

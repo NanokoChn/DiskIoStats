@@ -1011,10 +1011,10 @@ public class SmartPhase2TrendTests
             {
                 PhysicalSerial = "SN-NVME",
                 CapturedAt = DateTime.Now.AddMinutes(-1),
-                Model = "Sample NVMe SSD",
+                Model = "Colorful CN600 5",
                 Transport = "NVMe",
                 WearPercent = 2,
-                PowerOnHours = 120,
+                PowerOnHours = 4041,
                 TotalBytesRead = 100,
                 TotalBytesWritten = 200,
                 LogicalDrives = "[\"C:\"]"
@@ -1023,7 +1023,7 @@ public class SmartPhase2TrendTests
             {
                 PhysicalSerial = "SN-HDD",
                 CapturedAt = DateTime.Now,
-                Model = "Sample SATA HDD",
+                Model = "Hitachi HTS545050A7E380",
                 Transport = "SATA",
                 PowerOnHours = 24,
                 LogicalDrives = "[\"D:\"]"
@@ -1037,7 +1037,7 @@ public class SmartPhase2TrendTests
         await vm.QuerySmartTrendAsync(vm.SelectedSmartSerial, "30d");
 
         var nvme = vm.SmartDiskOptions.Single(option => option.Serial == "SN-NVME");
-        Assert.AreEqual("Sample NVMe SSD", nvme.DisplayName);
+        Assert.AreEqual("Colorful CN600 5", nvme.DisplayName);
         Assert.AreEqual("NVMe", nvme.TransportDisplay);
         Assert.AreEqual("良好", nvme.HealthStatusText);
         Assert.AreEqual(MonitoringStatusLightState.Normal, nvme.HealthState);
@@ -1055,7 +1055,7 @@ public class SmartPhase2TrendTests
             {
                 PhysicalSerial = "SN-HDD",
                 CapturedAt = DateTime.Now,
-                Model = "Sample SATA HDD",
+                Model = "Hitachi HTS545050A7E380",
                 Transport = "SATA",
                 PowerOnHours = 24,
                 LogicalDrives = "[\"D:\"]"

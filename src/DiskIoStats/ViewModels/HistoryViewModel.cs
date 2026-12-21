@@ -1,4 +1,5 @@
 ﻿using System.Collections.ObjectModel;
+using System.Globalization;
 using System.IO;
 using System.Text;
 using System.Windows;
@@ -10,6 +11,8 @@ using DiskIoStats.Helpers;
 using DiskIoStats.Controls;
 using DiskIoStats.Export;
 using DiskIoStats.History;
+using DiskIoStats.Localization;
+using DiskIoStats.Models;
 using Microsoft.Win32;
 
 namespace DiskIoStats.ViewModels;
@@ -147,9 +150,13 @@ public partial class HistoryViewModel : ObservableObject, IDisposable
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasPrimaryTrendApp))]
     [NotifyPropertyChangedFor(nameof(ShowTrendContributions))]
+    [NotifyPropertyChangedFor(nameof(SelectedAppDisplay))]
     private string? _selectedApp;
 
-    public bool HasPrimaryTrendApp => !string.IsNullOrEmpty(SelectedApp) && SelectedApp != "全部应用";
+    /// <summary>当前主应用的展示名(哨兵键映射为本地化文案,供 UI 直接绑定)。</summary>
+    public string SelectedAppDisplay => HistoryFilterKeys.DisplayAppName(SelectedApp);
+
+    public bool HasPrimaryTrendApp => !HistoryFilterKeys.IsAllApps(SelectedApp);
 
     /// <summary>对比应用(可选,为空时仅显示主应用)。</summary>
     [ObservableProperty]
@@ -173,11 +180,20 @@ public partial class HistoryViewModel : ObservableObject, IDisposable
 
     /// <summary>汇总卡片当前代表的主应用标签。</summary>
     [ObservableProperty]
-    private string _primaryTrendLabel = "全部应用";
+    private string _primaryTrendLabel = HistoryFilterKeys.AllAppsLabel;
+
+    public string PrimaryTrendSummaryLabel => L.Format("History.Trend.AppSummaryLabel", PrimaryTrendLabel);
+    public string PrimaryTrendSuffixLabel => L.Format("History.Trend.PrimaryLabelSuffix", PrimaryTrendLabel);
+
+    partial void OnPrimaryTrendLabelChanged(string value)
+    {
+        OnPropertyChanged(nameof(PrimaryTrendSummaryLabel));
+        OnPropertyChanged(nameof(PrimaryTrendSuffixLabel));
+    }
 
     partial void OnSelectedAppChanged(string? value)
     {
-        if (string.Equals(value, "全部应用", StringComparison.Ordinal))
+        if (HistoryFilterKeys.IsAllAppsKey(value))
         {
             SelectedCompareApp = null;
         }
@@ -188,9 +204,9 @@ public partial class HistoryViewModel : ObservableObject, IDisposable
             SelectedCompareApp = null;
         }
         CanCompareApps = CompareApps.Count > 0
-            && !string.Equals(value, "全部应用", StringComparison.Ordinal);
+            && !HistoryFilterKeys.IsAllAppsKey(value);
         HasCompareApp = SelectedCompareApp is not null;
-        PrimaryTrendLabel = value ?? "全部应用";
+        PrimaryTrendLabel = HistoryFilterKeys.DisplayAppName(value);
         InvalidateTrendForSelectionChange();
         ScheduleAutoQueryTrend();
     }
@@ -205,7 +221,7 @@ public partial class HistoryViewModel : ObservableObject, IDisposable
     {
         ++_trendQueryVersion;
         IsQueryingTrend = false;
-        ClearTrendResults("选择已变化，请点击查询");
+        ClearTrendResults(L.Get("History.Trend.SelectionChanged"));
     }
 
     private void ClearTrendResults(string message, bool queryAttempted = false, bool failed = false)
@@ -308,32 +324,33 @@ public partial class HistoryViewModel : ObservableObject, IDisposable
         RefreshFilteredKnownApps();
     }
 
-    /// <summary>刷新对比应用候选列表(排除"全部应用"和当前主应用,大小写去重)。</summary>
+    /// <summary>刷新对比应用候选列表(排除"全部应用"哨兵和当前主应用,大小写去重)。</summary>
     private void RefreshCompareApps()
     {
         CompareApps.Clear();
-        if (SelectedApp == "全部应用") return;
+        if (HistoryFilterKeys.IsAllAppsKey(SelectedApp)) return;
         foreach (var app in KnownApps)
         {
-            if (app == "全部应用") continue;
+            if (HistoryFilterKeys.IsAllAppsKey(app)) continue;
             if (string.Equals(app, SelectedApp, StringComparison.OrdinalIgnoreCase)) continue;
             if (!CompareApps.Any(a => string.Equals(a, app, StringComparison.OrdinalIgnoreCase)))
                 CompareApps.Add(app);
         }
     }
 
-    /// <summary>根据搜索文本刷新 FilteredKnownApps(大小写不敏感包含匹配)。</summary>
+    /// <summary>根据搜索文本刷新 FilteredKnownApps(大小写不敏感包含匹配,匹配展示名)。</summary>
     private void RefreshFilteredKnownApps()
     {
         var search = (AppSearchText ?? string.Empty).Trim();
         FilteredKnownApps.Clear();
         foreach (var app in KnownApps)
         {
+            var display = HistoryFilterKeys.DisplayAppName(app);
             if (string.IsNullOrEmpty(search)
-                || app.Contains(search, StringComparison.OrdinalIgnoreCase))
+                || display.Contains(search, StringComparison.OrdinalIgnoreCase))
             {
                 var icon = GetAppIcon(app);
-                FilteredKnownApps.Add(new AppSearchItem(app, icon));
+                FilteredKnownApps.Add(new AppSearchItem(app, display, icon));
             }
         }
     }
@@ -440,7 +457,7 @@ public partial class HistoryViewModel : ObservableObject, IDisposable
         HasPendingTrendRange = true;
         ++_trendQueryVersion;
         IsQueryingTrend = false;
-        ClearTrendResults("时间范围已变化，请点击查询");
+        ClearTrendResults(L.Get("History.Trend.RangeChanged"));
     }
 
     /// <summary>趋势曲线写入速度序列(绑定 MiniLineChart.WriteValues)。</summary>
@@ -456,7 +473,7 @@ public partial class HistoryViewModel : ObservableObject, IDisposable
     private ObservableCollection<DateTime> _trendTimestamps = new();
 
     [ObservableProperty]
-    private string _trendStatusText = "选择应用与时间范围后点击查询";
+    private string _trendStatusText = L.Get("History.Trend.InitialStatus");
 
     [ObservableProperty]
     private bool _hasTrendData;
@@ -513,10 +530,18 @@ public partial class HistoryViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(IsDiskAttributionCaliber));
         OnPropertyChanged(nameof(ShowEtwEnableCtaForTrend));
         bool isEtw = value == TrendIoCaliber.DiskAttribution;
-        TrendPeakReadLabel = isEtw ? "最高分钟读请求速率" : "采样峰值读";
-        TrendPeakWriteLabel = isEtw ? "最高分钟写请求速率" : "采样峰值写";
-        TrendTotalReadLabel = isEtw ? "文件读请求量" : "区间总读";
-        TrendTotalWriteLabel = isEtw ? "文件写请求量" : "区间总写";
+        TrendPeakReadLabel = isEtw
+            ? L.Get("History.Trend.PeakRead.Etw")
+            : L.Get("History.Trend.PeakRead.Process");
+        TrendPeakWriteLabel = isEtw
+            ? L.Get("History.Trend.PeakWrite.Etw")
+            : L.Get("History.Trend.PeakWrite.Process");
+        TrendTotalReadLabel = isEtw
+            ? L.Get("History.Trend.TotalRead.Etw")
+            : L.Get("History.Trend.TotalRead.Process");
+        TrendTotalWriteLabel = isEtw
+            ? L.Get("History.Trend.TotalWrite.Etw")
+            : L.Get("History.Trend.TotalWrite.Process");
         if (HasPendingTrendRange)
         {
             QueryTrend();
@@ -555,7 +580,7 @@ public partial class HistoryViewModel : ObservableObject, IDisposable
 
     /// <summary>逻辑盘区数据状态(无数据/数据源说明)。</summary>
     [ObservableProperty]
-    private string _diskTrendStatusText = "选择时间范围后点击查询";
+    private string _diskTrendStatusText = L.Get("History.Trend.DiskInitialStatus");
 
     /// <summary>物理盘主区是否有分钟数据。</summary>
     [ObservableProperty]
@@ -601,28 +626,28 @@ public partial class HistoryViewModel : ObservableObject, IDisposable
             AppDiskHeatmapStatusText = EtwNoSamplesStatusText;
     }
 
-    private const string EtwEnablePrompt = "需要开启“高级精准定位”（ETW 文件请求按目标卷归因）和进程采集，产生文件读写后这里才会有数据。";
+    private static string EtwEnablePrompt => L.Get("History.Trend.EtwEnablePrompt");
 
     private string EtwNoSamplesStatusText => IsAdvancedAttributionEnabled
-        ? "所选区间没有 ETW 文件请求样本（当时可能未产生文件 I/O，或进程采集未开启）。"
+        ? L.Get("History.Trend.EtwNoSamples")
         : EtwEnablePrompt;
 
     /// <summary>单应用模式下磁盘区的范围提示。</summary>
     [ObservableProperty]
-    private string _trendDiskScopeText = "物理盘设备计数（Windows） · 全系统";
+    private string _trendDiskScopeText = L.Get("History.Trend.DiskScope.System");
 
     /// <summary>应用区峰值标签(进程=采样峰值,ETW=最高分钟均速)。</summary>
     [ObservableProperty]
-    private string _trendPeakReadLabel = "采样峰值读";
+    private string _trendPeakReadLabel = L.Get("History.Trend.PeakRead.Process");
 
     [ObservableProperty]
-    private string _trendPeakWriteLabel = "采样峰值写";
+    private string _trendPeakWriteLabel = L.Get("History.Trend.PeakWrite.Process");
 
     [ObservableProperty]
-    private string _trendTotalReadLabel = "区间总读";
+    private string _trendTotalReadLabel = L.Get("History.Trend.TotalRead.Process");
 
     [ObservableProperty]
-    private string _trendTotalWriteLabel = "区间总写";
+    private string _trendTotalWriteLabel = L.Get("History.Trend.TotalWrite.Process");
 
     /// <summary>按盘归因口径无数据且已查询时显示"开启高级精准定位"入口。</summary>
     public bool ShowEtwEnableCtaForTrend =>
@@ -733,12 +758,12 @@ public partial class HistoryViewModel : ObservableObject, IDisposable
     private void ApplyKnownAppFilters(IReadOnlyList<string> apps, IReadOnlyList<string> disks)
     {
         KnownApps.Clear();
-        // "全部应用"作为第一项,空字符串表示聚合查询
-        KnownApps.Add("全部应用");
+        // "全部应用"哨兵作为第一项,查询侧把它折算成聚合查询
+        KnownApps.Add(HistoryFilterKeys.AllApps);
         foreach (var a in apps) KnownApps.Add(a);
         if (KnownApps.Count > 0 && string.IsNullOrEmpty(SelectedApp))
         {
-            SelectedApp = "全部应用";
+            SelectedApp = HistoryFilterKeys.AllApps;
         }
         // 同步刷新过滤列表(搜索框为空时等于全量)
         RefreshFilteredKnownApps();
@@ -754,11 +779,11 @@ public partial class HistoryViewModel : ObservableObject, IDisposable
 
         // 同步刷新磁盘下拉(异常回溯筛选用)
         KnownDisks.Clear();
-        KnownDisks.Add("全部磁盘");
-        foreach (var d in disks) KnownDisks.Add(d);
+        KnownDisks.Add(new LocalizedOption(HistoryFilterKeys.AllDisks, HistoryFilterKeys.AllDisksLabel));
+        foreach (var d in disks) KnownDisks.Add(new LocalizedOption(d, d));
         if (KnownDisks.Count > 0 && string.IsNullOrEmpty(SelectedDisk))
         {
-            SelectedDisk = "全部磁盘";
+            SelectedDisk = HistoryFilterKeys.AllDisks;
         }
     }
 
@@ -800,7 +825,7 @@ public partial class HistoryViewModel : ObservableObject, IDisposable
         _appSelectionDebounceTimer = null;
         HasPendingTrendRange = false;
         // latest-wins: 不拒绝新查询; _trendQueryVersion 保证旧回调被丢弃
-        var primaryApp = SelectedApp == "全部应用" ? null : SelectedApp;
+        var primaryApp = HistoryFilterKeys.IsAllAppsKey(SelectedApp) ? null : SelectedApp;
         var compareApp = SelectedCompareApp;
         var from = TrendFrom;
         var to = TrendTo;
@@ -808,7 +833,9 @@ public partial class HistoryViewModel : ObservableObject, IDisposable
         {
             _trendQueryVersion++;
             IsQueryingTrend = false;
-            ClearTrendResults(from > to ? "开始时间不能晚于结束时间" : "请选择不同的开始和结束时间", failed: true);
+            ClearTrendResults(
+                from > to ? L.Get("History.Error.StartAfterEnd") : L.Get("History.Error.SameStartEnd"),
+                failed: true);
             return;
         }
         var etwCaliber = TrendCaliber == TrendIoCaliber.DiskAttribution;
@@ -854,7 +881,7 @@ public partial class HistoryViewModel : ObservableObject, IDisposable
         var hasLastQuery = HasQueriedTrend;
         var primaryApp = hasLastQuery
             ? _lastPrimaryApp
-            : SelectedApp == "全部应用" ? null : SelectedApp;
+            : HistoryFilterKeys.IsAllAppsKey(SelectedApp) ? null : SelectedApp;
         var compareApp = hasLastQuery ? _lastCompareApp : SelectedCompareApp;
         var from = hasLastQuery ? _lastTrendFrom : TrendFrom;
         var to = hasLastQuery ? _lastTrendTo : TrendTo;
@@ -866,7 +893,7 @@ public partial class HistoryViewModel : ObservableObject, IDisposable
         ++_appDiskHeatmapQueryVersion;
         _etwShareCache = null;
         IsQueryingTrend = true;
-        if (!HasEtwTrendData) TrendStatusText = "正在查询按盘归因…";
+        if (!HasEtwTrendData) TrendStatusText = L.Get("History.Trend.QueryingEtw");
         try
         {
             var result = await Task.Run(() =>
@@ -945,7 +972,7 @@ public partial class HistoryViewModel : ObservableObject, IDisposable
                 {
                     if (myVersion == _trendQueryVersion)
                     {
-                        TrendStatusText = "按盘归因数据暂时无法读取，请稍后重试";
+                        TrendStatusText = L.Get("History.Trend.EtwLoadFailed");
                     }
                 });
             }
@@ -979,8 +1006,8 @@ public partial class HistoryViewModel : ObservableObject, IDisposable
         HasPendingTrendRange = false;
         IsQueryingTrend = true;
         HasQueriedTrend = true; // WP7-R2(T10):趋势查询已发起
-        if (!HasDiskTrendData) DiskTrendStatusText = "正在查询物理盘读写…";
-        if (!HasTrendData) TrendStatusText = "正在查询应用汇总…";
+        if (!HasDiskTrendData) DiskTrendStatusText = L.Get("History.Trend.QueryingDisk");
+        if (!HasTrendData) TrendStatusText = L.Get("History.Trend.QueryingApp");
         var myVersion = ++_trendQueryVersion;
         // 新范围查询开始后,上一轮占比/热力图任务即使已发出也不再应用。
         ++_shareQueryVersion;
@@ -1171,7 +1198,7 @@ public partial class HistoryViewModel : ObservableObject, IDisposable
                 {
                     if (myVersion == _trendQueryVersion) // re-check inside dispatch
                     {
-                        ClearTrendResults("历史数据查询失败，请查看错误日志", queryAttempted: true, failed: true);
+                        ClearTrendResults(L.Get("History.Error.QueryFailed"), queryAttempted: true, failed: true);
                     }
                 });
             }
@@ -1292,10 +1319,10 @@ public partial class HistoryViewModel : ObservableObject, IDisposable
             DiskTotalWriteText = FormatHelper.FormatBytes(_allDiskTrendPoints.Sum(p => p.WriteBytes));
             DiskPeakReadText = FormatHelper.FormatBytesPerSecond(_allDiskTrendPoints.Max(p => p.PeakReadBps));
             DiskPeakWriteText = FormatHelper.FormatBytesPerSecond(_allDiskTrendPoints.Max(p => p.PeakWriteBps));
-            DiskTrendStatusText = $"物理盘设备计数（Windows） · {_allDiskTrendPoints.Count} 个分钟点 · 与首页磁盘卡同源 · 峰值卡=单盘最高采样，主图=跨盘分钟均速";
+            DiskTrendStatusText = L.Format("History.Trend.DiskStatus.Summary", _allDiskTrendPoints.Count);
             if (_lastTrendFrom < DateTime.Today.AddDays(-_trendRetentionDays))
             {
-                DiskTrendStatusText += $" · 分钟明细仅保留最近 {_trendRetentionDays} 天";
+                DiskTrendStatusText += L.Format("History.Trend.DiskStatus.RetentionSuffix", _trendRetentionDays);
             }
             foreach (var row in _diskBreakdown)
             {
@@ -1311,8 +1338,16 @@ public partial class HistoryViewModel : ObservableObject, IDisposable
             var legacyWrite = _legacyDiskTrendPoints.Sum(p => p.WriteBytes);
             var parts = _legacyDiskBreakdown
                 .OrderByDescending(r => r.ReadBytes + r.WriteBytes)
-                .Select(r => $"{r.DiskId} 读 {FormatHelper.FormatBytes(r.ReadBytes)} / 写 {FormatHelper.FormatBytes(r.WriteBytes)}");
-            LegacyDiskStatusText = $"旧卷参考（逻辑盘，不计入物理主统计）：读 {FormatHelper.FormatBytes(legacyRead)} · 写 {FormatHelper.FormatBytes(legacyWrite)} · {string.Join(" · ", parts)}";
+                .Select(r => L.Format(
+                    "History.Trend.LegacyPart",
+                    r.DiskId,
+                    FormatHelper.FormatBytes(r.ReadBytes),
+                    FormatHelper.FormatBytes(r.WriteBytes)));
+            LegacyDiskStatusText = L.Format(
+                "History.Trend.LegacyStatus",
+                FormatHelper.FormatBytes(legacyRead),
+                FormatHelper.FormatBytes(legacyWrite),
+                string.Join(" · ", parts));
         }
         else
         {
@@ -1320,16 +1355,16 @@ public partial class HistoryViewModel : ObservableObject, IDisposable
         }
 
         TrendDiskScopeText = string.IsNullOrEmpty(_lastPrimaryApp)
-            ? "物理盘设备计数（Windows） · 全系统"
-            : "全系统物理盘（与所选应用无关）";
+            ? L.Get("History.Trend.DiskScope.System")
+            : L.Get("History.Trend.DiskScope.AllDisks");
     }
 
     private string BuildNoDiskDataMessage()
     {
-        var message = "所选范围没有物理盘分钟数据（可能超出保留期、升级前未记录或当时未运行）";
+        var message = L.Get("History.Trend.DiskNoData");
         if (_lastTrendFrom < DateTime.Today.AddDays(-_trendRetentionDays))
         {
-            message += $"；分钟明细保留最近 {_trendRetentionDays} 天";
+            message += L.Format("History.Trend.DiskNoData.RetentionSuffix", _trendRetentionDays);
         }
         return message;
     }
@@ -1350,7 +1385,7 @@ public partial class HistoryViewModel : ObservableObject, IDisposable
         bool hasP = active.Count > 0;
         bool hasC = compare.Count > 0;
         bool dualMode = _lastCompareApp is not null;
-        var primaryLabel = _lastPrimaryApp ?? "全部应用";
+        var primaryLabel = HistoryFilterKeys.DisplayAppName(_lastPrimaryApp);
 
         TrendTotalReadText = hasP ? FormatHelper.FormatBytes(active.Sum(p => p.ReadBytes)) : "—";
         TrendTotalWriteText = hasP ? FormatHelper.FormatBytes(active.Sum(p => p.WriteBytes)) : "—";
@@ -1369,12 +1404,12 @@ public partial class HistoryViewModel : ObservableObject, IDisposable
         if (dualMode)
         {
             var sb = new StringBuilder();
-            if (!hasP) sb.Append("主应用无数据");
+            if (!hasP) sb.Append(L.Get("History.Trend.Status.PrimaryNoData"));
             else sb.Append(primaryLabel);
             if (!hasC)
             {
-                if (hasP) sb.Append(" (对比应用无数据)");
-                else sb.Append(" · 对比应用无数据");
+                if (hasP) sb.Append(L.Get("History.Trend.Status.CompareNoDataParen"));
+                else sb.Append(L.Get("History.Trend.Status.CompareNoData"));
             }
             else
             {
@@ -1382,31 +1417,44 @@ public partial class HistoryViewModel : ObservableObject, IDisposable
                 else sb.Append(" — ");
                 sb.Append(_lastCompareApp);
             }
-            var rangeSuffix = string.Format(" · 区间 {0:MM-dd HH:mm} ~ {1:MM-dd HH:mm}", _lastTrendFrom, _lastTrendTo);
+            var rangeSuffix = L.Format(
+                "History.Trend.Status.RangeSuffix",
+                _lastTrendFrom,
+                _lastTrendTo);
+            var dataPointsCount = Math.Max(active.Count, compare.Count);
             TrendStatusText = (hasP || hasC)
                 ? sb.ToString() + (hasP && hasC
-                    ? string.Format(" · 共 {0} 个数据点", Math.Max(active.Count, compare.Count))
+                    ? L.Plural(
+                        "History.Trend.Status.DataPointsSuffix.Singular",
+                        "History.Trend.Status.DataPointsSuffix.Plural",
+                        dataPointsCount,
+                        dataPointsCount)
                     : "") + rangeSuffix
                 : sb.ToString();
         }
         else if (hasP)
         {
-            TrendStatusText = string.Format("共 {0} 个数据点 · 区间 {1:MM-dd HH:mm} ~ {2:MM-dd HH:mm}",
-                active.Count, _lastTrendFrom, _lastTrendTo);
+            TrendStatusText = L.Plural(
+                "History.Trend.Status.DataPointsSummary.Singular",
+                "History.Trend.Status.DataPointsSummary.Plural",
+                active.Count,
+                active.Count,
+                _lastTrendFrom,
+                _lastTrendTo);
         }
         else
         {
             TrendStatusText = isEtw
                 ? (string.IsNullOrEmpty(_lastPrimaryApp)
-                    ? "该范围暂无按盘归因数据"
-                    : "所选应用在该范围暂无按盘归因数据")
-                : "暂无趋势数据";
+                    ? L.Get("History.Trend.EtwNoData.Range")
+                    : L.Get("History.Trend.EtwNoData.App"))
+                : L.Get("History.Trend.NoData");
         }
 
         // 没有物理盘分钟数据时主图只能画应用曲线;明确标注,避免被误读为全盘趋势。
         if ((hasP || hasC) && _allDiskTrendPoints.Count == 0)
         {
-            TrendStatusText += " · 仅应用曲线（无物理盘分钟数据）";
+            TrendStatusText += L.Get("History.Trend.Status.AppOnlySuffix");
         }
 
         if (rebuildContributions)
@@ -1420,15 +1468,18 @@ public partial class HistoryViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(ShowEtwEnableCtaForTrend));
         if (isEtw)
         {
-            TrendCaliberStatusText = "ETW 按盘归因 · 累计目标盘已识别的文件请求字节（含缓存访问，每盘每窗口仅保留排名靠前的进程）";
+            TrendCaliberStatusText = L.Get("History.Trend.CaliberEtw");
             var unknownTotal = _etwUnknownTotals.ReadBytes + _etwUnknownTotals.WriteBytes;
             TrendUnknownTargetText = unknownTotal > 0
-                ? $"未识别目标盘：读 {FormatHelper.FormatBytes(_etwUnknownTotals.ReadBytes)} · 写 {FormatHelper.FormatBytes(_etwUnknownTotals.WriteBytes)}"
-                : "未识别目标盘：无";
+                ? L.Format(
+                    "History.Trend.UnknownTarget",
+                    FormatHelper.FormatBytes(_etwUnknownTotals.ReadBytes),
+                    FormatHelper.FormatBytes(_etwUnknownTotals.WriteBytes))
+                : L.Get("History.Trend.UnknownTarget.None");
         }
         else
         {
-            TrendCaliberStatusText = "数据源：进程 I/O（已采样用户进程，含缓存/管道/网络；与物理盘设备读写不可直接比较）";
+            TrendCaliberStatusText = L.Get("History.Trend.CaliberProcess");
             TrendUnknownTargetText = string.Empty;
         }
 
@@ -1465,7 +1516,7 @@ public partial class HistoryViewModel : ObservableObject, IDisposable
                 var compareSources = new List<TimedSeries>();
                 if (active.Count > 0)
                 {
-                    compareSources.Add(new TimedSeries(_lastPrimaryApp ?? "全部应用", "AccentBrush", active));
+                    compareSources.Add(new TimedSeries(HistoryFilterKeys.DisplayAppName(_lastPrimaryApp), "AccentBrush", active));
                 }
                 if (compare.Count > 0)
                 {
@@ -1477,7 +1528,7 @@ public partial class HistoryViewModel : ObservableObject, IDisposable
                 return;
             }
 
-            var series = AlignMiniSeries([new TimedSeries(_lastPrimaryApp ?? "全部应用", "AccentBrush", active)])[0];
+            var series = AlignMiniSeries([new TimedSeries(HistoryFilterKeys.DisplayAppName(_lastPrimaryApp), "AccentBrush", active)])[0];
             foreach (var value in series.ReadValues!) TrendReadSeries.Add(value);
             foreach (var value in series.WriteValues!) TrendWriteSeries.Add(value);
             foreach (var timestamp in series.Timestamps!) TrendTimestamps.Add(timestamp);
@@ -1487,7 +1538,7 @@ public partial class HistoryViewModel : ObservableObject, IDisposable
 
         var sources = new List<TimedSeries>
         {
-            new("物理盘设备（Windows）", "AccentBrush", ToTrendViews(_allDiskTrendPoints))
+            new(L.Get("History.Trend.Series.PhysicalDisk"), "AccentBrush", ToTrendViews(_allDiskTrendPoints))
         };
         if (ShowAppOverlay && active.Count > 0)
         {
@@ -1504,7 +1555,8 @@ public partial class HistoryViewModel : ObservableObject, IDisposable
     }
 
     private static string BuildAppSeriesLabel(bool isEtw, string? appName)
-        => (appName ?? "全部应用") + (isEtw ? " · 按盘归因文件请求" : " · 进程 I/O");
+        => HistoryFilterKeys.DisplayAppName(appName)
+            + (isEtw ? L.Get("History.Trend.Series.EtwSuffix") : L.Get("History.Trend.Series.ProcessSuffix"));
 
     /// <summary>导出当前查询的应用趋势(当前区间分钟数据)为 CSV。导出内容跟随当前口径。</summary>
     [RelayCommand]
@@ -1514,13 +1566,13 @@ public partial class HistoryViewModel : ObservableObject, IDisposable
         if (!CanExportActiveTrend
             || (isEtw ? _allAppDiskTrendPoints.Count == 0 : _allTrendPoints.Count == 0))
         {
-            TrendStatusText = "当前没有可导出的已查询趋势数据，请先完成一次有效查询";
+            TrendStatusText = L.Get("History.Export.NoTrendData");
             return;
         }
 
         var dlg = new SaveFileDialog
         {
-            Filter = "CSV 文件 (*.csv)|*.csv",
+            Filter = L.Get("History.Export.CsvDialogFilter"),
             FileName = BuildTrendExportFileName()
         };
         if (dlg.ShowDialog() != true) return;
@@ -1538,8 +1590,8 @@ public partial class HistoryViewModel : ObservableObject, IDisposable
                 : BuildTrendCsv(processPoints);
             var (success, error) = HistoryCsvWriter.Write(path, content);
             _dispatch(() => TrendStatusText = success
-                ? $"已导出到 {Path.GetFileName(path)}"
-                : error ?? "导出失败，请查看错误日志");
+                ? L.Format("History.Export.ExportedTo", Path.GetFileName(path))
+                : error ?? L.Get("History.Export.Failed"));
         });
     }
 
@@ -1550,9 +1602,16 @@ public partial class HistoryViewModel : ObservableObject, IDisposable
     internal string BuildTrendExportFileName()
     {
         var isEtw = TrendCaliber == TrendIoCaliber.DiskAttribution;
-        var app = string.IsNullOrEmpty(_lastPrimaryApp) ? "全部应用" : _lastPrimaryApp!;
-        var caliberTag = isEtw ? "按盘归因" : "进程IO";
-        return $"趋势_{app}_{caliberTag}_{_lastTrendFrom:yyyyMMdd_HHmm}_{_lastTrendTo:yyyyMMdd_HHmm}.csv";
+        var app = HistoryFilterKeys.DisplayAppName(_lastPrimaryApp);
+        var caliberTag = isEtw
+            ? L.Get("History.Export.CaliberTag.Etw")
+            : L.Get("History.Export.CaliberTag.Process");
+        return L.Format(
+            "History.Export.TrendFileName",
+            app,
+            caliberTag,
+            _lastTrendFrom.ToString("yyyyMMdd_HHmm", CultureInfo.InvariantCulture),
+            _lastTrendTo.ToString("yyyyMMdd_HHmm", CultureInfo.InvariantCulture));
     }
 
     internal string BuildTrendCsv()
@@ -1563,13 +1622,13 @@ public partial class HistoryViewModel : ObservableObject, IDisposable
     internal static string BuildEtwTrendCsv(IReadOnlyList<AppDiskTrendPoint> points)
     {
         var sb = new StringBuilder();
-        sb.AppendLine("时间,读取字节,写入字节");
+        sb.AppendLine(L.Get("History.Csv.TrendApp.Header"));
         foreach (var p in points)
         {
             sb.AppendLine(string.Join(",",
-                p.Timestamp.ToString("yyyy-MM-dd HH:mm:ss"),
-                p.ReadBytes,
-                p.WriteBytes));
+                p.Timestamp.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture),
+                p.ReadBytes.ToString(CultureInfo.InvariantCulture),
+                p.WriteBytes.ToString(CultureInfo.InvariantCulture)));
         }
         return sb.ToString();
     }
@@ -1577,15 +1636,15 @@ public partial class HistoryViewModel : ObservableObject, IDisposable
     private static string BuildTrendCsv(IReadOnlyList<HistoryTrendPoint> points)
     {
         var sb = new StringBuilder();
-        sb.AppendLine("时间,读取字节,写入字节,峰值读取速度(B/s),峰值写入速度(B/s)");
+        sb.AppendLine(L.Get("History.Csv.PhysicalTrend.Header"));
         foreach (var p in points)
         {
             sb.AppendLine(string.Join(",",
-                p.Timestamp.ToString("yyyy-MM-dd HH:mm:ss"),
-                p.ReadBytes,
-                p.WriteBytes,
-                p.PeakReadBps,
-                p.PeakWriteBps));
+                p.Timestamp.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture),
+                p.ReadBytes.ToString(CultureInfo.InvariantCulture),
+                p.WriteBytes.ToString(CultureInfo.InvariantCulture),
+                p.PeakReadBps.ToString(CultureInfo.InvariantCulture),
+                p.PeakWriteBps.ToString(CultureInfo.InvariantCulture)));
         }
         return sb.ToString();
     }
@@ -1595,16 +1654,16 @@ public partial class HistoryViewModel : ObservableObject, IDisposable
         IReadOnlyList<SmartAlertRecord> alerts)
     {
         var sb = new StringBuilder();
-        sb.AppendLine("SMART 快照");
+        sb.AppendLine(L.Get("History.Csv.Smart.SnapshotSection"));
         if (snapshots?.Any(snapshot => !string.IsNullOrWhiteSpace(snapshot.Error)) == true)
         {
-            sb.AppendLine("# 读取结果说明：错误来自当次采集，保留原始错误代码；历史读取失败不代表当前硬盘状态，请查看最新采集时间。");
+            sb.AppendLine(L.Get("History.Csv.Smart.ErrorNote"));
         }
-        sb.AppendLine("采集时间,物理序列号,型号,传输类型,已用寿命%,通电小时,累计写入真实字节,累计读取真实字节,累计写入采集编码字节,累计读取采集编码字节,累计计数量纲,逻辑盘,错误");
+        sb.AppendLine(L.Get("History.Csv.Smart.SnapshotHeader"));
         if (snapshots is null || snapshots.Count == 0)
         {
             // 空区块:注释行直接拼接(不经 EscapeCsv),避免"仅含表头"文件被误认为数据丢失
-            sb.AppendLine("# 范围内无快照数据");
+            sb.AppendLine(L.Get("History.Csv.Smart.NoSnapshots"));
         }
         else
         {
@@ -1627,20 +1686,20 @@ public partial class HistoryViewModel : ObservableObject, IDisposable
                     DeviceCounterUnits.ForRead(snapshot).ToEncodedBytes(snapshot.TotalBytesRead)?
                         .ToString(System.Globalization.CultureInfo.InvariantCulture) ?? string.Empty,
                     HistoryCsvWriter.EscapeCsv(DeviceCounterUnits.ForWrite(snapshot).IsCalibrated
-                        ? "已标定真实字节"
-                        : "采集编码（原始计数×512 B，未标定）"),
+                        ? L.Get("History.Csv.Smart.UnitCalibrated")
+                        : L.Get("History.Csv.Smart.UnitEncoded")),
                     HistoryCsvWriter.EscapeCsv(snapshot.LogicalDrives),
                     HistoryCsvWriter.EscapeCsv(snapshot.Error ?? string.Empty)));
             }
         }
 
         sb.AppendLine();
-        sb.AppendLine("寿命提醒");
-        sb.AppendLine("告警ID,检测时间,物理序列号,型号,已用寿命%,等级,状态,恢复时间,忽略时间,通知时间");
+        sb.AppendLine(L.Get("History.Csv.Smart.AlertSection"));
+        sb.AppendLine(L.Get("History.Csv.Smart.AlertHeader"));
         if (alerts is null || alerts.Count == 0)
         {
             // 空区块:注释行直接拼接(不经 EscapeCsv),与快照区空态一致
-            sb.AppendLine("# 范围内无告警数据");
+            sb.AppendLine(L.Get("History.Csv.Smart.NoAlerts"));
         }
         else
         {
@@ -1670,14 +1729,16 @@ public partial class HistoryViewModel : ObservableObject, IDisposable
         => value.HasValue ? FormatSmartDate(value.Value) : string.Empty;
 
     private static string FormatSmartSeverity(int severity)
-        => severity == (int)AnomalySeverity.Critical ? "严重" : "告警";
+        => severity == (int)AnomalySeverity.Critical
+            ? L.Get("History.Smart.Severity.Critical")
+            : L.Get("History.Smart.Severity.Alert");
 
     private static string FormatSmartAlertStatus(SmartAlertStatus status)
         => status switch
         {
-            SmartAlertStatus.Recovered => "已恢复",
-            SmartAlertStatus.Suppressed => "已忽略",
-            _ => "活跃"
+            SmartAlertStatus.Recovered => L.Get("History.Smart.AlertStatus.Recovered"),
+            SmartAlertStatus.Suppressed => L.Get("History.Smart.AlertStatus.Suppressed"),
+            _ => L.Get("History.Smart.AlertStatus.Active")
         };
 
     // ============== 异常回溯 ==============
@@ -1688,13 +1749,13 @@ public partial class HistoryViewModel : ObservableObject, IDisposable
     [ObservableProperty]
     private DateTime _anomalyTo;
 
-    /// <summary>磁盘筛选下拉选中项("全部磁盘"表示不筛选)。</summary>
+    /// <summary>磁盘筛选下拉选中项(<see cref="HistoryFilterKeys.AllDisks"/> 表示不筛选)。</summary>
     [ObservableProperty]
     private string? _selectedDisk;
 
-    /// <summary>磁盘筛选下拉源(含"全部磁盘"占位项)。</summary>
+    /// <summary>磁盘筛选下拉源(含"全部磁盘"占位项,Key=稳定键/盘符,Label=展示文案)。</summary>
     [ObservableProperty]
-    private ObservableCollection<string> _knownDisks = new();
+    private ObservableCollection<LocalizedOption> _knownDisks = new();
 
     [ObservableProperty]
     private ObservableCollection<AnomalyEventItemViewModel> _anomalyHistory = new();
@@ -1722,7 +1783,7 @@ public partial class HistoryViewModel : ObservableObject, IDisposable
     public bool CanNextAnomalyPage => AnomalyPageNumber < AnomalyTotalPages;
 
     [ObservableProperty]
-    private string _anomalyStatusText = "选择时间范围后点击查询";
+    private string _anomalyStatusText = L.Get("History.Anomaly.InitialStatus");
 
     [ObservableProperty]
     private bool _hasAnomalyData;
@@ -1793,14 +1854,13 @@ public partial class HistoryViewModel : ObservableObject, IDisposable
         {
             _anomalyQueryVersion++;
             IsQueryingAnomaly = false;
-            AnomalyStatusText = "开始时间不能晚于结束时间";
+            AnomalyStatusText = L.Get("History.Error.StartAfterEnd");
             HasAnomalyData = false;
             return;
         }
         IsQueryingAnomaly = true;
         HasQueriedAnomaly = true; // WP7-R2(T10):异常查询已发起
-        var disk = string.IsNullOrEmpty(SelectedDisk) || SelectedDisk == "全部磁盘"
-            ? null : SelectedDisk;
+        var disk = HistoryFilterKeys.IsAllDisks(SelectedDisk) ? null : SelectedDisk;
         // P1-3:异常查询使用独立版本号,与趋势/日报互不取消。
         var myVersion = ++_anomalyQueryVersion;
         _ = QueryAnomalyHistoryAsync(from, to, disk, myVersion);
@@ -1827,15 +1887,37 @@ public partial class HistoryViewModel : ObservableObject, IDisposable
                 _allAnomalyHistory = events.Select(ev => new AnomalyEventItemViewModel(ev)).ToList();
                 HasAnomalyData = events.Count > 0;
                 AnomalyStatusText = events.Count == 0
-                    ? "该时间段没有异常记录"
-                    : $"共 {events.Count} 条异常事件";
+                    ? L.Get("History.Anomaly.Empty")
+                    : L.Plural(
+                        "History.Anomaly.Total.Singular",
+                        "History.Anomaly.Total.Plural",
+                        events.Count,
+                        events.Count);
 
                 // 汇总指标
-                AnomalyTotalText = events.Count == 0 ? "—" : $"{events.Count} 条";
+                AnomalyTotalText = events.Count == 0
+                    ? "—"
+                    : L.Plural(
+                        "History.Anomaly.CountBadge.Singular",
+                        "History.Anomaly.CountBadge.Plural",
+                        events.Count,
+                        events.Count);
                 var active = events.Count(e => e.Status == AnomalyStatus.Active);
                 var recovered = events.Count(e => e.Status == AnomalyStatus.Recovered);
-                AnomalyActiveText = events.Count == 0 ? "—" : $"{active} 条";
-                AnomalyRecoveredText = events.Count == 0 ? "—" : $"{recovered} 条";
+                AnomalyActiveText = events.Count == 0
+                    ? "—"
+                    : L.Plural(
+                        "History.Anomaly.CountBadge.Singular",
+                        "History.Anomaly.CountBadge.Plural",
+                        active,
+                        active);
+                AnomalyRecoveredText = events.Count == 0
+                    ? "—"
+                    : L.Plural(
+                        "History.Anomaly.CountBadge.Singular",
+                        "History.Anomaly.CountBadge.Plural",
+                        recovered,
+                        recovered);
                 AnomalyPeakText = events.Count == 0 ? "—"
                     : FormatHelper.FormatBytesPerSecond(events.Max(e => e.PeakBytesPerSec));
 
@@ -1861,7 +1943,7 @@ public partial class HistoryViewModel : ObservableObject, IDisposable
                     if (myVersion == _anomalyQueryVersion) // re-check inside dispatch
                     {
                         HasAnomalyData = false;
-                        AnomalyStatusText = "历史数据查询失败，请查看错误日志";
+                        AnomalyStatusText = L.Get("History.Error.QueryFailed");
                     }
                 });
             }
@@ -1930,8 +2012,8 @@ public partial class HistoryViewModel : ObservableObject, IDisposable
 
         var dlg = new SaveFileDialog
         {
-            Filter = "CSV 文件 (*.csv)|*.csv",
-            FileName = $"异常事件_{AnomalyFrom:yyyyMMdd_HHmm}_{AnomalyTo:yyyyMMdd_HHmm}.csv"
+            Filter = L.Get("History.Export.CsvDialogFilter"),
+            FileName = BuildAnomalyExportFileName()
         };
         if (dlg.ShowDialog() != true) return;
 
@@ -1942,11 +2024,11 @@ public partial class HistoryViewModel : ObservableObject, IDisposable
         _ = Task.Run(() =>
         {
             var sb = new StringBuilder();
-            sb.AppendLine("开始时间,事件对象,异常类型,方向,严重度,峰值速度,累计数据,状态,关联应用,持续时长");
+            sb.AppendLine(L.Get("History.Csv.Anomaly.Header"));
             foreach (var ev in snapshot)
             {
                 sb.AppendLine(string.Join(",",
-                    ev.StartedAt.ToString("yyyy-MM-dd HH:mm:ss"),
+                    ev.StartedAt.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture),
                     HistoryCsvWriter.EscapeCsv(ev.EventObjectText),
                     HistoryCsvWriter.EscapeCsv(ev.TypeText),
                     ev.DirectionText,
@@ -1959,8 +2041,8 @@ public partial class HistoryViewModel : ObservableObject, IDisposable
             }
             var (success, error) = HistoryCsvWriter.Write(path, sb.ToString());
             _dispatch(() => AnomalyStatusText = success
-                ? $"已导出到 {Path.GetFileName(path)}"
-                : error ?? "导出失败，请查看错误日志");
+                ? L.Format("History.Export.ExportedTo", Path.GetFileName(path))
+                : error ?? L.Get("History.Export.Failed"));
         });
     }
 
@@ -1970,23 +2052,23 @@ public partial class HistoryViewModel : ObservableObject, IDisposable
     {
         if (ev is null) return;
         var text = new StringBuilder();
-        text.AppendLine("DiskIoStats 异常事件信息");
+        text.AppendLine(L.Get("History.Clipboard.Title"));
         text.AppendLine("────────────────────────");
-        text.AppendLine($"事件对象: {ev.EventObjectText}");
-        text.AppendLine($"异常类型: {ev.TypeText}");
-        text.AppendLine($"方向:     {ev.DirectionText}");
-        text.AppendLine($"严重度:   {ev.SeverityText}");
-        text.AppendLine($"开始时间: {ev.StartedAtText}");
-        text.AppendLine($"恢复时间: {ev.EndedAtText}");
-        text.AppendLine($"持续时长: {ev.DurationText}");
-        text.AppendLine($"峰值速度: {ev.PeakText}");
-        text.AppendLine($"累计读:   {ev.ReadText}");
-        text.AppendLine($"累计写:   {ev.WriteText}");
-        text.AppendLine($"累计数据: {ev.TotalDataText}");
-        text.AppendLine($"主嫌疑:   {ev.PrimarySuspectText}");
-        text.AppendLine($"关联应用: {ev.SuspectedProcessText}");
-        text.AppendLine($"状态:     {ev.StatusText}");
-        text.AppendLine($"处理记录: {ev.UserActionText}");
+        text.AppendLine(L.Format("History.Clipboard.Object", ev.EventObjectText));
+        text.AppendLine(L.Format("History.Clipboard.Type", ev.TypeText));
+        text.AppendLine(L.Format("History.Clipboard.Direction", ev.DirectionText));
+        text.AppendLine(L.Format("History.Clipboard.Severity", ev.SeverityText));
+        text.AppendLine(L.Format("History.Clipboard.StartedAt", ev.StartedAtText));
+        text.AppendLine(L.Format("History.Clipboard.EndedAt", ev.EndedAtText));
+        text.AppendLine(L.Format("History.Clipboard.Duration", ev.DurationText));
+        text.AppendLine(L.Format("History.Clipboard.Peak", ev.PeakText));
+        text.AppendLine(L.Format("History.Clipboard.TotalRead", ev.ReadText));
+        text.AppendLine(L.Format("History.Clipboard.TotalWrite", ev.WriteText));
+        text.AppendLine(L.Format("History.Clipboard.TotalData", ev.TotalDataText));
+        text.AppendLine(L.Format("History.Clipboard.PrimarySuspect", ev.PrimarySuspectText));
+        text.AppendLine(L.Format("History.Clipboard.Apps", ev.SuspectedProcessText));
+        text.AppendLine(L.Format("History.Clipboard.Status", ev.StatusText));
+        text.AppendLine(L.Format("History.Clipboard.Actions", ev.UserActionText));
         try
         {
             Clipboard.SetText(text.ToString());
@@ -2029,7 +2111,7 @@ public partial class HistoryViewModel : ObservableObject, IDisposable
     public bool CanNextReportPage => ReportPageNumber < ReportTotalPages;
 
     [ObservableProperty]
-    private string _reportStatusText = "选择日期范围后点击查询";
+    private string _reportStatusText = L.Get("History.Report.InitialStatus");
 
     [ObservableProperty]
     private bool _hasReportData;
@@ -2131,7 +2213,7 @@ public partial class HistoryViewModel : ObservableObject, IDisposable
             IsQueryingReport = false;
             _lastPhysicalReport = null;
             OnPropertyChanged(nameof(CanExportPhysicalReport));
-            ReportStatusText = "开始时间不能晚于结束时间";
+            ReportStatusText = L.Get("History.Error.StartAfterEnd");
             HasReportData = false;
             return;
         }
@@ -2258,14 +2340,24 @@ public partial class HistoryViewModel : ObservableObject, IDisposable
                 var physicalStatus = BuildPhysicalReportStatus(physicalReport, summaries?.Count ?? 0);
                 ReportStatusText = appReferenceError is null
                     ? physicalStatus
-                    : $"{physicalStatus} · 应用参考暂不可用";
+                    : physicalStatus + L.Get("History.Report.AppRefUnavailableSuffix");
 
                 ReportTotalReadText = physicalReport.HasData ? FormatHelper.FormatBytes(totalRead) : "-";
                 ReportTotalWriteText = physicalReport.HasData ? FormatHelper.FormatBytes(totalWrite) : "-";
                 ReportAnomalyTotalText = summaries is null || summaries.Count == 0
                     ? "-"
-                    : $"{totalAnomaly} 次";
-                ReportCoveredDaysText = physicalReport.HasData ? $"{days} 天" : "-";
+                    : L.Plural(
+                        "History.Report.AnomalyCount.Singular",
+                        "History.Report.AnomalyCount.Plural",
+                        totalAnomaly,
+                        totalAnomaly);
+                ReportCoveredDaysText = physicalReport.HasData
+                    ? L.Plural(
+                        "History.Report.Days.Singular",
+                        "History.Report.Days.Plural",
+                        days,
+                        days)
+                    : "-";
 
                 ReportReadDeltaText = FormatPhysicalComparison(
                     physicalReport.ComparisonState, totalRead, physicalReport.PrevRead);
@@ -2313,7 +2405,7 @@ public partial class HistoryViewModel : ObservableObject, IDisposable
                         _lastPhysicalReport = null;
                         OnPropertyChanged(nameof(CanExportPhysicalReport));
                         HasReportData = false;
-                        ReportStatusText = "历史数据查询失败，请查看错误日志";
+                        ReportStatusText = L.Get("History.Error.QueryFailed");
                     }
                 });
             }
@@ -2397,6 +2489,12 @@ public partial class HistoryViewModel : ObservableObject, IDisposable
         RefreshReportPage();
     }
 
+    internal string BuildAnomalyExportFileName() =>
+        L.Format(
+            "History.Export.AnomalyFileName",
+            AnomalyFrom.ToString("yyyyMMdd_HHmm", CultureInfo.InvariantCulture),
+            AnomalyTo.ToString("yyyyMMdd_HHmm", CultureInfo.InvariantCulture));
+
     /// <summary>导出当前查询的全量日报为 CSV(非当前页,是全部查询结果)。</summary>
     [RelayCommand]
     public void ExportReportCsv()
@@ -2405,8 +2503,8 @@ public partial class HistoryViewModel : ObservableObject, IDisposable
 
         var dlg = new SaveFileDialog
         {
-            Filter = "CSV 文件 (*.csv)|*.csv",
-            FileName = $"日报_{ReportFrom:yyyyMMdd}_{ReportTo:yyyyMMdd}.csv"
+            Filter = L.Get("History.Export.CsvDialogFilter"),
+            FileName = BuildReportExportFileName()
         };
         if (dlg.ShowDialog() != true) return;
 
@@ -2416,25 +2514,36 @@ public partial class HistoryViewModel : ObservableObject, IDisposable
         var path = dlg.FileName;
         _ = Task.Run(() =>
         {
-            var sb = new StringBuilder();
-            sb.AppendLine("日期,应用,总读,总写,异常次数,峰值时段,峰值读速,峰值写速");
-            foreach (var row in snapshot)
-            {
-                sb.AppendLine(string.Join(",",
-                    row.DayText,
-                    HistoryCsvWriter.EscapeCsv(row.AppName),
-                    row.TotalReadText,
-                    row.TotalWriteText,
-                    row.AnomalyCountText,
-                    row.PeakHourText,
-                    row.PeakReadSpeedText,
-                    row.PeakWriteSpeedText));
-            }
-            var (success, error) = HistoryCsvWriter.Write(path, sb.ToString());
+            var (success, error) = HistoryCsvWriter.Write(path, BuildReportCsv(snapshot));
             _dispatch(() => ReportStatusText = success
-                ? $"已导出到 {Path.GetFileName(path)}"
-                : error ?? "导出失败，请查看错误日志");
+                ? L.Format("History.Export.ExportedTo", Path.GetFileName(path))
+                : error ?? L.Get("History.Export.Failed"));
         });
+    }
+
+    internal string BuildReportExportFileName() =>
+        L.Format(
+            "History.Export.ReportFileName",
+            ReportFrom.ToString("yyyyMMdd", CultureInfo.InvariantCulture),
+            ReportTo.ToString("yyyyMMdd", CultureInfo.InvariantCulture));
+
+    internal static string BuildReportCsv(IReadOnlyList<DailySummaryRow> rows)
+    {
+        var sb = new StringBuilder();
+        sb.AppendLine(L.Get("History.Csv.DailyApp.Header"));
+        foreach (var row in rows)
+        {
+            sb.AppendLine(string.Join(",",
+                row.DayText,
+                HistoryCsvWriter.EscapeCsv(row.AppName),
+                row.TotalReadText,
+                row.TotalWriteText,
+                row.AnomalyCountText,
+                row.PeakHourText,
+                row.PeakReadSpeedText,
+                row.PeakWriteSpeedText));
+        }
+        return sb.ToString();
     }
 
     /// <summary>计算环比百分比:返回带符号的字符串(如 +12.3% / -5.0%),prev≤0 时返回 "—"。</summary>
@@ -2442,7 +2551,7 @@ public partial class HistoryViewModel : ObservableObject, IDisposable
     {
         if (prev <= 0) return "—";
         double ratio = (cur - prev) * 100.0 / prev;
-        return $"{(ratio >= 0 ? "+" : "")}{ratio:F1}%";
+        return $"{(ratio >= 0 ? "+" : "")}{ratio.ToString("F1", CultureInfo.InvariantCulture)}%";
     }
 
     /// <summary>
@@ -2846,12 +2955,12 @@ public partial class HistoryViewModel : ObservableObject, IDisposable
         int usableSnapshotCount,
         bool hasPointsInRange)
     {
-        if (!hasAnySerial) return "还没有可用的硬盘数据";
-        if (IsSmartUnsupported(latest)) return "这块硬盘不提供可用的健康数据";
+        if (!hasAnySerial) return L.Get("History.Smart.Status.NoDiskData");
+        if (IsSmartUnsupported(latest)) return L.Get("History.Smart.Status.Unsupported");
         if (latest is not null && !string.IsNullOrWhiteSpace(latest.Error) && !HasSmartCumulativeValues(latest))
-            return "最近一次读取失败，稍后会自动重试";
-        if (usableSnapshotCount == 1) return "目前只有 1 次记录，还不能画出变化趋势";
-        if (!hasPointsInRange) return "所选时间范围内没有历史记录";
+            return L.Get("History.Smart.Status.ReadFailed");
+        if (usableSnapshotCount == 1) return L.Get("History.Smart.Status.SingleSnapshot");
+        if (!hasPointsInRange) return L.Get("History.Smart.Status.NoRangeData");
         return null;
     }
 
@@ -2925,7 +3034,7 @@ public partial class HistoryViewModel : ObservableObject, IDisposable
 
     /// <summary>SMART 物理盘选择器无数据时的明确提示，避免摘要区域出现空白。</summary>
     [ObservableProperty]
-    private string _smartDiskSelectionStatusText = "正在读取硬盘信息…";
+    private string _smartDiskSelectionStatusText = L.Get("History.Smart.DiskSelection.Reading");
 
     partial void OnHasSmartDiskOptionsChanged(bool value)
     {
@@ -2952,7 +3061,7 @@ public partial class HistoryViewModel : ObservableObject, IDisposable
 
     /// <summary>寿命百分比不可用时给普通用户的解释。</summary>
     [ObservableProperty]
-    private string _smartWearUnavailableText = "暂无寿命数据。";
+    private string _smartWearUnavailableText = L.Get("History.Smart.WearUnavailableDefault");
 
     /// <summary>通电小时图是否存在有效数据。</summary>
     [ObservableProperty]
@@ -2972,11 +3081,28 @@ public partial class HistoryViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(ShowSmartEnableCta));
     }
 
+    /// <summary>
+    /// SMART 没有任何可用硬盘数据(状态区显示"还没有可用的硬盘数据")。
+    /// 取代对 <see cref="SmartStatusText"/> 文案的反查,驱动"前往设置"CTA。
+    /// </summary>
+    [ObservableProperty]
+    private bool _hasNoSmartDiskData;
+
+    /// <summary>
+    /// SMART 物理盘选择器显示"请先启用 SMART 采集"提示。
+    /// 取代对 <see cref="SmartDiskSelectionStatusText"/> 文案的反查,驱动"前往设置"CTA。
+    /// </summary>
+    [ObservableProperty]
+    private bool _isSmartSelectionHintVisible;
+
+    partial void OnHasNoSmartDiskDataChanged(bool value) => OnPropertyChanged(nameof(ShowSmartEnableCta));
+    partial void OnIsSmartSelectionHintVisibleChanged(bool value) => OnPropertyChanged(nameof(ShowSmartEnableCta));
+
     /// <summary>SMART 未启用/无快照时显示「前往设置」CTA。</summary>
     public bool ShowSmartEnableCta =>
         !HasSmartDiskOptions
-        || SmartStatusText.Contains("还没有可用的硬盘数据", StringComparison.Ordinal)
-        || SmartDiskSelectionStatusText.Contains("启用 SMART", StringComparison.Ordinal);
+        || HasNoSmartDiskData
+        || IsSmartSelectionHintVisible;
 
     /// <summary>设置中是否启用 SMART 采集。未启用且无历史数据时隐藏 SMART Tab。</summary>
     [ObservableProperty]
@@ -3191,11 +3317,13 @@ public partial class HistoryViewModel : ObservableObject, IDisposable
         if (selectedOption is null)
         {
             HasSmartExportData = false;
-            SmartDiskSelectionStatusText = "暂无可用的硬盘记录。请先启用 SMART 采集，或等待首个采样完成。";
-            ResetSmartState("还没有可用的硬盘数据");
+            IsSmartSelectionHintVisible = true;
+            SmartDiskSelectionStatusText = L.Get("History.Smart.DiskSelection.Empty");
+            ResetSmartState(L.Get("History.Smart.Status.NoDiskData"), hasNoDiskData: true);
             return;
         }
 
+        IsSmartSelectionHintVisible = false;
         SmartDiskSelectionStatusText = string.Empty;
         // 保留有效选择或选中第一项;统一在集合和摘要稳定后查询一次。
         QuerySmartTrend();
@@ -3242,7 +3370,7 @@ public partial class HistoryViewModel : ObservableObject, IDisposable
         if (string.IsNullOrEmpty(value))
         {
             HasSmartExportData = false;
-            ResetSmartState("还没有可用的硬盘数据");
+            ResetSmartState(L.Get("History.Smart.Status.NoDiskData"), hasNoDiskData: true);
             return;
         }
         HasSmartExportData = true;
@@ -3250,7 +3378,9 @@ public partial class HistoryViewModel : ObservableObject, IDisposable
     }
 
     /// <summary>清空 SMART 页图表与状态;statusText 非空时写入状态区。</summary>
-    private void ResetSmartState(string? statusText)
+    /// <param name="statusText">状态区文案。</param>
+    /// <param name="hasNoDiskData">是否标记"没有任何可用硬盘数据"空态(驱动"前往设置"CTA)。</param>
+    private void ResetSmartState(string? statusText, bool hasNoDiskData = false)
     {
         ++_smartQueryVersion; // 取消在途查询
         IsQueryingSmart = false;
@@ -3264,6 +3394,7 @@ public partial class HistoryViewModel : ObservableObject, IDisposable
         SmartDiskHeatmapStatusText = string.Empty;
         SelectedSmartDiskHeatCell = null;
         HasSmartTrendData = false;
+        HasNoSmartDiskData = hasNoDiskData;
         SmartStatusText = statusText ?? string.Empty;
         SmartOsCoverageText = null;
         OsCoverageStart = null;
@@ -3272,7 +3403,7 @@ public partial class HistoryViewModel : ObservableObject, IDisposable
         HasSmartWearData = false;
         HasSmartPowerData = false;
         IsSmartWearSupported = false;
-        SmartWearUnavailableText = "暂无寿命数据。";
+        SmartWearUnavailableText = L.Get("History.Smart.WearUnavailableDefault");
     }
 
     /// <summary>切换 SMART 趋势范围档位(30d/365d)并重新查询;寿命提醒列表同区间联动刷新。</summary>
@@ -3282,7 +3413,9 @@ public partial class HistoryViewModel : ObservableObject, IDisposable
         if (range != "365d") range = "30d";
         if (SmartTrendRange == range) return;
         SmartTrendRange = range;
-        SmartAlertRangeText = range == "365d" ? "近 365 天" : "近 30 天";
+        SmartAlertRangeText = range == "365d"
+            ? L.Get("History.Range.Last365Days")
+            : L.Get("History.Range.Last30Days");
         // 范围变化后清空导出反馈,避免残留上一范围的"已导出到 …"文案
         SmartExportStatusText = string.Empty;
         QuerySmartTrend();
@@ -3305,7 +3438,10 @@ public partial class HistoryViewModel : ObservableObject, IDisposable
     {
         var format = from.Year != to.Year ? "yyyy-MM-dd" : "MM-dd";
         var culture = System.Globalization.CultureInfo.InvariantCulture;
-        return $"区间 {from.ToString(format, culture)} ~ {to.ToString(format, culture)}";
+        return L.Format(
+            "History.Smart.Range",
+            from.ToString(format, culture),
+            to.ToString(format, culture));
     }
 
     internal static string FormatSmartCoverage(DateTime timestamp, DateTime from, DateTime to)
@@ -3320,7 +3456,7 @@ public partial class HistoryViewModel : ObservableObject, IDisposable
     {
         if (string.IsNullOrEmpty(serial))
         {
-            ResetSmartState("还没有可用的硬盘数据");
+            ResetSmartState(L.Get("History.Smart.Status.NoDiskData"), hasNoDiskData: true);
             return;
         }
         var myVersion = ++_smartQueryVersion;
@@ -3340,6 +3476,7 @@ public partial class HistoryViewModel : ObservableObject, IDisposable
         HasSmartWriteData = false;
         HasSmartWearData = false;
         HasSmartPowerData = false;
+        HasNoSmartDiskData = false;
         SmartStatusText = string.Empty;
         SmartOsCoverageText = null;
         OsCoverageStart = null;
@@ -3444,7 +3581,7 @@ public partial class HistoryViewModel : ObservableObject, IDisposable
 
                     SmartReadSeries.Add(new MiniSeries
                     {
-                        Label = "硬盘自报",
+                        Label = L.Get("History.Smart.Series.DiskReported"),
                         ColorKey = "SmartTrendSmartBrush",
                         LineStyle = LineStyle.Solid,
                         ReadValues = smartRead,
@@ -3452,7 +3589,7 @@ public partial class HistoryViewModel : ObservableObject, IDisposable
                     });
                     SmartReadSeries.Add(new MiniSeries
                     {
-                        Label = "Windows 记录",
+                        Label = L.Get("History.Smart.Series.WindowsRecord"),
                         ColorKey = "SmartTrendOsBrush",
                         LineStyle = LineStyle.Solid,
                         ReadValues = osRead,
@@ -3460,7 +3597,7 @@ public partial class HistoryViewModel : ObservableObject, IDisposable
                     });
                     SmartWriteSeries.Add(new MiniSeries
                     {
-                        Label = "硬盘自报",
+                        Label = L.Get("History.Smart.Series.DiskReported"),
                         ColorKey = "SmartTrendSmartBrush",
                         LineStyle = LineStyle.Solid,
                         ReadValues = smartWrite,
@@ -3468,7 +3605,7 @@ public partial class HistoryViewModel : ObservableObject, IDisposable
                     });
                     SmartWriteSeries.Add(new MiniSeries
                     {
-                        Label = "Windows 记录",
+                        Label = L.Get("History.Smart.Series.WindowsRecord"),
                         ColorKey = "SmartTrendOsBrush",
                         LineStyle = LineStyle.Solid,
                         ReadValues = osWrite,
@@ -3486,19 +3623,26 @@ public partial class HistoryViewModel : ObservableObject, IDisposable
                         if (hp.PowerOnHours.HasValue) { powerTs.Add(hp.Timestamp); powerVals.Add(hp.PowerOnHours.Value); }
                     }
                     if (wearVals.Count > 0)
-                        SmartWearSeries.Add(new MiniSeries { Label = "已用寿命", ColorKey = "SmartWearBrush", LineStyle = LineStyle.Solid, ReadValues = wearVals, Timestamps = wearTs });
+                        SmartWearSeries.Add(new MiniSeries { Label = L.Get("History.Smart.Series.Wear"), ColorKey = "SmartWearBrush", LineStyle = LineStyle.Solid, ReadValues = wearVals, Timestamps = wearTs });
                     if (powerVals.Count > 0)
-                        SmartPowerSeries.Add(new MiniSeries { Label = "通电小时", ColorKey = "SmartWearBrush", LineStyle = LineStyle.Solid, ReadValues = powerVals, Timestamps = powerTs });
+                        SmartPowerSeries.Add(new MiniSeries { Label = L.Get("History.Smart.Series.PowerOnHours"), ColorKey = "SmartWearBrush", LineStyle = LineStyle.Solid, ReadValues = powerVals, Timestamps = powerTs });
 
                     HasSmartReadData = hasReadData;
                     HasSmartWriteData = hasWriteData;
                     HasSmartWearData = wearVals.Count > 0;
                     HasSmartPowerData = powerVals.Count > 0;
                     HasSmartTrendData = true;
+                    HasNoSmartDiskData = false;
                     var rangeSuffix = FormatSmartRange(from, to);
+                    var pointCount = points.Count(p => p.HasData);
                     SmartStatusText = status is null
-                        ? $"已找到 {points.Count(p => p.HasData)} 个小时的数据 · {rangeSuffix}"
-                        : $"{status} · 目前只显示 Windows 对照 · {rangeSuffix}";
+                        ? L.Plural(
+                            "History.Smart.Status.FoundHours.Singular",
+                            "History.Smart.Status.FoundHours.Plural",
+                            pointCount,
+                            pointCount,
+                            rangeSuffix)
+                        : L.Format("History.Smart.Status.WindowsOnly", status, rangeSuffix);
                 }
                 else
                 {
@@ -3507,16 +3651,19 @@ public partial class HistoryViewModel : ObservableObject, IDisposable
                     HasSmartWriteData = false;
                     HasSmartWearData = false;
                     HasSmartPowerData = false;
-                    SmartStatusText = status ?? "所选时间范围内没有历史记录";
+                    HasNoSmartDiskData = false;
+                    SmartStatusText = status ?? L.Get("History.Smart.Status.NoRangeData");
                 }
 
                 // Windows 对照可用性提示:范围外缺口留空,不把没有记录误当成 0
                 if (driveCount == 0)
-                    SmartOsCoverageText = "Windows 对照暂不可用：还没有记录这块物理盘对应的盘符。";
+                    SmartOsCoverageText = L.Get("History.Smart.OsCoverage.NoDrive");
                 else if (osEarliest is null)
-                    SmartOsCoverageText = "Windows 对照暂不可用：所选时间范围内没有系统读写记录。";
+                    SmartOsCoverageText = L.Get("History.Smart.OsCoverage.NoData");
                 else
-                    SmartOsCoverageText = $"Windows 的读写记录从 {FormatSmartCoverage(osEarliest.Value, from, to)} 起可用；更早时间没有系统记录，图中留空，不代表读写量为 0。";
+                    SmartOsCoverageText = L.Format(
+                        "History.Smart.OsCoverage.AvailableSince",
+                        FormatSmartCoverage(osEarliest.Value, from, to));
 
                 // 天×盘热力图装配结果(覆盖内补 0 / 覆盖外 HasData=false / 完全超出空态)
                 SmartDiskHeatmapRows.Clear();
@@ -3539,7 +3686,8 @@ public partial class HistoryViewModel : ObservableObject, IDisposable
                     if (myVersion == _smartQueryVersion)
                     {
                         HasSmartTrendData = false;
-                        SmartStatusText = "读取硬盘数据时遇到问题，请稍后重试。";
+                        HasNoSmartDiskData = false;
+                        SmartStatusText = L.Get("History.Smart.Status.LoadError");
                     }
                 });
             }
@@ -3572,15 +3720,15 @@ public partial class HistoryViewModel : ObservableObject, IDisposable
         }
 
         if (diskLabels.Count == 0)
-            return (new List<DiskHeatmapRow>(), diskLabels, "还没有记录这块硬盘对应的盘符，因此暂时无法绘制这张图。");
+            return (new List<DiskHeatmapRow>(), diskLabels, L.Get("History.Smart.Heatmap.NoDrive"));
 
         if (heatmap.Cells.Count == 0 || heatmap.EarliestDay is null || heatmap.LatestDay is null)
-            return (new List<DiskHeatmapRow>(), diskLabels, "所选时间范围内没有系统读写记录，因此暂时无法绘制这张图。");
+            return (new List<DiskHeatmapRow>(), diskLabels, L.Get("History.Smart.Heatmap.NoData"));
 
         var earliest = heatmap.EarliestDay.Value.Date;
         var latest = heatmap.LatestDay.Value.Date;
         if (latest < from.Date || earliest > to.Date)
-            return (new List<DiskHeatmapRow>(), diskLabels, "所选时间范围内没有系统读写记录，因此暂时无法绘制这张图。");
+            return (new List<DiskHeatmapRow>(), diskLabels, L.Get("History.Smart.Heatmap.NoData"));
 
         var lookup = new Dictionary<(DateTime Day, string Disk), long>();
         foreach (var c in heatmap.Cells)
@@ -3620,7 +3768,7 @@ public partial class HistoryViewModel : ObservableObject, IDisposable
 
     /// <summary>告警卡片标题范围标注("近 30 天"/"近 365 天")。</summary>
     [ObservableProperty]
-    private string _smartAlertRangeText = "近 30 天";
+    private string _smartAlertRangeText = L.Get("History.Range.Last30Days");
 
     /// <summary>是否存在寿命提醒(控制列表可见性;空/失败时显示状态文案)。</summary>
     [ObservableProperty]
@@ -3630,7 +3778,7 @@ public partial class HistoryViewModel : ObservableObject, IDisposable
 
     /// <summary>提醒状态文案:空态「当前范围没有寿命提醒」/失败「寿命提醒加载失败」;有数据时为空。</summary>
     [ObservableProperty]
-    private string _smartAlertStatusText = "当前范围没有寿命提醒";
+    private string _smartAlertStatusText = L.Get("History.Smart.Alerts.EmptyStatus");
 
     /// <summary>寿命提醒查询是否进行中。</summary>
     [ObservableProperty]
@@ -3681,24 +3829,34 @@ public partial class HistoryViewModel : ObservableObject, IDisposable
         var serial = SelectedSmartSerial;
         if (string.IsNullOrWhiteSpace(serial))
         {
-            SmartExportStatusText = "请先选择物理盘后再导出 SMART 数据";
+            SmartExportStatusText = L.Get("History.Smart.Export.SelectDisk");
             return;
         }
 
         var range = SmartTrendRange == "365d" ? "365d" : "30d";
         var to = DateTime.Now;
         var from = range == "365d" ? to.AddDays(-365) : to.AddDays(-30);
-        var fileSerial = SanitizeSmartFileName(serial);
         var dialog = new SaveFileDialog
         {
-            Filter = "CSV 文件 (*.csv)|*.csv",
-            FileName = $"SMART_{fileSerial}_{range}_{to:yyyyMMdd_HHmmss}.csv"
+            Filter = L.Get("History.Export.CsvDialogFilter"),
+            FileName = BuildSmartExportFileName()
         };
         if (dialog.ShowDialog() != true) return;
 
         IsSmartExporting = true;
-        SmartExportStatusText = "正在导出 SMART 数据…";
+        SmartExportStatusText = L.Get("History.Smart.Export.InProgress");
         _ = ExportSmartCsvCore(dialog.FileName, serial, from, to);
+    }
+
+    internal string BuildSmartExportFileName()
+    {
+        var serial = SelectedSmartSerial ?? string.Empty;
+        var range = SmartTrendRange == "365d" ? "365d" : "30d";
+        return L.Format(
+            "History.Export.SmartFileName",
+            SanitizeSmartFileName(serial),
+            range,
+            DateTime.Now.ToString("yyyyMMdd_HHmmss", CultureInfo.InvariantCulture));
     }
 
     /// <summary>
@@ -3717,13 +3875,13 @@ public partial class HistoryViewModel : ObservableObject, IDisposable
             });
             var (success, error) = await Task.Run(() => HistoryCsvWriter.Write(filePath, content));
             SafeDispatch(() => SmartExportStatusText = success
-                ? $"已导出到 {Path.GetFileName(filePath)}"
-                : error ?? "寿命数据导出失败，请稍后重试。");
+                ? L.Format("History.Export.ExportedTo", Path.GetFileName(filePath))
+                : error ?? L.Get("History.Smart.Export.Failed"));
         }
         catch (Exception ex)
         {
             ErrorLogger.Log(ex, "HistoryViewModel.ExportSmartCsvCore");
-            SafeDispatch(() => SmartExportStatusText = "寿命数据导出失败，请稍后重试。");
+            SafeDispatch(() => SmartExportStatusText = L.Get("History.Smart.Export.Failed"));
         }
         finally
         {
@@ -3754,7 +3912,7 @@ public partial class HistoryViewModel : ObservableObject, IDisposable
                 SmartAlerts.Clear();
                 foreach (var a in alerts) SmartAlerts.Add(new SmartAlertItemViewModel(a));
                 HasSmartAlerts = SmartAlerts.Count > 0;
-                SmartAlertStatusText = HasSmartAlerts ? string.Empty : "当前范围没有寿命提醒";
+                SmartAlertStatusText = HasSmartAlerts ? string.Empty : L.Get("History.Smart.Alerts.EmptyStatus");
             }); } catch (InvalidOperationException) { /* window/Dispatcher shutdown */ } catch (TaskCanceledException) { /* cancellation */ }
         }
         catch (Exception ex)
@@ -3768,7 +3926,7 @@ public partial class HistoryViewModel : ObservableObject, IDisposable
                     {
                         SmartAlerts.Clear();
                         HasSmartAlerts = false;
-                        SmartAlertStatusText = "寿命提醒加载失败";
+                        SmartAlertStatusText = L.Get("History.Smart.Alerts.LoadFailed");
                     }
                 });
             }
@@ -3807,9 +3965,9 @@ public partial class HistoryViewModel : ObservableObject, IDisposable
 
     /// <summary>盘筛选下拉源(含"全部磁盘"占位项;数据源 app_disk 天然带 disk_id,支持按盘聚合)。</summary>
     [ObservableProperty]
-    private ObservableCollection<string> _shareDiskOptions = new();
+    private ObservableCollection<LocalizedOption> _shareDiskOptions = new();
 
-    /// <summary>当前盘筛选("全部磁盘" = 不筛选);选择变化自动重新查询。</summary>
+    /// <summary>当前盘筛选(<see cref="HistoryFilterKeys.AllDisks"/> = 不筛选);选择变化自动重新查询。</summary>
     [ObservableProperty]
     private string? _selectedShareDisk;
 
@@ -3843,8 +4001,7 @@ public partial class HistoryViewModel : ObservableObject, IDisposable
         QueryAppShares();
     }
 
-    private string? ShareDiskId => string.IsNullOrEmpty(SelectedShareDisk) || SelectedShareDisk == "全部磁盘"
-        ? null : SelectedShareDisk;
+    private string? ShareDiskId => HistoryFilterKeys.IsAllDisks(SelectedShareDisk) ? null : SelectedShareDisk;
 
     /// <summary>
     /// 刷新占比条盘筛选列表:有最近成功查询时只列该半开区间 app_disk 出现的已识别目标卷
@@ -3876,11 +4033,15 @@ public partial class HistoryViewModel : ObservableObject, IDisposable
         try
         {
             ShareDiskOptions.Clear();
-            ShareDiskOptions.Add("全部磁盘");
-            foreach (var d in disks) ShareDiskOptions.Add(d);
+            ShareDiskOptions.Add(new LocalizedOption(HistoryFilterKeys.AllDisks, HistoryFilterKeys.AllDisksLabel));
+            foreach (var d in disks) ShareDiskOptions.Add(new LocalizedOption(d, d));
 
-            if (SelectedShareDisk is not null && ShareDiskOptions.Contains(SelectedShareDisk)) return;
-            SelectedShareDisk = ShareDiskOptions.Count > 0 ? ShareDiskOptions[0] : null;
+            if (SelectedShareDisk is not null
+                && ShareDiskOptions.Any(o => string.Equals(o.Key, SelectedShareDisk, StringComparison.Ordinal)))
+            {
+                return;
+            }
+            SelectedShareDisk = ShareDiskOptions.Count > 0 ? ShareDiskOptions[0].Key : null;
         }
         finally
         {
@@ -3928,15 +4089,18 @@ public partial class HistoryViewModel : ObservableObject, IDisposable
                 _shareHasNoEtwSamples = !HasShareData && !hasAnyEtw && diskId is null;
                 if (HasShareData)
                 {
-                    ShareStatusText = $"区间 {from:MM-dd HH:mm} ~ {to:MM-dd HH:mm} · 只统计已识别应用且目标盘可解析的读写；未识别目标盘/来源不计入占比";
+                    ShareStatusText = L.Format(
+                        "History.Share.Status.Info",
+                        from.ToString("MM-dd HH:mm", CultureInfo.InvariantCulture),
+                        to.ToString("MM-dd HH:mm", CultureInfo.InvariantCulture));
                 }
                 else if (hasAnyEtw)
                 {
-                    ShareStatusText = "该区间只有目标盘无法识别的读写，未计入按盘占比；可在上方趋势区查看「未识别目标盘」合计。";
+                    ShareStatusText = L.Get("History.Share.Status.UnknownOnly");
                 }
                 else if (diskId is not null)
                 {
-                    ShareStatusText = "所选盘在该区间没有可用的按盘归因数据。";
+                    ShareStatusText = L.Get("History.Share.Status.DiskNoData");
                 }
                 else
                 {
@@ -3955,7 +4119,7 @@ public partial class HistoryViewModel : ObservableObject, IDisposable
                     {
                         _shareHasNoEtwSamples = false;
                         HasShareData = false;
-                        ShareStatusText = "应用占比暂时无法读取，请稍后重试。";
+                        ShareStatusText = L.Get("History.Share.Status.LoadError");
                     }
                 });
             }
@@ -4021,7 +4185,7 @@ public partial class HistoryViewModel : ObservableObject, IDisposable
         if (restBytes > 0)
         {
             var ratio = (double)restBytes / grandTotal;
-            segments.Add(new AppContributionSegment("其余已归属", restBytes, ratio, "ShareRestBrush", FormatSharePercent(ratio)));
+            segments.Add(new AppContributionSegment(L.Get("History.Share.OtherAttributed"), restBytes, ratio, "ShareRestBrush", FormatSharePercent(ratio)));
         }
         return segments;
     }
@@ -4032,7 +4196,7 @@ public partial class HistoryViewModel : ObservableObject, IDisposable
 
     /// <summary>占比展示字符串:比例(0-1)转百分数,如 0.234 → "23.4%"。</summary>
     internal static string FormatSharePercent(double ratio)
-        => $"{ratio * 100.0:F1}%";
+        => (ratio * 100.0).ToString("F1", CultureInfo.InvariantCulture) + "%";
 
     // ============== 应用趋势:应用×盘热力图(Task 7,数据源 app_disk_minute_stats) ==============
 
@@ -4136,11 +4300,15 @@ public partial class HistoryViewModel : ObservableObject, IDisposable
                 _heatmapHasNoEtwSamples = !HasAppDiskHeatmap && !hasAnyEtw;
                 if (HasAppDiskHeatmap)
                 {
-                    AppDiskHeatmapStatusText = $"区间 {from:MM-dd HH:mm} ~ {to:MM-dd HH:mm} · 只显示读写量最大的 {topN} 个应用；无法识别来源的读写不会显示";
+                    AppDiskHeatmapStatusText = L.Format(
+                        "History.Heatmap.AppDisk.Status.Info",
+                        from.ToString("MM-dd HH:mm", CultureInfo.InvariantCulture),
+                        to.ToString("MM-dd HH:mm", CultureInfo.InvariantCulture),
+                        topN);
                 }
                 else if (hasAnyEtw)
                 {
-                    AppDiskHeatmapStatusText = "该区间只有目标盘无法识别的读写，无法生成应用×盘矩阵；可在上方趋势区查看「未识别目标盘」合计。";
+                    AppDiskHeatmapStatusText = L.Get("History.Heatmap.AppDisk.Status.UnknownOnly");
                 }
                 else
                 {
@@ -4160,7 +4328,7 @@ public partial class HistoryViewModel : ObservableObject, IDisposable
                     {
                         _heatmapHasNoEtwSamples = false;
                         HasAppDiskHeatmap = false;
-                        AppDiskHeatmapStatusText = "应用×盘热力图暂时无法读取，请稍后重试。";
+                        AppDiskHeatmapStatusText = L.Get("History.Heatmap.AppDisk.Status.LoadError");
                     }
                 });
             }

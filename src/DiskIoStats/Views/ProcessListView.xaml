@@ -3,9 +3,10 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:controls="clr-namespace:DiskIoStats.Controls"
              xmlns:vm="clr-namespace:DiskIoStats.ViewModels"
+             xmlns:loc="clr-namespace:DiskIoStats.Localization"
              Background="{DynamicResource ControlBackgroundBrush}"
              Foreground="{DynamicResource ForegroundBrush}"
-             FontFamily="Microsoft YaHei UI"
+             FontFamily="{DynamicResource AppFontFamily}"
              TextOptions.TextFormattingMode="Display"
              TextOptions.TextRenderingMode="Auto"
              UseLayoutRounding="True">
@@ -33,8 +34,8 @@
                 </Grid.RowDefinitions>
                 <StackPanel Grid.Row="0">
                     <!-- WP7-R2(T7/G13/G14):标题/副标题收敛到共享字体档 -->
-                    <TextBlock Text="应用排行（进程 I/O）" Style="{StaticResource PageTitleStyle}"/>
-                    <TextBlock Text="下列速度与累计均为进程 I/O（可能含网络/管道）；文件请求目标卷来自 ETW，另列显示。" FontSize="11"
+                    <TextBlock Text="{loc:Tr Process.Title}" Style="{StaticResource PageTitleStyle}"/>
+                    <TextBlock Text="{loc:Tr Process.Subtitle}" FontSize="11"
                                Foreground="{DynamicResource HintForegroundBrush}" Margin="0,4,0,0" TextWrapping="Wrap"/>
                     <TextBlock Text="{Binding StatusText}" Margin="0,4,0,0" Style="{StaticResource PageSubtitleStyle}" Foreground="{DynamicResource MutedForegroundBrush}"/>
                     <!-- F-14:本次运行隐藏的应用计数与恢复入口(隐藏 0 个时不显示) -->
@@ -50,13 +51,13 @@
                             </Style>
                         </StackPanel.Style>
                         <TextBlock FontSize="12" VerticalAlignment="Center" Foreground="{DynamicResource MutedForegroundBrush}">
-                            <Run Text="本次运行已隐藏"/><Run Text="{Binding HiddenApplicationCount, Mode=OneWay}"/><Run Text="个应用"/>
+                            <Run Text="{loc:Tr Process.Hidden.Prefix}"/><Run Text="{Binding HiddenApplicationCount, Mode=OneWay}"/><Run Text="{Binding HiddenApplicationSuffixText, Mode=OneWay}"/>
                         </TextBlock>
-                        <Button Content="恢复显示"
+                        <Button Content="{loc:Tr Process.Hidden.Restore}"
                                 Command="{Binding RestoreHiddenApplicationsCommand}"
                                 Style="{StaticResource ShellButtonStyle}"
                                 FontSize="12" Padding="8,2" Margin="8,0,0,0"
-                                ToolTip="将本次运行隐藏的应用重新显示在排行中"/>
+                                ToolTip="{loc:Tr Process.Hidden.RestoreTooltip}"/>
                     </StackPanel>
                 </StackPanel>
                 <WrapPanel Grid.Row="1" Orientation="Horizontal" Margin="0,10,0,0">
@@ -67,8 +68,8 @@
                                  Padding="28,0,24,0"
                                  MinHeight="24"
                                  VerticalContentAlignment="Center"
-                                 AutomationProperties.Name="搜索应用名称、PID 或路径"
-                                 ToolTip="搜索应用名称、PID 或路径"/>
+                                 AutomationProperties.Name="{loc:Tr Process.Search.Placeholder}"
+                                 ToolTip="{loc:Tr Process.Search.Placeholder}"/>
                         <!-- 搜索图标:固定左侧,不参与 HitTest -->
                         <controls:VectorIcon Data="{StaticResource IconSearchGeometry}"
                                              Width="13" Height="13"
@@ -78,7 +79,7 @@
                                              IsHitTestVisible="False"
                                              Foreground="{DynamicResource HintForegroundBrush}"/>
                         <!-- Placeholder:无内容时显示 -->
-                        <TextBlock Text="搜索应用名称、PID 或路径"
+                        <TextBlock Text="{loc:Tr Process.Search.Placeholder}"
                                    IsHitTestVisible="False"
                                    VerticalAlignment="Center"
                                    HorizontalAlignment="Left"
@@ -100,8 +101,8 @@
                         <Button Command="{Binding ClearSearchCommand}"
                                 Width="20" Height="20" Padding="0" Margin="0,0,4,0"
                                 HorizontalAlignment="Right" VerticalAlignment="Center"
-                                AutomationProperties.Name="清除搜索"
-                                ToolTip="清除搜索">
+                                AutomationProperties.Name="{loc:Tr Process.Search.Clear}"
+                                ToolTip="{loc:Tr Process.Search.Clear}">
                             <Button.Style>
                                 <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
                                     <Setter Property="Visibility" Value="Collapsed"/>
@@ -117,21 +118,23 @@
                         </Button>
                     </Grid>
                     <ComboBox ItemsSource="{Binding ActivityFilterOptions}"
-                              SelectedItem="{Binding FilterActivity}"
+                              DisplayMemberPath="Label" SelectedValuePath="Key"
+                              SelectedValue="{Binding FilterActivity}"
                               Width="100" Margin="0,0,8,0"
-                              AutomationProperties.Name="活跃筛选"
-                              ToolTip="切换活跃/全部应用显示"/>
-                    <TextBlock Text="口径" VerticalAlignment="Center" Margin="0,0,6,0"
+                              AutomationProperties.Name="{loc:Tr Process.Filter.Activity}"
+                              ToolTip="{loc:Tr Process.Filter.ActivityTooltip}"/>
+                    <TextBlock Text="{loc:Tr Process.Filter.FocusLabel}" VerticalAlignment="Center" Margin="0,0,6,0"
                                FontSize="12" Foreground="{DynamicResource MutedForegroundBrush}"/>
                     <ComboBox x:Name="RankingFocusComboBox"
-                              ItemsSource="{Binding RankingFocusLabels}"
-                              SelectedItem="{Binding RankingFocusLabel}"
+                              ItemsSource="{Binding RankingFocusOptions}"
+                              DisplayMemberPath="Label" SelectedValuePath="Key"
+                              SelectedValue="{Binding RankingFocus}"
                               Width="100" Margin="0,0,8,0"
-                              AutomationProperties.Name="排行口径"
-                              ToolTip="速率 / 本次 / 近 1 小时，同一列槽切换语义"/>
-                    <Button Content="筛选" Style="{StaticResource ShellButtonStyle}" Command="{Binding ToggleFilterPanelCommand}" Margin="0,0,8,0"/>
-                    <Button Content="恢复默认排序" Style="{StaticResource ShellButtonStyle}" Command="{Binding ResetUserSortCommand}" Click="OnResetUserSortClick" Visibility="{Binding IsUserSorted, Converter={StaticResource BooleanToVisibilityConverter}}" Margin="0,0,8,0"/>
-                    <Button Content="刷新" Style="{StaticResource ShellButtonStyle}" Command="{Binding DataContext.RefreshProcessesNowCommand, RelativeSource={RelativeSource AncestorType=Window}}"/>
+                              AutomationProperties.Name="{loc:Tr Process.Filter.Focus}"
+                              ToolTip="{loc:Tr Process.Filter.FocusTooltip}"/>
+                    <Button Content="{loc:Tr Process.Filter.Toggle}" Style="{StaticResource ShellButtonStyle}" Command="{Binding ToggleFilterPanelCommand}" Margin="0,0,8,0"/>
+                    <Button Content="{loc:Tr Process.Sort.Reset}" Style="{StaticResource ShellButtonStyle}" Command="{Binding ResetUserSortCommand}" Click="OnResetUserSortClick" Visibility="{Binding IsUserSorted, Converter={StaticResource BooleanToVisibilityConverter}}" Margin="0,0,8,0"/>
+                    <Button Content="{loc:Tr Common.Refresh}" Style="{StaticResource ShellButtonStyle}" Command="{Binding DataContext.RefreshProcessesNowCommand, RelativeSource={RelativeSource AncestorType=Window}}"/>
                 </WrapPanel>
             </Grid>
 
@@ -153,39 +156,40 @@
                     </Style>
                 </Border.Style>
                 <StackPanel>
-                    <TextBlock Text="筛选" FontWeight="Normal" Margin="0,0,0,8"/>
+                    <TextBlock Text="{loc:Tr Process.Filter.Toggle}" FontWeight="Normal" Margin="0,0,0,8"/>
                     <!-- 按组换行:窄窗口下整组(标签+输入+单位)移到下一行,不裁掉右侧控件 -->
                     <WrapPanel>
                         <StackPanel Orientation="Horizontal" Margin="0,0,16,8">
-                            <TextBlock Text="应用名：" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                            <TextBlock Text="{loc:Tr Process.Filter.AppName}" VerticalAlignment="Center" Margin="0,0,6,0"/>
                             <TextBox Text="{Binding FilterSearchText, UpdateSourceTrigger=PropertyChanged}"
                                      Width="160"
-                                     AutomationProperties.Name="按应用名筛选"/>
+                                     AutomationProperties.Name="{loc:Tr Process.Filter.AppNameAutomation}"/>
                         </StackPanel>
                         <StackPanel Orientation="Horizontal" Margin="0,0,16,8">
-                            <TextBlock Text="程序盘：" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                            <TextBlock Text="{loc:Tr Process.Filter.Drive}" VerticalAlignment="Center" Margin="0,0,6,0"/>
                             <ComboBox ItemsSource="{Binding AvailableDrives}"
-                                      SelectedItem="{Binding FilterDrive}"
+                                      DisplayMemberPath="Label" SelectedValuePath="Key"
+                                      SelectedValue="{Binding FilterDrive}"
                                       Width="100"
-                                      AutomationProperties.Name="按程序盘筛选"/>
+                                      AutomationProperties.Name="{loc:Tr Process.Filter.DriveAutomation}"/>
                         </StackPanel>
                         <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
-                            <TextBlock Text="速度阈值：" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                            <TextBlock Text="{loc:Tr Process.Filter.SpeedThreshold}" VerticalAlignment="Center" Margin="0,0,6,0"/>
                             <Slider Value="{Binding FilterSpeedValue, UpdateSourceTrigger=PropertyChanged}"
                                     Minimum="0" Maximum="100" TickFrequency="1"
                                     IsSnapToTickEnabled="True"
                                     Width="140" VerticalAlignment="Center" Margin="0,0,8,0"
-                                    AutomationProperties.Name="速度阈值"
-                                    ToolTip="拖动调节速度阈值"/>
+                                    AutomationProperties.Name="{loc:Tr Process.Filter.SpeedThreshold}"
+                                    ToolTip="{loc:Tr Process.Filter.SpeedThresholdSliderTooltip}"/>
                             <TextBox Text="{Binding FilterSpeedValue, UpdateSourceTrigger=PropertyChanged, StringFormat=F0}"
                                      Width="60" VerticalAlignment="Center" Margin="0,0,6,0"
-                                     AutomationProperties.Name="速度阈值数值"
-                                     ToolTip="输入速度阈值数值"/>
+                                     AutomationProperties.Name="{loc:Tr Process.Filter.SpeedThresholdValue}"
+                                     ToolTip="{loc:Tr Process.Filter.SpeedThresholdValueTooltip}"/>
                             <ComboBox ItemsSource="{Binding SpeedUnitOptions}"
                                       SelectedItem="{Binding FilterSpeedUnit}"
                                       Width="70" VerticalAlignment="Center"
-                                      AutomationProperties.Name="速度单位"
-                                      ToolTip="选择速度单位"/>
+                                      AutomationProperties.Name="{loc:Tr Process.Filter.SpeedUnit}"
+                                      ToolTip="{loc:Tr Process.Filter.SpeedUnitTooltip}"/>
                         </StackPanel>
                     </WrapPanel>
                 </StackPanel>
@@ -225,7 +229,7 @@
                             <Style.Triggers>
                                 <DataTrigger Binding="{Binding DataContext.IsActualDiskAttributionRunning, RelativeSource={RelativeSource AncestorType=Window}}" Value="True">
                                     <Setter Property="Visibility" Value="Visible"/>
-                                    <Setter Property="Text" Value="已开启高级精准定位，显示文件请求目标卷。"/>
+                                    <Setter Property="Text" Value="{loc:Tr Process.Attribution.EnabledInfo}"/>
                                 </DataTrigger>
                             </Style.Triggers>
                         </Style>
@@ -234,7 +238,7 @@
                 <TextBlock Grid.Column="1"
                            VerticalAlignment="Center"
                            FontSize="12"
-                           Text="当前使用低开销应用聚合统计。程序盘来自可执行文件路径，不代表本次 I/O 的目标磁盘。"
+                           Text="{loc:Tr Process.Attribution.LowCostInfo}"
                            TextWrapping="NoWrap"
                            TextTrimming="CharacterEllipsis"
                            MinWidth="0"
@@ -251,7 +255,7 @@
                     </TextBlock.Style>
                 </TextBlock>
                 <Button x:Name="AttributionSettingsButton" Grid.Column="2"
-                        Content="前往设置开启文件请求归因 ->"
+                        Content="{loc:Tr Process.Attribution.GoSettings}"
                         Margin="12,0,0,0"
                         HorizontalAlignment="Left"
                         VerticalAlignment="Center"
@@ -285,7 +289,7 @@
                         Background="Transparent"
                         BorderThickness="0">
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                        <TextBlock Text="了解统计方式"
+                        <TextBlock Text="{loc:Tr Process.Attribution.LearnMore}"
                                    FontSize="12"
                                    Foreground="{DynamicResource MutedForegroundBrush}"
                                    VerticalAlignment="Center"/>
@@ -314,7 +318,7 @@
                                               Color="{DynamicResource CardShadowColor}"/>
                         </Border.Effect>
                         <StackPanel>
-                            <TextBlock Text="统计方式说明"
+                            <TextBlock Text="{loc:Tr Process.Info.Title}"
                                        FontSize="13"
                                        FontWeight="Normal"
                                        Foreground="{DynamicResource ForegroundBrush}"
@@ -323,11 +327,11 @@
                                        Foreground="{DynamicResource MutedForegroundBrush}"
                                        TextWrapping="Wrap"
                                        LineHeight="18">
-                                • 低开销模式:通过 GetProcessIoCounters 读取进程累计 I/O,按时间差计算速度,统一标为「进程 I/O」。<LineBreak/>
-                                • 注意:该计数包含网络、管道等全部 I/O,并非纯磁盘读写——下载器/浏览器等网络密集型应用的数值可能明显偏高,排行仅作近似参考。<LineBreak/>
-                                • "程序盘"来自可执行文件路径,不代表本次 I/O 的目标卷。<LineBreak/>
-                                • 高级精准定位(需管理员):通过 ETW 捕获文件读写请求,按目标卷归因,并可查看应用的 Top 文件请求明细;该表量纲为请求字节,不是速率。<LineBreak/>
-                                • 物理盘读写请见磁盘页;应用与文件统计用于排查来源,不能与物理盘字节直接相加。
+                                <Run Text="{loc:Tr Process.Info.Line1}"/><LineBreak/>
+                                <Run Text="{loc:Tr Process.Info.Line2}"/><LineBreak/>
+                                <Run Text="{loc:Tr Process.Info.Line3}"/><LineBreak/>
+                                <Run Text="{loc:Tr Process.Info.Line4}"/><LineBreak/>
+                                <Run Text="{loc:Tr Process.Info.Line5}"/>
                             </TextBlock>
                         </StackPanel>
                     </Border>
@@ -358,7 +362,7 @@
                 <Expander IsExpanded="False">
                     <Expander.Header>
                         <StackPanel Orientation="Horizontal">
-                            <TextBlock Text="文件请求目标卷明细（ETW）" FontWeight="Normal" Margin="0,0,12,0"/>
+                            <TextBlock Text="{loc:Tr Process.Attribution.VolumeDetailTitle}" FontWeight="Normal" Margin="0,0,12,0"/>
                             <!-- P2:状态行只显示用户可理解的摘要;完整技术指标(事件计数/映射表/IPC 耗时)
                                  在悬停 ToolTip 中展示。Detail 为 null 时 WPF 不显示 ToolTip。 -->
                             <TextBlock Text="{Binding DataContext.ActualDiskAttributionStatusText, RelativeSource={RelativeSource AncestorType=Window}}"
@@ -434,8 +438,8 @@
                                             <TextBlock Grid.Column="1" Text="{Binding ProcessName}" TextTrimming="CharacterEllipsis" Margin="8,0,0,0"/>
                                             <TextBlock Grid.Column="2" Text="{Binding Pid, StringFormat='PID {0}'}" TextAlignment="Right" FontFamily="Consolas" FontSize="11" Foreground="{DynamicResource HintForegroundBrush}"/>
                                             <!-- WP7-R2(T14):字节数 humanize,原始值放 ToolTip 供排查 -->
-                                            <TextBlock Grid.Column="3" Text="{Binding ReadBytes, Converter={StaticResource BytesCompactConverter}}" TextAlignment="Right" FontFamily="Consolas" FontSize="11" Foreground="{DynamicResource ReadMetricBrush}" ToolTip="{Binding ReadBytes, StringFormat='原始值 {0} 字节'}"/>
-                                            <TextBlock Grid.Column="4" Text="{Binding WriteBytes, Converter={StaticResource BytesCompactConverter}}" TextAlignment="Right" FontFamily="Consolas" FontSize="11" Foreground="{DynamicResource WriteMetricBrush}" ToolTip="{Binding WriteBytes, StringFormat='原始值 {0} 字节'}"/>
+                                            <TextBlock Grid.Column="3" Text="{Binding ReadBytes, Converter={StaticResource BytesCompactConverter}}" TextAlignment="Right" FontFamily="Consolas" FontSize="11" Foreground="{DynamicResource ReadMetricBrush}" ToolTip="{Binding ReadBytes, Converter={StaticResource RawBytesTooltipConverter}}"/>
+                                            <TextBlock Grid.Column="4" Text="{Binding WriteBytes, Converter={StaticResource BytesCompactConverter}}" TextAlignment="Right" FontFamily="Consolas" FontSize="11" Foreground="{DynamicResource WriteMetricBrush}" ToolTip="{Binding WriteBytes, Converter={StaticResource RawBytesTooltipConverter}}"/>
                                             <TextBlock Grid.Column="5" Text="{Binding Confidence, Converter={StaticResource AttributionConfidenceTextConverter}}" TextAlignment="Center" FontSize="11" Foreground="{DynamicResource HintForegroundBrush}"/>
                                         </Grid>
                                     </DataTemplate>
@@ -547,20 +551,20 @@
                         <Setter Property="ContextMenu">
                             <Setter.Value>
                                 <ContextMenu>
-                                    <MenuItem Header="打开应用所在位置"
+                                    <MenuItem Header="{loc:Tr Process.Menu.OpenLocation}"
                                               Command="{Binding OpenLocationCommand}"
                                               IsEnabled="{Binding CanOpenLocation}"/>
-                                    <MenuItem Header="查看应用读写详情"
+                                    <MenuItem Header="{loc:Tr Process.Menu.ViewDetails}"
                                               Command="{Binding ViewDetailsCommand}"/>
-                                    <MenuItem Header="查看该应用异常"
+                                    <MenuItem Header="{loc:Tr Process.Menu.ViewAnomalies}"
                                               Command="{Binding ViewAnomalyEventsCommand}"/>
-                                    <MenuItem Header="为此应用设置预警规则"
+                                    <MenuItem Header="{loc:Tr Process.Menu.ConfigureRule}"
                                               Command="{Binding ConfigureApplicationRuleCommand}"/>
-                                    <MenuItem Header="本次忽略此应用"
+                                    <MenuItem Header="{loc:Tr Process.Menu.IgnoreOnce}"
                                               Command="{Binding IgnoreThisSessionCommand}"/>
-                                    <MenuItem Header="本次运行隐藏"
+                                    <MenuItem Header="{loc:Tr Process.Menu.HideThisRun}"
                                               Command="{Binding HideApplicationCommand}"/>
-                                    <MenuItem Header="复制应用路径"
+                                    <MenuItem Header="{loc:Tr Process.Menu.CopyPath}"
                                               Command="{Binding CopyExecutablePathCommand}"/>
                                 </ContextMenu>
                             </Setter.Value>
@@ -575,7 +579,7 @@
                         <!-- 1. 应用名:图标+名称,增宽为副行预留空间 -->
                         <GridViewColumn x:Name="ProcessNameColumn" Width="172">
                             <GridViewColumn.Header>
-                                <GridViewColumnHeader Content="应用" Tag="应用"/>
+                                <GridViewColumnHeader Content="{loc:Tr Process.Header.App}" Tag="App"/>
                             </GridViewColumn.Header>
                             <GridViewColumn.CellTemplate>
                                 <DataTemplate>
@@ -636,7 +640,7 @@
                         <!-- 2. 总速度:主排行指标,加粗强调 -->
                         <GridViewColumn x:Name="TotalSpeedColumn" Width="108">
                             <GridViewColumn.Header>
-                                <GridViewColumnHeader Content="总速度" Tag="总速度"/>
+                                <GridViewColumnHeader Content="{loc:Tr Ranking.Header.Total.Speed}" Tag="TotalSpeed"/>
                             </GridViewColumn.Header>
                             <GridViewColumn.CellTemplate>
                                 <DataTemplate>
@@ -653,7 +657,7 @@
 
                         <GridViewColumn x:Name="SparklineColumn" Width="64">
                             <GridViewColumn.Header>
-                                <GridViewColumnHeader Content="走势" Tag="走势"/>
+                                <GridViewColumnHeader Content="{loc:Tr Process.Header.Sparkline}" Tag="Sparkline"/>
                             </GridViewColumn.Header>
                             <GridViewColumn.CellTemplate>
                                 <DataTemplate>
@@ -670,7 +674,7 @@
                         <!-- 3. 写入:橙色 -->
                         <GridViewColumn x:Name="WriteSpeedColumn" Width="96">
                             <GridViewColumn.Header>
-                                <GridViewColumnHeader Content="写入" Tag="写入"/>
+                                <GridViewColumnHeader Content="{loc:Tr Ranking.Header.Write.Speed}" Tag="WriteSpeed"/>
                             </GridViewColumn.Header>
                             <GridViewColumn.CellTemplate>
                                 <DataTemplate>
@@ -688,7 +692,7 @@
                         <!-- 4. 读取:蓝色 -->
                         <GridViewColumn x:Name="ReadSpeedColumn" Width="96">
                             <GridViewColumn.Header>
-                                <GridViewColumnHeader Content="读取" Tag="读取"/>
+                                <GridViewColumnHeader Content="{loc:Tr Ranking.Header.Read.Speed}" Tag="ReadSpeed"/>
                             </GridViewColumn.Header>
                             <GridViewColumn.CellTemplate>
                                 <DataTemplate>
@@ -706,7 +710,7 @@
                         <!-- 5. 本次写累计 -->
                         <GridViewColumn x:Name="SinceStartWriteColumn" Width="84">
                             <GridViewColumn.Header>
-                                <GridViewColumnHeader Content="本次写" Tag="本次写"/>
+                                <GridViewColumnHeader Content="{loc:Tr Ranking.Header.Write.SinceStart}" Tag="SinceStartWrite"/>
                             </GridViewColumn.Header>
                             <GridViewColumn.CellTemplate>
                                 <DataTemplate>
@@ -723,7 +727,7 @@
                         <!-- 6. 本次读累计 -->
                         <GridViewColumn x:Name="SinceStartReadColumn" Width="84">
                             <GridViewColumn.Header>
-                                <GridViewColumnHeader Content="本次读" Tag="本次读"/>
+                                <GridViewColumnHeader Content="{loc:Tr Ranking.Header.Read.SinceStart}" Tag="SinceStartRead"/>
                             </GridViewColumn.Header>
                             <GridViewColumn.CellTemplate>
                                 <DataTemplate>
@@ -740,7 +744,7 @@
                         <!-- 7. 实例数 -->
                         <GridViewColumn x:Name="InstanceCountColumn" Width="52">
                             <GridViewColumn.Header>
-                                <GridViewColumnHeader Content="实例" Tag="实例"/>
+                                <GridViewColumnHeader Content="{loc:Tr Process.Header.Instance}" Tag="Instance"/>
                             </GridViewColumn.Header>
                             <GridViewColumn.CellTemplate>
                                 <DataTemplate>
@@ -757,7 +761,7 @@
                         <!-- 8. PID -->
                         <GridViewColumn x:Name="PidColumn" Width="80">
                             <GridViewColumn.Header>
-                                <GridViewColumnHeader Content="PID" Tag="PID"/>
+                                <GridViewColumnHeader Content="PID" Tag="Pid"/>
                             </GridViewColumn.Header>
                             <GridViewColumn.CellTemplate>
                                 <DataTemplate>
@@ -774,7 +778,7 @@
                         <!-- 9. 程序盘:改名+ToolTip说明,避免与实际I/O目标盘混淆 -->
                         <GridViewColumn x:Name="AppDriveColumn" Width="60">
                             <GridViewColumn.Header>
-                                <GridViewColumnHeader Content="程序盘" Tag="程序盘"/>
+                                <GridViewColumnHeader Content="{loc:Tr Process.Header.AppDrive}" Tag="AppDrive"/>
                             </GridViewColumn.Header>
                             <GridViewColumn.CellTemplate>
                                 <DataTemplate>
@@ -782,7 +786,7 @@
                                                Style="{StaticResource DataListBodyTextStyle}"
                                                TextAlignment="Center"
                                                Margin="8,5"
-                                               ToolTip="根据可执行文件路径判断，不代表本次 I/O 的目标磁盘"/>
+                                               ToolTip="{loc:Tr Process.Header.AppDriveTooltip}"/>
                                 </DataTemplate>
                             </GridViewColumn.CellTemplate>
                         </GridViewColumn>
@@ -792,8 +796,8 @@
                              值为 "—" 时灰色(无数据/低置信度),非 "—" 时橙色加粗(可信盘符)。 -->
                         <GridViewColumn x:Name="ActualWriteDriveColumn" Width="0">
                             <GridViewColumn.Header>
-                                <GridViewColumnHeader Content="ETW写卷" Tag="ETW写卷"
-                                                      ToolTip="文件请求写入字节最多的目标卷（ETW，高级精准定位）"/>
+                                <GridViewColumnHeader Content="{loc:Tr Process.Header.ActualWriteDrive}" Tag="ActualWriteDrive"
+                                                      ToolTip="{loc:Tr Process.Header.ActualWriteDriveTooltip}"/>
                             </GridViewColumn.Header>
                             <GridViewColumn.CellTemplate>
                                 <DataTemplate>
@@ -801,7 +805,7 @@
                                                TextAlignment="Center"
                                                Margin="8,5"
                                                FontFamily="Consolas"
-                                               ToolTip="本采样窗口内文件请求写入字节最多的目标卷（ETW，需启用高级精准定位）。低置信度或无数据时显示 —">
+                                               ToolTip="{loc:Tr Process.Cell.ActualWriteDriveTooltip}">
                                         <TextBlock.Style>
                                             <Style TargetType="TextBlock" BasedOn="{StaticResource DataListBodyTextStyle}">
                                                 <Setter Property="FontWeight" Value="Bold"/>
@@ -824,8 +828,8 @@
                              值为 "—" 时灰色(无数据/低置信度),非 "—" 时蓝色加粗(可信盘符)。 -->
                         <GridViewColumn x:Name="ActualReadDriveColumn" Width="0">
                             <GridViewColumn.Header>
-                                <GridViewColumnHeader Content="ETW读卷" Tag="ETW读卷"
-                                                      ToolTip="文件请求读取字节最多的目标卷（ETW，高级精准定位）"/>
+                                <GridViewColumnHeader Content="{loc:Tr Process.Header.ActualReadDrive}" Tag="ActualReadDrive"
+                                                      ToolTip="{loc:Tr Process.Header.ActualReadDriveTooltip}"/>
                             </GridViewColumn.Header>
                             <GridViewColumn.CellTemplate>
                                 <DataTemplate>
@@ -833,7 +837,7 @@
                                                TextAlignment="Center"
                                                Margin="8,5"
                                                FontFamily="Consolas"
-                                               ToolTip="本采样窗口内文件请求读取字节最多的目标卷（ETW，需启用高级精准定位）。低置信度或无数据时显示 —">
+                                               ToolTip="{loc:Tr Process.Cell.ActualReadDriveTooltip}">
                                         <TextBlock.Style>
                                             <Style TargetType="TextBlock" BasedOn="{StaticResource DataListBodyTextStyle}">
                                                 <Setter Property="FontWeight" Value="Bold"/>
@@ -854,27 +858,27 @@
                         <!-- 12. 操作:始终最右侧 -->
                         <GridViewColumn Width="46">
                             <GridViewColumn.Header>
-                                <GridViewColumnHeader Content="操作" Tag="操作"/>
+                                <GridViewColumnHeader Content="{loc:Tr Process.Header.Operation}" Tag="Operation"/>
                             </GridViewColumn.Header>
                             <GridViewColumn.CellTemplate>
                                 <DataTemplate>
                                     <Button Content="..." FontSize="11" Padding="8,2" HorizontalAlignment="Center" Click="OnActionMenuButtonClick">
                                         <Button.ContextMenu>
                                             <ContextMenu>
-                                                <MenuItem Header="打开应用所在位置"
+                                                <MenuItem Header="{loc:Tr Process.Menu.OpenLocation}"
                                                           Command="{Binding OpenLocationCommand}"
                                                           IsEnabled="{Binding CanOpenLocation}"/>
-                                                <MenuItem Header="查看应用读写详情"
+                                                <MenuItem Header="{loc:Tr Process.Menu.ViewDetails}"
                                                           Command="{Binding ViewDetailsCommand}"/>
-                                                <MenuItem Header="查看该应用异常"
+                                                <MenuItem Header="{loc:Tr Process.Menu.ViewAnomalies}"
                                                           Command="{Binding ViewAnomalyEventsCommand}"/>
-                                                <MenuItem Header="为此应用设置预警规则"
+                                                <MenuItem Header="{loc:Tr Process.Menu.ConfigureRule}"
                                                           Command="{Binding ConfigureApplicationRuleCommand}"/>
-                                                <MenuItem Header="本次忽略此应用"
+                                                <MenuItem Header="{loc:Tr Process.Menu.IgnoreOnce}"
                                                           Command="{Binding IgnoreThisSessionCommand}"/>
-                                                <MenuItem Header="本次运行隐藏"
+                                                <MenuItem Header="{loc:Tr Process.Menu.HideThisRun}"
                                                           Command="{Binding HideApplicationCommand}"/>
-                                                <MenuItem Header="复制应用路径"
+                                                <MenuItem Header="{loc:Tr Process.Menu.CopyPath}"
                                                           Command="{Binding CopyExecutablePathCommand}"/>
                                             </ContextMenu>
                                         </Button.ContextMenu>
@@ -886,7 +890,7 @@
                         <!-- 隐藏列(由 ApplyColumnVisibility 控制,保留以兼容配置) -->
                         <GridViewColumn x:Name="LastHourWriteColumn" Width="0">
                             <GridViewColumn.Header>
-                                <GridViewColumnHeader Content="近1h写入" Tag="近1h写入"/>
+                                <GridViewColumnHeader Content="{loc:Tr Ranking.Header.Write.LastHour}" Tag="LastHourWrite"/>
                             </GridViewColumn.Header>
                             <GridViewColumn.CellTemplate>
                                 <DataTemplate>
@@ -901,7 +905,7 @@
                         </GridViewColumn>
                         <GridViewColumn x:Name="LastHourReadColumn" Width="0">
                             <GridViewColumn.Header>
-                                <GridViewColumnHeader Content="近1h读取" Tag="近1h读取"/>
+                                <GridViewColumnHeader Content="{loc:Tr Ranking.Header.Read.LastHour}" Tag="LastHourRead"/>
                             </GridViewColumn.Header>
                             <GridViewColumn.CellTemplate>
                                 <DataTemplate>
@@ -916,7 +920,7 @@
                         </GridViewColumn>
                         <GridViewColumn x:Name="TodayReadColumn" Width="0">
                             <GridViewColumn.Header>
-                                <GridViewColumnHeader Content="当天读" Tag="当天读"/>
+                                <GridViewColumnHeader Content="{loc:Tr Process.Header.TodayRead}" Tag="TodayRead"/>
                             </GridViewColumn.Header>
                             <GridViewColumn.CellTemplate>
                                 <DataTemplate>
@@ -931,7 +935,7 @@
                         </GridViewColumn>
                         <GridViewColumn x:Name="TodayWriteColumn" Width="0">
                             <GridViewColumn.Header>
-                                <GridViewColumnHeader Content="当天写" Tag="当天写"/>
+                                <GridViewColumnHeader Content="{loc:Tr Process.Header.TodayWrite}" Tag="TodayWrite"/>
                             </GridViewColumn.Header>
                             <GridViewColumn.CellTemplate>
                                 <DataTemplate>
@@ -963,14 +967,14 @@
                     </Style>
                 </Border.Style>
                 <StackPanel HorizontalAlignment="Center" MaxWidth="340">
-                    <TextBlock Text="应用排行未开启"
+                    <TextBlock Text="{loc:Tr Process.Empty.DisabledTitle}"
                                FontSize="18" FontWeight="Normal"
                                HorizontalAlignment="Center"/>
-                    <TextBlock Text="关闭后可降低开销。开启后将按应用聚合读写速度与累计量,用于定位读写偏高的程序。"
+                    <TextBlock Text="{loc:Tr Process.Empty.DisabledHint}"
                                Foreground="{DynamicResource MutedForegroundBrush}"
                                Margin="0,10,0,18"
                                TextWrapping="Wrap" TextAlignment="Center"/>
-                    <Button Content="前往设置开启"
+                    <Button Content="{loc:Tr Process.Empty.GoSettings}"
                             Style="{StaticResource PrimaryButtonStyle}"
                             HorizontalAlignment="Center"
                             Command="{Binding DataContext.OpenSettingsTabCommand, RelativeSource={RelativeSource AncestorType=Window}}"
@@ -996,7 +1000,7 @@
                     </Style>
                 </Border.Style>
                 <StackPanel HorizontalAlignment="Center">
-                    <TextBlock Text="暂无应用数据"
+                    <TextBlock Text="{loc:Tr Process.Empty.NoData}"
                                FontSize="18" FontWeight="Normal"
                                HorizontalAlignment="Center"/>
                     <TextBlock Text="{Binding StatusText}"
@@ -1026,10 +1030,10 @@
                     </Style>
                 </Border.Style>
                 <StackPanel HorizontalAlignment="Center" MaxWidth="340">
-                    <TextBlock Text="未找到匹配的应用"
+                    <TextBlock Text="{loc:Tr Process.Empty.NoMatch}"
                                FontSize="18" FontWeight="Normal"
                                HorizontalAlignment="Center"/>
-                    <TextBlock Text="请尝试更换关键词,或点击清除按钮重置搜索。"
+                    <TextBlock Text="{loc:Tr Process.Empty.NoMatchHint}"
                                Foreground="{DynamicResource MutedForegroundBrush}"
                                Margin="0,10,0,0"
                                TextWrapping="Wrap" TextAlignment="Center"/>
@@ -1056,19 +1060,19 @@
                                 Command="{Binding CloseProcessDetailCommand}"
                                 Width="24" Height="24" Padding="0" Cursor="Hand"
                                 Style="{StaticResource ShellButtonStyle}"
-                                AutomationProperties.Name="关闭应用详情" ToolTip="关闭应用详情">
+                                AutomationProperties.Name="{loc:Tr Process.Detail.Close}" ToolTip="{loc:Tr Process.Detail.Close}">
                             <controls:VectorIcon Data="{StaticResource IconCloseGeometry}" Width="12" Height="12"/>
                         </Button>
-                        <TextBlock Text="应用详情（进程 I/O）" FontSize="14" FontWeight="Normal" VerticalAlignment="Center"/>
+                        <TextBlock Text="{loc:Tr Process.Detail.Title}" FontSize="14" FontWeight="Normal" VerticalAlignment="Center"/>
                     </DockPanel>
                 </Border>
             <ScrollViewer VerticalScrollBarVisibility="Hidden" HorizontalScrollBarVisibility="Disabled">
                 <StackPanel Margin="16">
                     <!-- 1. 应用标题 + 活跃状态 -->
                     <StackPanel Margin="0,0,0,16">
-                        <TextBlock Text="{Binding ElementName=ProcessList, Path=SelectedItem.ProcessName, Mode=OneWay, TargetNullValue=请选择应用}"
+                        <TextBlock Text="{Binding ElementName=ProcessList, Path=SelectedItem.ProcessName, Mode=OneWay, TargetNullValue={loc:Tr Process.Detail.SelectApp}}"
                                    FontSize="18" FontWeight="Normal"/>
-                        <TextBlock Text="{Binding ElementName=ProcessList, Path=SelectedItem.ActivityStatusText, Mode=OneWay, TargetNullValue=选择应用查看详情}"
+                        <TextBlock Text="{Binding ElementName=ProcessList, Path=SelectedItem.ActivityStatusText, Mode=OneWay, TargetNullValue={loc:Tr Process.Detail.SelectAppHint}}"
                                    FontSize="12"
                                    Foreground="{DynamicResource HintForegroundBrush}"
                                    Margin="0,4,0,0"/>
@@ -1076,7 +1080,7 @@
 
                     <!-- 2. 程序路径(短路径 + 复制按钮 + 完整路径 ToolTip) P1-6/P1-5 -->
                     <StackPanel Margin="0,0,0,16">
-                        <TextBlock Text="程序路径" Style="{StaticResource MetricLabelStyle}" Margin="0,0,0,6"/>
+                        <TextBlock Text="{loc:Tr Process.Detail.Path}" Style="{StaticResource MetricLabelStyle}" Margin="0,0,0,6"/>
                         <Grid>
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*"/>
@@ -1087,7 +1091,7 @@
                                        TextTrimming="CharacterEllipsis"
                                        TextWrapping="NoWrap"
                                        VerticalAlignment="Center"/>
-                            <Button Grid.Column="1" Content="复制" Padding="8,2" Margin="8,0,0,0"
+                            <Button Grid.Column="1" Content="{loc:Tr Process.Detail.Copy}" Padding="8,2" Margin="8,0,0,0"
                                     Command="{Binding ElementName=ProcessList, Path=SelectedItem.CopyExecutablePathCommand}"/>
                         </Grid>
                         <TextBlock Text="{Binding ElementName=ProcessList, Path=SelectedItem.LocationSummaryText, Mode=OneWay, TargetNullValue=''}"
@@ -1100,7 +1104,7 @@
                     <!-- 3. 总速度摘要(P1-2):大字总速度 + 写入/读取双列 -->
                     <Border Padding="14" CornerRadius="8" Background="{DynamicResource WindowBackgroundBrush}" BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="1" Margin="0,0,0,16">
                         <StackPanel>
-                            <TextBlock Text="当前总速度（进程 I/O）" Style="{StaticResource MetricLabelStyle}"/>
+                            <TextBlock Text="{loc:Tr Process.Detail.CurrentTotalSpeed}" Style="{StaticResource MetricLabelStyle}"/>
                             <!-- WP7-R2(T7/G12):抽屉主数值统一 Metric 档(24 Normal,字重与全站一致) -->
                             <TextBlock Text="{Binding ElementName=ProcessList, Path=SelectedItem.TotalSpeedText, TargetNullValue=0 B/s}"
                                        Style="{StaticResource MetricHeroStyle}" Margin="0,6,0,10"/>
@@ -1110,13 +1114,13 @@
                                     <ColumnDefinition Width="*"/>
                                 </Grid.ColumnDefinitions>
                                 <StackPanel>
-                                    <TextBlock Text="写入" Style="{StaticResource MetricLabelStyle}"/>
+                                    <TextBlock Text="{loc:Tr Common.Write}" Style="{StaticResource MetricLabelStyle}"/>
                                     <TextBlock Text="{Binding ElementName=ProcessList, Path=SelectedItem.WriteSpeedText, TargetNullValue=0 B/s}"
                                                FontFamily="Consolas"
                                                Foreground="{DynamicResource WriteMetricBrush}"/>
                                 </StackPanel>
                                 <StackPanel Grid.Column="1">
-                                    <TextBlock Text="读取" Style="{StaticResource MetricLabelStyle}"/>
+                                    <TextBlock Text="{loc:Tr Common.Read}" Style="{StaticResource MetricLabelStyle}"/>
                                     <TextBlock Text="{Binding ElementName=ProcessList, Path=SelectedItem.ReadSpeedText, TargetNullValue=0 B/s}"
                                                FontFamily="Consolas"
                                                Foreground="{DynamicResource ReadMetricBrush}"/>
@@ -1133,12 +1137,12 @@
                                     <ColumnDefinition Width="*"/>
                                     <ColumnDefinition Width="Auto"/>
                                 </Grid.ColumnDefinitions>
-                                <TextBlock Text="最近 60 秒（进程 I/O）" Style="{StaticResource MetricLabelStyle}"/>
+                                <TextBlock Text="{loc:Tr Process.Detail.TrendTitle}" Style="{StaticResource MetricLabelStyle}"/>
                                 <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
                                     <Ellipse Width="6" Height="6" Fill="{DynamicResource WriteMetricBrush}" Margin="0,0,4,0"/>
-                                    <TextBlock Text="写入" FontSize="11" Margin="0,0,10,0"/>
+                                    <TextBlock Text="{loc:Tr Common.Write}" FontSize="11" Margin="0,0,10,0"/>
                                     <Ellipse Width="6" Height="6" Fill="{DynamicResource ReadMetricBrush}" Margin="0,0,4,0"/>
-                                    <TextBlock Text="读取" FontSize="11"/>
+                                    <TextBlock Text="{loc:Tr Common.Read}" FontSize="11"/>
                                 </StackPanel>
                             </Grid>
                             <controls:MiniLineChart Height="170"
@@ -1157,21 +1161,21 @@
                     <Border Padding="14" CornerRadius="8" Background="{DynamicResource WindowBackgroundBrush}" BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="1" Margin="0,0,0,16">
                         <StackPanel>
                             <StackPanel Margin="0,0,0,10">
-                                <TextBlock Text="累计数据" Style="{StaticResource MetricLabelStyle}" Margin="0,0,0,6"/>
+                                <TextBlock Text="{loc:Tr Process.Detail.Accumulated}" Style="{StaticResource MetricLabelStyle}" Margin="0,0,0,6"/>
                                 <!-- WP7-R2(T15):改共享 Pill 单选,选中周期高亮(原按钮无选中态) -->
                                 <StackPanel Orientation="Horizontal">
-                                    <RadioButton Content="本次" GroupName="AccumulationPeriod" Padding="10,4"
+                                    <RadioButton Content="{loc:Tr Process.Detail.Period.SinceStart}" GroupName="AccumulationPeriod" Padding="10,4"
                                                  Style="{StaticResource SegmentPillStyle}"
-                                                 IsChecked="{Binding SelectedAccumulationPeriod, Converter={StaticResource StringEqualsToBoolConverter}, ConverterParameter=本次, Mode=TwoWay}"
-                                                 Command="{Binding SetAccumulationPeriodCommand}" CommandParameter="本次"/>
-                                    <RadioButton Content="1小时" GroupName="AccumulationPeriod" Padding="10,4" Margin="8,0,0,0"
+                                                 IsChecked="{Binding SelectedAccumulationPeriod, Converter={StaticResource StringEqualsToBoolConverter}, ConverterParameter=SinceStart, Mode=TwoWay}"
+                                                 Command="{Binding SetAccumulationPeriodCommand}" CommandParameter="SinceStart"/>
+                                    <RadioButton Content="{loc:Tr Process.Detail.Period.LastHour}" GroupName="AccumulationPeriod" Padding="10,4" Margin="8,0,0,0"
                                                  Style="{StaticResource SegmentPillStyle}"
-                                                 IsChecked="{Binding SelectedAccumulationPeriod, Converter={StaticResource StringEqualsToBoolConverter}, ConverterParameter=1小时, Mode=TwoWay}"
-                                                 Command="{Binding SetAccumulationPeriodCommand}" CommandParameter="1小时"/>
-                                    <RadioButton Content="今天" GroupName="AccumulationPeriod" Padding="10,4" Margin="8,0,0,0"
+                                                 IsChecked="{Binding SelectedAccumulationPeriod, Converter={StaticResource StringEqualsToBoolConverter}, ConverterParameter=LastHour, Mode=TwoWay}"
+                                                 Command="{Binding SetAccumulationPeriodCommand}" CommandParameter="LastHour"/>
+                                    <RadioButton Content="{loc:Tr Process.Detail.Period.Today}" GroupName="AccumulationPeriod" Padding="10,4" Margin="8,0,0,0"
                                                  Style="{StaticResource SegmentPillStyle}"
-                                                 IsChecked="{Binding SelectedAccumulationPeriod, Converter={StaticResource StringEqualsToBoolConverter}, ConverterParameter=今天, Mode=TwoWay}"
-                                                 Command="{Binding SetAccumulationPeriodCommand}" CommandParameter="今天"/>
+                                                 IsChecked="{Binding SelectedAccumulationPeriod, Converter={StaticResource StringEqualsToBoolConverter}, ConverterParameter=Today, Mode=TwoWay}"
+                                                 Command="{Binding SetAccumulationPeriodCommand}" CommandParameter="Today"/>
                                 </StackPanel>
                             </StackPanel>
                             <!-- 本次 -->
@@ -1180,7 +1184,7 @@
                                     <Style TargetType="Grid">
                                         <Setter Property="Visibility" Value="Collapsed"/>
                                         <Style.Triggers>
-                                            <DataTrigger Binding="{Binding SelectedAccumulationPeriod}" Value="本次">
+                                            <DataTrigger Binding="{Binding SelectedAccumulationPeriod}" Value="SinceStart">
                                                 <Setter Property="Visibility" Value="Visible"/>
                                             </DataTrigger>
                                         </Style.Triggers>
@@ -1191,13 +1195,13 @@
                                     <ColumnDefinition Width="*"/>
                                 </Grid.ColumnDefinitions>
                                 <StackPanel>
-                                    <TextBlock Text="写入" Style="{StaticResource MetricLabelStyle}"/>
+                                    <TextBlock Text="{loc:Tr Common.Write}" Style="{StaticResource MetricLabelStyle}"/>
                                     <TextBlock Text="{Binding ElementName=ProcessList, Path=SelectedItem.SinceStartWriteBytes, Converter={StaticResource BytesCompactConverter}}"
                                                ToolTip="{Binding ElementName=ProcessList, Path=SelectedItem.SinceStartWriteBytes, StringFormat=N0}"
                                                FontFamily="Consolas" Foreground="{DynamicResource WriteMetricBrush}"/>
                                 </StackPanel>
                                 <StackPanel Grid.Column="1">
-                                    <TextBlock Text="读取" Style="{StaticResource MetricLabelStyle}"/>
+                                    <TextBlock Text="{loc:Tr Common.Read}" Style="{StaticResource MetricLabelStyle}"/>
                                     <TextBlock Text="{Binding ElementName=ProcessList, Path=SelectedItem.SinceStartReadBytes, Converter={StaticResource BytesCompactConverter}}"
                                                ToolTip="{Binding ElementName=ProcessList, Path=SelectedItem.SinceStartReadBytes, StringFormat=N0}"
                                                FontFamily="Consolas" Foreground="{DynamicResource ReadMetricBrush}"/>
@@ -1209,7 +1213,7 @@
                                     <Style TargetType="Grid">
                                         <Setter Property="Visibility" Value="Collapsed"/>
                                         <Style.Triggers>
-                                            <DataTrigger Binding="{Binding SelectedAccumulationPeriod}" Value="1小时">
+                                            <DataTrigger Binding="{Binding SelectedAccumulationPeriod}" Value="LastHour">
                                                 <Setter Property="Visibility" Value="Visible"/>
                                             </DataTrigger>
                                         </Style.Triggers>
@@ -1220,13 +1224,13 @@
                                     <ColumnDefinition Width="*"/>
                                 </Grid.ColumnDefinitions>
                                 <StackPanel>
-                                    <TextBlock Text="写入" Style="{StaticResource MetricLabelStyle}"/>
+                                    <TextBlock Text="{loc:Tr Common.Write}" Style="{StaticResource MetricLabelStyle}"/>
                                     <TextBlock Text="{Binding ElementName=ProcessList, Path=SelectedItem.LastHourWriteBytes, Converter={StaticResource BytesCompactConverter}}"
                                                ToolTip="{Binding ElementName=ProcessList, Path=SelectedItem.LastHourWriteBytes, StringFormat=N0}"
                                                FontFamily="Consolas" Foreground="{DynamicResource WriteMetricBrush}"/>
                                 </StackPanel>
                                 <StackPanel Grid.Column="1">
-                                    <TextBlock Text="读取" Style="{StaticResource MetricLabelStyle}"/>
+                                    <TextBlock Text="{loc:Tr Common.Read}" Style="{StaticResource MetricLabelStyle}"/>
                                     <TextBlock Text="{Binding ElementName=ProcessList, Path=SelectedItem.LastHourReadBytes, Converter={StaticResource BytesCompactConverter}}"
                                                ToolTip="{Binding ElementName=ProcessList, Path=SelectedItem.LastHourReadBytes, StringFormat=N0}"
                                                FontFamily="Consolas" Foreground="{DynamicResource ReadMetricBrush}"/>
@@ -1238,7 +1242,7 @@
                                     <Style TargetType="Grid">
                                         <Setter Property="Visibility" Value="Collapsed"/>
                                         <Style.Triggers>
-                                            <DataTrigger Binding="{Binding SelectedAccumulationPeriod}" Value="今天">
+                                            <DataTrigger Binding="{Binding SelectedAccumulationPeriod}" Value="Today">
                                                 <Setter Property="Visibility" Value="Visible"/>
                                             </DataTrigger>
                                         </Style.Triggers>
@@ -1249,13 +1253,13 @@
                                     <ColumnDefinition Width="*"/>
                                 </Grid.ColumnDefinitions>
                                 <StackPanel>
-                                    <TextBlock Text="写入" Style="{StaticResource MetricLabelStyle}"/>
+                                    <TextBlock Text="{loc:Tr Common.Write}" Style="{StaticResource MetricLabelStyle}"/>
                                     <TextBlock Text="{Binding ElementName=ProcessList, Path=SelectedItem.TodayWriteBytes, Converter={StaticResource BytesCompactConverter}}"
                                                ToolTip="{Binding ElementName=ProcessList, Path=SelectedItem.TodayWriteBytes, StringFormat=N0}"
                                                FontFamily="Consolas" Foreground="{DynamicResource WriteMetricBrush}"/>
                                 </StackPanel>
                                 <StackPanel Grid.Column="1">
-                                    <TextBlock Text="读取" Style="{StaticResource MetricLabelStyle}"/>
+                                    <TextBlock Text="{loc:Tr Common.Read}" Style="{StaticResource MetricLabelStyle}"/>
                                     <TextBlock Text="{Binding ElementName=ProcessList, Path=SelectedItem.TodayReadBytes, Converter={StaticResource BytesCompactConverter}}"
                                                ToolTip="{Binding ElementName=ProcessList, Path=SelectedItem.TodayReadBytes, StringFormat=N0}"
                                                FontFamily="Consolas" Foreground="{DynamicResource ReadMetricBrush}"/>
@@ -1266,22 +1270,22 @@
 
                     <!-- 6. 进程实例 + 实际读写文件已移入"应用详情"弹窗(需求4)。
                          双击应用行或右键"查看应用详情"打开,含进程实例/文件两页签。 -->
-                    <TextBlock Text="进程实例与实际读写文件已移至“应用详情”弹窗（双击应用行打开）。"
+                    <TextBlock Text="{loc:Tr Process.Detail.MovedHint}"
                                FontSize="11"
                                Foreground="{DynamicResource HintForegroundBrush}"
                                TextWrapping="Wrap"
                                Margin="0,0,0,16"/>
 
                     <!-- 8. 提示 + 操作按钮 -->
-                    <TextBlock Text="当前只能确认该应用整体 I/O 较高，不能精确证明它正在写入某个指定磁盘。"
+                    <TextBlock Text="{loc:Tr Process.Detail.LowConfidenceHint}"
                                TextWrapping="Wrap"
                                Foreground="{DynamicResource HintForegroundBrush}"
                                FontSize="11"
                                Margin="0,0,0,12"/>
-                    <Button Content="打开程序位置"
+                    <Button Content="{loc:Tr Process.Detail.OpenLocation}"
                             Command="{Binding ElementName=ProcessList, Path=SelectedItem.OpenLocationCommand}"
                             Margin="0,0,0,8"/>
-                    <Button Content="为此应用设置预警规则"
+                    <Button Content="{loc:Tr Process.Menu.ConfigureRule}"
                             Command="{Binding ElementName=ProcessList, Path=SelectedItem.ConfigureApplicationRuleCommand}"/>
                 </StackPanel>
             </ScrollViewer>

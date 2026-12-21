@@ -1,3 +1,5 @@
+using DiskIoStats.Localization;
+
 namespace DiskIoStats.Support;
 
 internal static class UpdateBalloonText
@@ -5,7 +7,7 @@ internal static class UpdateBalloonText
     public static string Format(string currentVersion, LatestManifest remote)
     {
         var notes = FirstLine(remote.Notes);
-        var core = $"当前 v{TrimV(currentVersion)} → 最新 v{TrimV(remote.Version)}";
+        var core = L.Format("Support.Update.BalloonCore", TrimV(currentVersion), TrimV(remote.Version));
         return string.IsNullOrWhiteSpace(notes) ? core : $"{core} · {notes}";
     }
 

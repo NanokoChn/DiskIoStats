@@ -1,6 +1,7 @@
 using System.IO;
 using System.Text;
 using DiskIoStats.Helpers;
+using DiskIoStats.Localization;
 
 namespace DiskIoStats.Export;
 
@@ -46,10 +47,10 @@ public static class HistoryCsvWriter
         // 常见 I/O 错误给出可操作提示,其余给出通用失败提示。
         return ex switch
         {
-            UnauthorizedAccessException => "导出失败:目标目录无写入权限,请选择其他位置",
-            DirectoryNotFoundException => "导出失败:目标目录不存在,请检查路径",
-            IOException => "导出失败:文件被占用或磁盘不可写,请关闭占用程序后重试",
-            _ => "导出失败,请查看错误日志了解详情"
+            UnauthorizedAccessException => L.Get("History.CsvError.NoPermission"),
+            DirectoryNotFoundException => L.Get("History.CsvError.DirectoryMissing"),
+            IOException => L.Get("History.CsvError.FileInUse"),
+            _ => L.Get("History.CsvError.Generic")
         };
     }
 

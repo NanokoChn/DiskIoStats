@@ -1,4 +1,5 @@
 ﻿using System.Collections.ObjectModel;
+using System.Globalization;
 using System.IO;
 using System.Windows;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -7,6 +8,7 @@ using DiskIoStats.Anomaly;
 using DiskIoStats.Export;
 using DiskIoStats.Helpers;
 using DiskIoStats.History;
+using DiskIoStats.Localization;
 using Microsoft.Win32;
 
 namespace DiskIoStats.ViewModels;
@@ -60,7 +62,7 @@ public partial class HistoryViewModel
     private string _replayTimeText = DateTime.Now.ToString("yyyy-MM-dd HH:mm");
 
     [ObservableProperty]
-    private string _replayStatusText = "选择日期并拖动时间轴查看该分钟快照";
+    private string _replayStatusText = L.Get("History.Replay.InitialStatus");
 
     [ObservableProperty]
     private bool _isQueryingReplay;
@@ -178,7 +180,7 @@ public partial class HistoryViewModel
         ReplayTimeText = minute.ToString("yyyy-MM-dd HH:mm");
         var myVersion = ++_replayQueryVersion;
         IsQueryingReplay = true;
-        ReplayStatusText = "正在查询该分钟快照…";
+        ReplayStatusText = L.Get("History.Replay.Querying");
 
         _ = Task.Run(() =>
         {
@@ -248,7 +250,7 @@ public partial class HistoryViewModel
                             EndedAt = ev.EndedAt,
                             TimeText = ev.EndedAt is { } ended
                                 ? $"{ev.StartedAt:HH:mm}–{ended:HH:mm}"
-                                : $"{ev.StartedAt:HH:mm} 起",
+                                : L.Format("History.Replay.AnchorOngoing", ev.StartedAt.ToString("HH:mm", CultureInfo.InvariantCulture)),
                             Summary = ev.RuleSummary,
                             StatusText = ev.Status.ToString(),
                             IsDimmed = dimmed
@@ -286,7 +288,7 @@ public partial class HistoryViewModel
                         return;
                     }
 
-                    ReplayStatusText = "查询失败，请稍后重试";
+                    ReplayStatusText = L.Get("History.Replay.QueryFailed");
                     IsQueryingReplay = false;
                 });
             }
@@ -323,10 +325,33 @@ public partial class HistoryViewModel
 
     private void ApplyReplayStatus(int appCount)
     {
-        ReplayStatusText = ReplayDisks.Count == 0 && ReplayLegacyDisks.Count == 0 && appCount == 0
-            ? "该分钟没有明细（空库或尚未落盘）"
-            : $"物理盘 {ReplayDisks.Count} 块 · 旧卷参考 {ReplayLegacyDisks.Count} 条 · 应用 {appCount} 个";
+        if (ReplayDisks.Count == 0 && ReplayLegacyDisks.Count == 0 && appCount == 0)
+        {
+            ReplayStatusText = L.Get("History.Replay.Empty");
+            return;
+        }
+        var disks = L.Plural(
+            "History.Replay.Summary.Disks.Singular",
+            "History.Replay.Summary.Disks.Plural",
+            ReplayDisks.Count,
+            ReplayDisks.Count);
+        var legacy = L.Plural(
+            "History.Replay.Summary.Legacy.Singular",
+            "History.Replay.Summary.Legacy.Plural",
+            ReplayLegacyDisks.Count,
+            ReplayLegacyDisks.Count);
+        var apps = L.Plural(
+            "History.Replay.Summary.Apps.Singular",
+            "History.Replay.Summary.Apps.Plural",
+            appCount,
+            appCount);
+        ReplayStatusText = string.Join(" · ", disks, legacy, apps);
     }
+
+    internal string BuildHistoryJsonExportFileName() =>
+        L.Format(
+            "History.Export.HistoryJson.FileName",
+            ReplayDate.ToString("yyyyMMdd", CultureInfo.InvariantCulture));
 
     [RelayCommand]
     public void ExportHistoryJson()
@@ -335,8 +360,8 @@ public partial class HistoryViewModel
         var to = from.AddDays(1).AddTicks(-1);
         var dlg = new SaveFileDialog
         {
-            Filter = "JSON 文件 (*.json)|*.json",
-            FileName = $"历史_{from:yyyyMMdd}.json"
+            Filter = L.Get("History.Export.JsonDialogFilter"),
+            FileName = BuildHistoryJsonExportFileName()
         };
         if (dlg.ShowDialog() != true)
         {
@@ -344,7 +369,7 @@ public partial class HistoryViewModel
         }
 
         var path = dlg.FileName;
-        ReplayExportStatusText = "正在导出 JSON…";
+        ReplayExportStatusText = L.Get("History.Export.Json.InProgress");
         _ = Task.Run(() =>
         {
             try
@@ -353,12 +378,12 @@ public partial class HistoryViewModel
                 var events = _store.QueryAnomalyEvents(from, to);
                 using var stream = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.Read);
                 JsonHistoryExporter.Write(stream, from, to, daily, events);
-                _dispatch(() => ReplayExportStatusText = $"已导出到 {Path.GetFileName(path)}");
+                _dispatch(() => ReplayExportStatusText = L.Format("History.Export.ExportedTo", Path.GetFileName(path)));
             }
             catch (Exception ex)
             {
                 ErrorLogger.Log(ex, "HistoryViewModel.ExportHistoryJson");
-                _dispatch(() => ReplayExportStatusText = "导出失败，请查看错误日志");
+                _dispatch(() => ReplayExportStatusText = L.Get("History.Export.Failed"));
             }
         });
     }

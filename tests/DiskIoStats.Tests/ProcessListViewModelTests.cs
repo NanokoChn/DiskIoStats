@@ -1,3 +1,4 @@
+using DiskIoStats.Config;
 using DiskIoStats.Models;
 using DiskIoStats.ViewModels;
 
@@ -269,17 +270,17 @@ public sealed class ProcessListViewModelTests
         });
 
         Assert.AreEqual(2, viewModel.Processes.Count);
-        Assert.IsTrue(viewModel.AvailableDrives.Contains("C:"));
-        Assert.IsTrue(viewModel.AvailableDrives.Contains("D:"));
+        Assert.IsTrue(viewModel.AvailableDrives.Any(o => o.Key == "C:"));
+        Assert.IsTrue(viewModel.AvailableDrives.Any(o => o.Key == "D:"));
 
         viewModel.FilterDrive = "C:";
         Assert.AreEqual("C:", viewModel.FilterDrive);
         Assert.AreEqual(1, viewModel.FilteredProcesses.Count);
 
-        viewModel.FilterDrive = "全部";
+        viewModel.FilterDrive = ProcessFilterKeys.All;
 
-        Assert.AreEqual("全部", viewModel.FilterDrive);
-        Assert.IsTrue(viewModel.AvailableDrives.Contains("全部"));
+        Assert.AreEqual(ProcessFilterKeys.All, viewModel.FilterDrive);
+        Assert.IsTrue(viewModel.AvailableDrives.Any(o => o.Key == ProcessFilterKeys.All));
         Assert.AreEqual(2, viewModel.FilteredProcesses.Count);
     }
 
@@ -369,7 +370,7 @@ public sealed class ProcessListViewModelTests
     public void AllMode_ExitedApp_StaysInList()
     {
         var viewModel = new ProcessListViewModel();
-        viewModel.FilterActivity = "全部应用";
+        viewModel.FilterActivity = ProcessFilterKeys.All;
         var now = new DateTime(2026, 7, 4, 12, 0, 0);
 
         // appA 出现
@@ -395,7 +396,7 @@ public sealed class ProcessListViewModelTests
     public void ActiveMode_ExitedApp_RemovedAfterRetention()
     {
         var viewModel = new ProcessListViewModel();
-        viewModel.FilterActivity = "仅活跃";
+        viewModel.FilterActivity = ProcessFilterKeys.Active;
         var now = new DateTime(2026, 7, 4, 12, 0, 0);
 
         // appA 出现

@@ -1,5 +1,6 @@
 using DiskIoStats.Anomaly;
 using DiskIoStats.History;
+using DiskIoStats.Localization;
 
 namespace DiskIoStats.ViewModels;
 
@@ -13,16 +14,18 @@ public sealed class SmartAlertItemViewModel
     {
         Id = record.Id;
         PhysicalSerial = record.PhysicalSerial;
-        Model = string.IsNullOrWhiteSpace(record.Model) ? "未知型号" : record.Model;
+        Model = string.IsNullOrWhiteSpace(record.Model) ? L.Get("History.Smart.Disk.UnknownModel") : record.Model;
         WearPercentText = $"{record.WearPercent}%";
         Severity = record.Severity;
-        SeverityText = record.Severity >= (int)AnomalySeverity.Critical ? "高危" : "警告";
+        SeverityText = record.Severity >= (int)AnomalySeverity.Critical
+            ? L.Get("History.Smart.Alert.Severity.Critical")
+            : L.Get("History.Smart.Alert.Severity.Warning");
         Status = record.Status;
         StatusText = record.Status switch
         {
-            SmartAlertStatus.Active => "活跃",
-            SmartAlertStatus.Recovered => "已恢复",
-            SmartAlertStatus.Suppressed => "已忽略",
+            SmartAlertStatus.Active => L.Get("History.Smart.AlertStatus.Active"),
+            SmartAlertStatus.Recovered => L.Get("History.Smart.AlertStatus.Recovered"),
+            SmartAlertStatus.Suppressed => L.Get("History.Smart.AlertStatus.Suppressed"),
             _ => record.Status.ToString()
         };
         DetectedAtText = record.DetectedAt.ToString("yyyy-MM-dd HH:mm");

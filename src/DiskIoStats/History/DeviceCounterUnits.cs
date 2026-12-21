@@ -56,7 +56,7 @@ internal sealed record DeviceCounterUnit(int StoredBytesPerCount, long? RealByte
 /// </summary>
 internal static class DeviceCounterUnits
 {
-    /// <summary>SATA 历史记录按每个原始计数 512 字节编码。</summary>
+    /// <summary>SATA 采集侧编码:原始计数 × BytesPerSector(本机各盘均为 512)。</summary>
     private const int SataStoredBytesPerCount = 512;
 
     /// <summary>NVMe DataUnits:spec 固定每单位 1000 个 512 B 扇区,采集侧已按此换算。</summary>
@@ -65,14 +65,15 @@ internal static class DeviceCounterUnits
     /// <summary>实测过步长的型号 → 每 1 个原始计数的真实字节(读写共用同一标度)。</summary>
     private static readonly Dictionary<string, long> MeasuredModels = new(StringComparer.OrdinalIgnoreCase)
     {
-        // 受控读写测得属性 241 与 242 每增加一个计数，对应约 32 MiB。
+        // 本机 E:。写:2026-09-21 受控写入两次各 1 GiB(合计 2 GiB,逐 MiB fsync)→ Δ241=66;
+        // 读:同期未缓冲读 1 GiB → Δ242=38。见 docs/etw/GateA实验报告/IoReconciliation_2026-09-21.md。
         ["LITEON CV1-8B256-HP"] = 33_554_432,
     };
 
     /// <summary>读侧量纲。NVMe 恒可信;SATA 按型号查实测表;其余一律未标定。</summary>
     internal static DeviceCounterUnit ForRead(SmartSnapshotRecord? snapshot) => Resolve(snapshot);
 
-    /// <summary>已登记型号的写计数采用与读计数相同的步长。</summary>
+    /// <summary>写侧量纲。本机型号读写同标度,分开留口以便按属性各自登记。</summary>
     internal static DeviceCounterUnit ForWrite(SmartSnapshotRecord? snapshot) => Resolve(snapshot);
 
     private static DeviceCounterUnit Resolve(SmartSnapshotRecord? snapshot)

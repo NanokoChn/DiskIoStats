@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.Globalization;
 using System.IO;
 using System.Text;
 using System.Windows;
@@ -8,6 +9,7 @@ using CommunityToolkit.Mvvm.Input;
 using DiskIoStats.Anomaly;
 using DiskIoStats.Helpers;
 using DiskIoStats.History;
+using DiskIoStats.Localization;
 using Microsoft.Win32;
 
 namespace DiskIoStats.ViewModels;
@@ -36,7 +38,9 @@ public sealed class DailySummaryRow
         TotalWrite = s.TotalWrite;
         TotalReadText = FormatHelper.FormatBytes(s.TotalRead);
         TotalWriteText = FormatHelper.FormatBytes(s.TotalWrite);
-        AnomalyCountText = s.AnomalyCount > 0 ? $"{s.AnomalyCount} 次" : "-";
+        AnomalyCountText = s.AnomalyCount > 0
+            ? L.Plural("History.Report.AnomalyCount.Singular", "History.Report.AnomalyCount.Plural", s.AnomalyCount, s.AnomalyCount)
+            : "-";
         PeakHourText = s.PeakHour.HasValue ? $"{s.PeakHour.Value:00}:00" : "-";
         PeakReadSpeedText = FormatHelper.FormatBytesPerSecond(s.PeakReadBps);
         PeakWriteSpeedText = FormatHelper.FormatBytesPerSecond(s.PeakWriteBps);
@@ -166,9 +170,11 @@ public sealed class WeeklySummaryRow
         TotalReadText = FormatHelper.FormatBytes(totalRead);
         TotalWriteText = FormatHelper.FormatBytes(totalWrite);
         TotalText = FormatHelper.FormatBytes(total);
-        AnomalyCountText = anomalyCount > 0 ? $"{anomalyCount} 次" : "—";
-        CoveredDaysText = $"{daily.Count} 天";
-        TopAppText = "见应用参考";
+        AnomalyCountText = anomalyCount > 0
+            ? L.Plural("History.Report.AnomalyCount.Singular", "History.Report.AnomalyCount.Plural", anomalyCount, anomalyCount)
+            : "—";
+        CoveredDaysText = L.Plural("History.Report.Days.Singular", "History.Report.Days.Plural", daily.Count, daily.Count);
+        TopAppText = L.Get("History.Report.TopAppReference");
         PrevTotalText = prevTotalText;
 
         var peak = daily.OrderByDescending(d => d.ReadBytes + d.WriteBytes).FirstOrDefault();
@@ -226,8 +232,17 @@ public sealed class HeatCell
         Ratio = ratio;
         HasData = hasData;
         DetailText = hasData
-            ? $"{dayText} {hour:00}:00 · 读 {FormatHelper.FormatBytes(readBytes)} · 写 {FormatHelper.FormatBytes(writeBytes)} · 合计 {FormatHelper.FormatBytes(totalBytes)}"
-            : $"{dayText} {hour:00}:00 · 未采样";
+            ? L.Format(
+                "History.Heatmap.Cell.Detail",
+                dayText,
+                hour.ToString("00", CultureInfo.InvariantCulture),
+                FormatHelper.FormatBytes(readBytes),
+                FormatHelper.FormatBytes(writeBytes),
+                FormatHelper.FormatBytes(totalBytes))
+            : L.Format(
+                "History.Heatmap.Cell.NoSample",
+                dayText,
+                hour.ToString("00", CultureInfo.InvariantCulture));
         Tooltip = DetailText;
     }
 }
@@ -270,8 +285,8 @@ public sealed class DiskHeatCell
         Ratio = ratio;
         HasData = hasData;
         DetailText = hasData
-            ? $"{dayText} · {diskId} · 合计 {FormatHelper.FormatBytes(totalBytes)}"
-            : $"{dayText} · {diskId} · 无此范围数据";
+            ? L.Format("History.Heatmap.DiskCell.Detail", dayText, diskId, FormatHelper.FormatBytes(totalBytes))
+            : L.Format("History.Heatmap.NoRangeData", dayText, diskId);
         Tooltip = DetailText;
     }
 }
@@ -314,8 +329,8 @@ public sealed class AppDiskHeatCell
         Ratio = ratio;
         HasData = hasData;
         DetailText = hasData
-            ? $"{appName} · {diskId} · 合计 {FormatHelper.FormatBytes(totalBytes)}"
-            : $"{appName} · {diskId} · 无此范围数据";
+            ? L.Format("History.Heatmap.DiskCell.Detail", appName, diskId, FormatHelper.FormatBytes(totalBytes))
+            : L.Format("History.Heatmap.NoRangeData", appName, diskId);
         Tooltip = DetailText;
     }
 }
@@ -372,11 +387,17 @@ public sealed class AppContributionSegment
 /// </summary>
 public sealed class AppSearchItem
 {
+    /// <summary>稳定逻辑键(哨兵键或真实应用名),选择时回写 ViewModel。</summary>
+    public string Key { get; }
+
+    /// <summary>展示名(哨兵键映射为本地化文案)。</summary>
     public string Name { get; }
+
     public ImageSource? Icon { get; }
 
-    public AppSearchItem(string name, ImageSource? icon)
+    public AppSearchItem(string key, string name, ImageSource? icon)
     {
+        Key = key;
         Name = name;
         Icon = icon;
     }

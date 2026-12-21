@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Text.RegularExpressions;
+using DiskIoStats.Localization;
 using DiskIoStats.Models;
 
 namespace DiskIoStats.Collector;
@@ -40,7 +41,7 @@ public sealed class PerformanceCounterDiskIoCollector : IDiskIoCollector
         if (!PerformanceCounterCategory.Exists(CategoryName))
         {
             throw new InvalidOperationException(
-                "系统未找到 LogicalDisk 性能计数器类别。可能是精简版 Windows 或计数器被禁用,无法采集磁盘 I/O。");
+                L.Get("Status.LogicalDiskCounterMissing"));
         }
 
         var category = new PerformanceCounterCategory(CategoryName);

@@ -130,7 +130,7 @@ public sealed class SmartCollector : IDisposable
                 // 采集 DTO -> IPC DTO 映射:
                 // TotalLba × LogicalSectorSize = TotalBytes(采集侧换算)
                 // NVMe 侧 LogicalSectorSize 承载 spec 固定的 512000(千个 512 字节块),换算可靠。
-                // SATA 侧 241/242 的计数单位由厂商自定义:LITEON CV1-8B256-HP 的受控读写测得
+                // SATA 侧 241/242 的计数单位由厂商自定义:本机 LITEON CV1-8B256-HP 实测
                 // Δ241=16 / 512 MiB、Δ241=64 / 2 GiB、Δ242=64 / 2 GiB(未缓冲读),即单位为 32 MiB,
                 // 按 BytesPerSector=512 换算会低估 65536 倍。因此该字节数只能作为"按 512 字节 LBA
                 // 假设的估计值",对账层必须按盘标定单位后才能把它当增量真值。

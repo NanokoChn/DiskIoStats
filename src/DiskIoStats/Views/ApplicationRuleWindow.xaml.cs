@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Windows;
 using DiskIoStats.Anomaly;
+using DiskIoStats.Localization;
 using DiskIoStats.ViewModels;
 
 namespace DiskIoStats.Views;
@@ -47,11 +48,11 @@ public partial class ApplicationRuleWindow : Window
 
     private void OnSaveClick(object sender, RoutedEventArgs e)
     {
-        if (!TryReadPositiveDouble(WriteLimitTextBox.Text, "写入速度上限", out var writeLimitMbps)
-            || !TryReadPositiveDouble(ReadLimitTextBox.Text, "读取速度上限", out var readLimitMbps)
-            || !TryReadPositiveInt(SustainedMinutesTextBox.Text, "持续时间", out var sustainedMinutes)
-            || !TryReadPositiveDouble(LastHourWriteLimitTextBox.Text, "最近 1 小时写入上限", out var lastHourWriteGb)
-            || !TryReadPositiveDouble(LastHourReadLimitTextBox.Text, "最近 1 小时读取上限", out var lastHourReadGb))
+        if (!TryReadPositiveDouble(WriteLimitTextBox.Text, L.Get("AppRule.Field.WriteLimit"), out var writeLimitMbps)
+            || !TryReadPositiveDouble(ReadLimitTextBox.Text, L.Get("AppRule.Field.ReadLimit"), out var readLimitMbps)
+            || !TryReadPositiveInt(SustainedMinutesTextBox.Text, L.Get("AppRule.Field.SustainedMinutes"), out var sustainedMinutes)
+            || !TryReadPositiveDouble(LastHourWriteLimitTextBox.Text, L.Get("AppRule.Field.LastHourWriteLimit"), out var lastHourWriteGb)
+            || !TryReadPositiveDouble(LastHourReadLimitTextBox.Text, L.Get("AppRule.Field.LastHourReadLimit"), out var lastHourReadGb))
         {
             return;
         }
@@ -91,7 +92,12 @@ public partial class ApplicationRuleWindow : Window
             return true;
         }
 
-        MessageBox.Show(this, $"{label}必须是大于 0 的整数。", "应用预警规则", MessageBoxButton.OK, MessageBoxImage.Warning);
+        MessageBox.Show(
+            this,
+            L.Format("Settings.Error.PositiveInt", label),
+            L.Get("AppRule.Title"),
+            MessageBoxButton.OK,
+            MessageBoxImage.Warning);
         return false;
     }
 
@@ -104,7 +110,12 @@ public partial class ApplicationRuleWindow : Window
             return true;
         }
 
-        MessageBox.Show(this, $"{label}必须是大于 0 的数字。", "应用预警规则", MessageBoxButton.OK, MessageBoxImage.Warning);
+        MessageBox.Show(
+            this,
+            L.Format("Settings.Error.PositiveDouble", label),
+            L.Get("AppRule.Title"),
+            MessageBoxButton.OK,
+            MessageBoxImage.Warning);
         return false;
     }
 

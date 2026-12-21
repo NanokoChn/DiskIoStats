@@ -4,6 +4,7 @@ using DiskIoStats.Anomaly;
 using DiskIoStats.Config;
 using DiskIoStats.Helpers;
 using DiskIoStats.History;
+using DiskIoStats.Localization;
 using DiskIoStats.ViewModels;
 using Microsoft.Data.Sqlite;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
@@ -159,6 +160,36 @@ public class HistoryStoreTests
         });
 
         Assert.AreEqual("历史数据写入失败，请查看错误日志", store.LastWriteWarning);
+    }
+
+    [TestMethod]
+    public void LastWriteWarning_FollowsCurrentLanguage_AfterLanguageSwitch()
+    {
+        try
+        {
+            using var store = new HistoryStore(_tempDir);
+            store.FailMinuteWrites = true;
+
+            // 构造后才切换语言:失败提示必须在触发时读取当前语言,而非缓存构造期文案。
+            L.SetLanguageForTesting(L.EnUs);
+            store.UpsertMinuteStat(new AppMinuteStat
+            {
+                AppName = "app",
+                MinuteStart = new DateTime(2026, 8, 13, 12, 0, 0),
+                ReadBytes = 1,
+                WriteBytes = 1
+            });
+
+            Assert.AreEqual(
+                L.LoadDictionaryForTesting(L.EnUs)["History.WriteFailureWarning"],
+                store.LastWriteWarning,
+                "en-US 下写入失败提示应动态读取英文语言包");
+            Assert.IsFalse(store.LastWriteWarning!.Contains("历史"), "英文提示不应泄漏中文");
+        }
+        finally
+        {
+            L.ResetForTesting();
+        }
     }
 
     [TestMethod]

@@ -1,3 +1,5 @@
+using DiskIoStats.Localization;
+
 namespace DiskIoStats.Helpers;
 
 /// <summary>
@@ -79,16 +81,14 @@ internal sealed class CloseToTrayHintCoordinator
 
         if (!_isTrayAvailable())
         {
-            return TryFallbackHint(HintResult.TrayMissingWindowShown,
-                "托盘图标不可用,窗口已恢复显示。下次可关闭\"关闭即最小化到托盘\"设置。");
+            return TryFallbackHint(HintResult.TrayMissingWindowShown, L.Get("CloseHint.TrayMissing"));
         }
 
         // 托盘可用:尝试气泡
         var balloonOk = _tryShowBalloon();
         if (!balloonOk)
         {
-            return TryFallbackHint(HintResult.BalloonFailedWindowShown,
-                "通知发送失败,窗口已恢复显示。");
+            return TryFallbackHint(HintResult.BalloonFailedWindowShown, L.Get("CloseHint.BalloonFailed"));
         }
 
         // 气泡成功:尝试持久化标记,失败则回滚并返回 NotPersisted(不阻断 UI,后续可重试)

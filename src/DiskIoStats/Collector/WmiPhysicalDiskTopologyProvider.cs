@@ -1,5 +1,6 @@
 using System.Management;
 using DiskIoStats.Helpers;
+using DiskIoStats.Localization;
 
 namespace DiskIoStats.Collector;
 
@@ -41,7 +42,7 @@ internal sealed class WmiPhysicalDiskTopologyProvider : IPhysicalDiskTopologyPro
             if (_snapshot is null)
             {
                 return new PhysicalDiskTopologySnapshot(
-                    Array.Empty<PhysicalDiskDescriptor>(), false, "正在读取物理磁盘清单…");
+                    Array.Empty<PhysicalDiskDescriptor>(), false, L.Get("PhysicalDisk.Topology.Loading"));
             }
             var interval = _lastRefreshFailed ? FailureRetryInterval : RefreshInterval;
             if (DateTime.UtcNow - _lastRefreshAt >= interval)
@@ -86,7 +87,8 @@ internal sealed class WmiPhysicalDiskTopologyProvider : IPhysicalDiskTopologyPro
         {
             ErrorLogger.Log(ex, "WmiPhysicalDiskTopologyProvider.Refresh");
             snapshot = new PhysicalDiskTopologySnapshot(
-                Array.Empty<PhysicalDiskDescriptor>(), false, $"物理磁盘清单不可用:{ex.Message}");
+                Array.Empty<PhysicalDiskDescriptor>(), false,
+                L.Format("PhysicalDisk.Topology.Unavailable", ex.Message));
         }
 
         lock (_gate)
@@ -137,7 +139,7 @@ internal sealed class WmiPhysicalDiskTopologyProvider : IPhysicalDiskTopologyPro
         return new PhysicalDiskTopologySnapshot(
             devices,
             true,
-            partitionError is null ? null : $"分区映射暂不可用:{partitionError}");
+            partitionError is null ? null : L.Format("PhysicalDisk.Topology.PartitionMapUnavailable", partitionError));
     }
 
     private static Dictionary<uint, List<string>> QueryPartitions(out string? error)
@@ -182,7 +184,7 @@ internal sealed class WmiPhysicalDiskTopologyProvider : IPhysicalDiskTopologyPro
         if (hasModel && hasSerial) return $"{model} ({serial})";
         if (hasModel) return model!;
         if (hasSerial) return serial!;
-        return $"物理磁盘 {number}";
+        return L.Format("PhysicalDisk.Title.ByNumber", number);
     }
 
     internal static string? ParseDriveLetter(object? raw)

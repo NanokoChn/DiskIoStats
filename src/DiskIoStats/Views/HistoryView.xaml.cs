@@ -3,6 +3,7 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
+using DiskIoStats.Models;
 using DiskIoStats.ViewModels;
 
 namespace DiskIoStats.Views;
@@ -46,13 +47,13 @@ public partial class HistoryView : UserControl
     private void LoadSelectedTabData()
     {
         if (!IsLoaded || DataContext is not HistoryViewModel vm) return;
-        if (HistoryTabs.SelectedItem is not TabItem { Header: string header }) return;
+        if (HistoryTabs.SelectedItem is not TabItem { Tag: string tag }) return;
 
-        if (header.Contains("回放", StringComparison.OrdinalIgnoreCase))
+        if (string.Equals(tag, HistoryTabKeys.Replay, StringComparison.Ordinal))
         {
             vm.QueryReplay();
         }
-        else if (header.Contains("SMART", StringComparison.OrdinalIgnoreCase))
+        else if (string.Equals(tag, HistoryTabKeys.Smart, StringComparison.Ordinal))
         {
             _ = vm.EnsureSmartDataAsync();
         }
@@ -61,7 +62,7 @@ public partial class HistoryView : UserControl
     private bool _defaultTrendTabSelected;
 
     /// <summary>切到 SMART 佐证 Tab(托盘磨损告警气泡点击入口)。</summary>
-    public void SelectSmartTab() => SelectTabByHeaderContains("SMART");
+    public void SelectSmartTab() => SelectTabByTag(HistoryTabKeys.Smart);
 
     /// <summary>首次进入历史页落在「应用趋势」，回放是附加能力而不是默认落地页。</summary>
     private void SelectDefaultTrendTabOnce()
@@ -71,13 +72,14 @@ public partial class HistoryView : UserControl
             return;
         }
 
-        if (SelectTabByHeaderContains("应用趋势"))
+        if (SelectTabByTag(HistoryTabKeys.Trend))
         {
             _defaultTrendTabSelected = true;
         }
     }
 
-    private bool SelectTabByHeaderContains(string fragment)
+    /// <summary>按 TabItem.Tag 的稳定 ASCII 键选中子页,不依赖 Header 展示文案。</summary>
+    private bool SelectTabByTag(string tag)
     {
         if (HistoryTabs is null)
         {
@@ -86,8 +88,8 @@ public partial class HistoryView : UserControl
 
         foreach (var item in HistoryTabs.Items)
         {
-            if (item is TabItem tab && tab.Header is string header
-                && header.Contains(fragment, StringComparison.OrdinalIgnoreCase))
+            if (item is TabItem tab && tab.Tag is string tabTag
+                && string.Equals(tabTag, tag, StringComparison.Ordinal))
             {
                 HistoryTabs.SelectedItem = tab;
                 return true;
@@ -289,7 +291,7 @@ public partial class HistoryView : UserControl
             // Enter 选择第一个匹配项
             if (AppSearchList.Items.Count > 0 && AppSearchList.Items[0] is AppSearchItem first)
             {
-                vm.SelectApp(first.Name);
+                vm.SelectApp(first.Key);
                 vm.AppSearchText = null;
                 vm.IsAppSearchPopupOpen = false;
             }
@@ -303,7 +305,7 @@ public partial class HistoryView : UserControl
         if (sender is not ListBox lb || lb.SelectedItem is not AppSearchItem item) return;
         if (DataContext is HistoryViewModel vm)
         {
-            vm.SelectApp(item.Name);
+            vm.SelectApp(item.Key);
             vm.AppSearchText = null;
             vm.IsAppSearchPopupOpen = false;
         }

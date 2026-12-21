@@ -36,6 +36,43 @@ public sealed class RoadmapFeatureTests
         StringAssert.Contains(text, "当前写入最高");
     }
 
+    /// <summary>超长进程名时只截断中间的进程名,前缀与尾部速率必须完整保留。</summary>
+    [TestMethod]
+    public void TrayTopWriterText_LongProcessName_KeepsPrefixAndTailSpeed()
+    {
+        var longName = new string('a', 400);
+        var speed = FormatHelper.FormatBytesPerSecond(123456789);
+        var text = TrayTopWriterText.Format(false, longName, 123456789);
+
+        Assert.IsTrue(text.Length <= TrayTopWriterText.MaxLength, $"长度 {text.Length} 不应超过 {TrayTopWriterText.MaxLength}");
+        StringAssert.StartsWith(text, "当前写入最高（进程 I/O）：");
+        StringAssert.EndsWith(text, $"（{speed}）");
+        StringAssert.Contains(text, "…");
+        Assert.IsFalse(text.Contains(longName), "超长进程名必须被中间截断");
+    }
+
+    /// <summary>MaxLength 放宽到 120,低于 NOTIFYICONDATAW.szTip 的 127 字符硬限制。</summary>
+    [TestMethod]
+    public void TrayTopWriterText_MaxLength_StaysBelowShellTooltipHardLimit()
+    {
+        Assert.AreEqual(120, TrayTopWriterText.MaxLength);
+        Assert.IsTrue(TrayTopWriterText.MaxLength < 127);
+    }
+
+    /// <summary>刚好放得下时不截断,完整保留进程名。</summary>
+    [TestMethod]
+    public void TrayTopWriterText_ExactFit_DoesNotTruncate()
+    {
+        const string prefix = "当前写入最高（进程 I/O）：";
+        var tail = $"（{FormatHelper.FormatBytesPerSecond(1)}）";
+        var name = new string('b', TrayTopWriterText.MaxLength - prefix.Length - tail.Length);
+        var text = TrayTopWriterText.Format(false, name, 1);
+
+        Assert.AreEqual(TrayTopWriterText.MaxLength, text.Length);
+        StringAssert.Contains(text, name);
+        Assert.IsFalse(text.Contains("…"));
+    }
+
     [TestMethod]
     public void RankingFocusMode_Unknown_FallsBackToSpeed()
     {

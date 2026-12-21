@@ -1,5 +1,6 @@
 using System.IO;
 using DiskIoStats.Helpers;
+using DiskIoStats.Localization;
 
 namespace DiskIoStats.Support;
 
@@ -33,12 +34,16 @@ internal static class FeedbackComposer
     public const int ErrorLogMaxBytes = 256 * 1024;
     public const int BodyMaxLength = 4000;
 
-    public static readonly IReadOnlyDictionary<string, string> Categories = new Dictionary<string, string>
+    /// <summary>
+    /// 反馈类型：ASCII 键（usability/confusing/bug/suggestion）是提交到服务器的稳定契约，不可本地化；
+    /// 展示名按当前语言解析，故每次读取都重建字典，避免静态初始化时语言尚未确定。
+    /// </summary>
+    public static IReadOnlyDictionary<string, string> Categories => new Dictionary<string, string>
     {
-        ["usability"] = "不好用",
-        ["confusing"] = "看不懂",
-        ["bug"] = "程序出错",
-        ["suggestion"] = "建议"
+        ["usability"] = L.Get("Support.Feedback.Category.Usability"),
+        ["confusing"] = L.Get("Support.Feedback.Category.Confusing"),
+        ["bug"] = L.Get("Support.Feedback.Category.Bug"),
+        ["suggestion"] = L.Get("Support.Feedback.Category.Suggestion")
     };
 
     public static string Redact(string text, string? userProfile, string? userName)
@@ -109,23 +114,23 @@ internal static class FeedbackComposer
     {
         if (string.IsNullOrWhiteSpace(categoryKey) || !Categories.ContainsKey(categoryKey))
         {
-            return "请选择反馈类型";
+            return L.Get("Support.Feedback.Error.NoCategory");
         }
 
         body = (body ?? "").Trim();
         if (body.Length == 0)
         {
-            return "请填写意见内容";
+            return L.Get("Support.Feedback.Error.EmptyBody");
         }
 
         if (body.Length > BodyMaxLength)
         {
-            return $"内容不能超过 {BodyMaxLength} 字";
+            return L.Format("Support.Feedback.Error.BodyTooLong", BodyMaxLength);
         }
 
         if (!IsLikelyEmail(email))
         {
-            return "邮箱格式不正确";
+            return L.Get("Support.Feedback.Error.InvalidEmail");
         }
 
         return null;
@@ -142,7 +147,7 @@ internal static class FeedbackComposer
         {
             if (outcome.Manifest.Build > localBuild)
             {
-                var text = $"发现新版本 {outcome.Manifest.Version}";
+                var text = L.Format("Support.Update.NewVersionFound", outcome.Manifest.Version);
                 if (!string.IsNullOrWhiteSpace(outcome.Manifest.Notes))
                 {
                     var notes = outcome.Manifest.Notes.Trim();
@@ -157,9 +162,11 @@ internal static class FeedbackComposer
                 return text;
             }
 
-            return "已是最新版本";
+            return L.Get("Support.Update.AlreadyLatest");
         }
 
-        return string.IsNullOrWhiteSpace(outcome.StatusText) ? "暂时无法检查更新" : outcome.StatusText;
+        return string.IsNullOrWhiteSpace(outcome.StatusText)
+            ? L.Get("Support.Update.CheckFailed")
+            : outcome.StatusText;
     }
 }

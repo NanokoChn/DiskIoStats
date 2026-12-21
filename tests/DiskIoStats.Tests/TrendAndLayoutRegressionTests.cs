@@ -1,5 +1,7 @@
 using System.Xml.Linq;
 using DiskIoStats.History;
+using DiskIoStats.Localization;
+using DiskIoStats.Models;
 using DiskIoStats.ViewModels;
 
 namespace DiskIoStats.Tests;
@@ -16,8 +18,10 @@ public sealed class TrendAndLayoutRegressionTests
         Assert.IsTrue(start >= 0 && end > start, "应找到排行页标题与工具栏区域");
 
         var section = xaml.Substring(start, end - start);
-        Assert.IsTrue(section.Contains("Text=\"应用排行（进程 I/O）\""),
+        Assert.IsTrue(section.Contains("Text=\"{loc:Tr Process.Title}\""),
             "标题独占第一行,不参与工具行挤压");
+        Assert.AreEqual("应用排行（进程 I/O）", L.LoadDictionaryForTesting(L.ZhCn)["Process.Title"],
+            "标题中文文案应保持不变,仅改为语言包键引用");
         Assert.IsTrue(section.Contains("<WrapPanel Grid.Row=\"1\""),
             "工具行必须使用 WrapPanel,窄窗口换行而不是压扁标题");
         Assert.IsFalse(section.Contains("<StackPanel Grid.Row=\"1\""),
@@ -29,13 +33,25 @@ public sealed class TrendAndLayoutRegressionTests
     {
         var xaml = File.ReadAllText(FindRepoFile("src", "DiskIoStats", "Views", "ProcessListView.xaml"));
         var code = File.ReadAllText(FindRepoFile("src", "DiskIoStats", "Views", "ProcessListView.xaml.cs"));
+        var zh = L.LoadDictionaryForTesting(L.ZhCn);
+        var en = L.LoadDictionaryForTesting(L.EnUs);
 
-        Assert.IsTrue(xaml.Contains("Content=\"ETW写卷\" Tag=\"ETW写卷\""),
-            "60 DIP 列宽下标题应缩为 ETW写卷,且 Tag 保持一致避免排序时被长名回填裁切");
-        Assert.IsTrue(xaml.Contains("Content=\"ETW读卷\" Tag=\"ETW读卷\""),
-            "60 DIP 列宽下标题应缩为 ETW读卷,且 Tag 保持一致避免排序时被长名回填裁切");
-        Assert.IsTrue(xaml.Contains("ToolTip=\"文件请求写入字节最多的目标卷（ETW，高级精准定位）\""),
+        Assert.IsTrue(xaml.Contains("Content=\"{loc:Tr Process.Header.ActualWriteDrive}\" Tag=\"ActualWriteDrive\""),
+            "60 DIP 列宽下标题应通过语言包键缩为短标题;Tag 用稳定列 Key(ActualWriteDrive),避免切语言后排序/回填被长名裁切");
+        Assert.IsTrue(xaml.Contains("Content=\"{loc:Tr Process.Header.ActualReadDrive}\" Tag=\"ActualReadDrive\""),
+            "60 DIP 列宽下标题应通过语言包键缩为短标题;Tag 用稳定列 Key(ActualReadDrive),避免切语言后排序/回填被长名裁切");
+        Assert.AreEqual("ETW写卷", zh["Process.Header.ActualWriteDrive"], "中文短标题应保持不变");
+        Assert.AreEqual("ETW读卷", zh["Process.Header.ActualReadDrive"], "中文短标题应保持不变");
+        Assert.AreEqual("ETW W.", en["Process.Header.ActualWriteDrive"], "英文窄列头必须足够短以适配 60 DIP");
+        Assert.AreEqual("ETW R.", en["Process.Header.ActualReadDrive"], "英文窄列头必须足够短以适配 60 DIP");
+        Assert.IsTrue(xaml.Contains("ToolTip=\"{loc:Tr Process.Header.ActualWriteDriveTooltip}\""),
             "短标题必须保留完整含义的提示");
+        Assert.IsTrue(xaml.Contains("ToolTip=\"{loc:Tr Process.Header.ActualReadDriveTooltip}\""),
+            "短标题必须保留完整含义的提示");
+        Assert.AreEqual("文件请求写入字节最多的目标卷（ETW，高级精准定位）",
+            zh["Process.Header.ActualWriteDriveTooltip"], "中文完整提示应保持不变");
+        Assert.AreEqual("文件请求读取字节最多的目标卷（ETW，高级精准定位）",
+            zh["Process.Header.ActualReadDriveTooltip"], "中文完整提示应保持不变");
         Assert.IsTrue(code.Contains("_columnWidths.TryAdd(ActualWriteDriveColumn, 60)"),
             "ETW 写卷列宽保持 60 DIP");
         Assert.IsTrue(code.Contains("_columnWidths.TryAdd(ActualReadDriveColumn, 60)"),
@@ -46,9 +62,11 @@ public sealed class TrendAndLayoutRegressionTests
     public void ProcessListView_DetailTrendChart_UsesAxesTimestampsAndUnit()
     {
         var xaml = File.ReadAllText(FindRepoFile("src", "DiskIoStats", "Views", "ProcessListView.xaml"));
-        var start = xaml.IndexOf("最近 60 秒（进程 I/O）", StringComparison.Ordinal);
+        var start = xaml.IndexOf("Text=\"{loc:Tr Process.Detail.TrendTitle}\"", StringComparison.Ordinal);
         var end = xaml.IndexOf("<!-- 5. 累计数据", start, StringComparison.Ordinal);
         Assert.IsTrue(start >= 0 && end > start, "应找到应用详情趋势图区域");
+        Assert.AreEqual("最近 60 秒（进程 I/O）", L.LoadDictionaryForTesting(L.ZhCn)["Process.Detail.TrendTitle"],
+            "趋势图标题中文文案应保持不变");
 
         var section = xaml.Substring(start, end - start);
         Assert.IsTrue(section.Contains("ShowAxes=\"True\""), "详情图表必须显示坐标轴");
@@ -69,7 +87,10 @@ public sealed class TrendAndLayoutRegressionTests
         var section = xaml.Substring(start, end - start);
         Assert.IsTrue(section.Contains("Binding IsPageLoading"), "加载提示应由 IsPageLoading 驱动");
         Assert.IsTrue(section.Contains("IsIndeterminate=\"True\""), "首次加载使用不确定进度条");
-        Assert.IsTrue(section.Contains("正在加载历史数据"), "应给出明确的加载文案");
+        Assert.IsTrue(section.Contains("Text=\"{loc:Tr History.Page.Loading}\""),
+            "应给出明确的加载文案");
+        Assert.IsTrue(L.LoadDictionaryForTesting(L.ZhCn)["History.Page.Loading"].Contains("正在加载历史数据"),
+            "加载文案中文应保持不变");
     }
 
     [TestMethod]
@@ -97,6 +118,7 @@ public sealed class TrendAndLayoutRegressionTests
     public void MainWindow_DiskCards_LeadWithDriveTitleAndModelSubtitle()
     {
         var xaml = File.ReadAllText(FindRepoFile("src", "DiskIoStats", "Views", "MainWindow.xaml"));
+        var zh = L.LoadDictionaryForTesting(L.ZhCn);
 
         var overviewTitle = xaml.IndexOf("Text=\"{Binding DriveTitleText}\"", StringComparison.Ordinal);
         var overviewModel = xaml.IndexOf("Text=\"{Binding ModelText}\"", overviewTitle, StringComparison.Ordinal);
@@ -108,10 +130,14 @@ public sealed class TrendAndLayoutRegressionTests
         Assert.IsTrue(diskTitle >= 0 && diskSubtitle > diskTitle && diskSubtitle - diskTitle < 600,
             "磁盘页卡片应以盘符为主标题、型号为次行");
 
-        Assert.IsTrue(xaml.Contains("物理盘设备读写"),
-            "概览/磁盘页应标注数据来自物理盘设备计数");
-        Assert.IsTrue(xaml.Contains("盘符只作卷映射参考"),
-            "磁盘页副标题应说明盘符只是卷映射参考");
+        Assert.IsTrue(xaml.Contains("Text=\"{loc:Tr Overview.Disks.Subtitle}\""),
+            "概览/磁盘页应通过语言包键标注数据来自物理盘设备计数");
+        Assert.IsTrue(zh["Overview.Disks.Subtitle"].Contains("物理盘设备读写"),
+            "物理盘设备读写标注的中文文案应保持不变");
+        Assert.IsTrue(xaml.Contains("Text=\"{loc:Tr Disk.Page.Subtitle}\""),
+            "磁盘页副标题应通过语言包键说明盘符只是卷映射参考");
+        Assert.IsTrue(zh["Disk.Page.Subtitle"].Contains("盘符只作卷映射参考"),
+            "磁盘页副标题的中文文案应保持不变");
     }
 
     [TestMethod]
@@ -176,8 +202,11 @@ public sealed class TrendAndLayoutRegressionTests
 
         var section = xaml.Substring(start, end - start);
         Assert.IsTrue(section.Contains("<WrapPanel>"), "筛选条件应在组边界换行");
-        Assert.IsTrue(section.Contains("速度阈值：") && section.Contains("FilterSpeedUnit"),
+        Assert.IsTrue(section.Contains("Text=\"{loc:Tr Process.Filter.SpeedThreshold}\"")
+                      && section.Contains("FilterSpeedUnit"),
             "阈值的标签、滑块、数值和单位应作为同一组");
+        Assert.AreEqual("速度阈值：", L.LoadDictionaryForTesting(L.ZhCn)["Process.Filter.SpeedThreshold"],
+            "阈值标签中文文案应保持不变");
     }
 
     [TestMethod]
@@ -186,7 +215,10 @@ public sealed class TrendAndLayoutRegressionTests
         var xaml = File.ReadAllText(FindRepoFile("src", "DiskIoStats", "Views", "ProcessListView.xaml"));
         Assert.IsTrue(xaml.Contains("RefreshProcessesNowCommand"),
             "排行页刷新应触发进程采样,而不是磁盘采样");
-        Assert.IsFalse(xaml.Contains("Content=\"刷新\" Style=\"{StaticResource ShellButtonStyle}\" Command=\"{Binding DataContext.RefreshCommand"),
+        Assert.IsTrue(
+            xaml.Contains("Content=\"{loc:Tr Common.Refresh}\" Style=\"{StaticResource ShellButtonStyle}\" Command=\"{Binding DataContext.RefreshProcessesNowCommand"),
+            "刷新按钮文案应走语言包键,命令仍绑定进程采样");
+        Assert.IsFalse(xaml.Contains("Command=\"{Binding DataContext.RefreshCommand"),
             "刷新按钮不得继续绑定磁盘 RefreshCommand");
     }
 
@@ -194,8 +226,8 @@ public sealed class TrendAndLayoutRegressionTests
     public void HistoryCaliberButtons_ReserveSpaceBeforeWrappingDescription()
     {
         var xaml = File.ReadAllText(FindRepoFile("src", "DiskIoStats", "Views", "HistoryView.xaml"));
-        var start = xaml.IndexOf("应用统计口径", StringComparison.Ordinal);
-        var end = xaml.IndexOf("读写占比与应用×盘热力图", start, StringComparison.Ordinal);
+        var start = xaml.IndexOf("<!-- 应用统计口径切换 -->", StringComparison.Ordinal);
+        var end = xaml.IndexOf("{loc:Tr History.Trend.CaliberNote}", start, StringComparison.Ordinal);
         Assert.IsTrue(start >= 0 && end > start, "应找到应用统计口径区域");
 
         var section = xaml.Substring(start, end - start);
@@ -204,7 +236,8 @@ public sealed class TrendAndLayoutRegressionTests
         Assert.IsTrue(section.Contains("<ColumnDefinition Width=\"*\"/>")
                       && section.Contains("<ColumnDefinition Width=\"Auto\"/>"),
             "按钮组应使用先占位的 Auto 列,说明在剩余宽度换行");
-        Assert.IsTrue(section.Contains("按盘归因 · 文件层（ETW）"));
+        Assert.IsTrue(section.Contains("{loc:Tr History.Trend.Caliber.Etw}"));
+        Assert.IsTrue(L.LoadDictionaryForTesting(L.ZhCn)["History.Trend.Caliber.Etw"].Contains("按盘归因 · 文件层（ETW）"));
     }
 
     [TestMethod]
@@ -283,7 +316,7 @@ public sealed class TrendAndLayoutRegressionTests
             });
 
             using var vm = new HistoryViewModel(store, action => action()) { AutoQueryEnabled = false };
-            vm.SelectedApp = "全部应用";
+            vm.SelectedApp = HistoryFilterKeys.AllApps;
             var from = DateTime.Now.AddHours(-1);
             var to = DateTime.Now;
             await vm.QueryTrendAsync(null, null, from, to);
@@ -326,7 +359,7 @@ public sealed class TrendAndLayoutRegressionTests
             Assert.IsTrue(vm.TrendTo > startupTo, "首次激活应以当时时间刷新默认区间截止");
             Assert.IsTrue((DateTime.Now - vm.TrendTo).TotalSeconds < 10,
                 "默认区间截止应与进入历史页的时间接近");
-            Assert.AreEqual("全部应用", vm.SelectedApp);
+            Assert.AreEqual(HistoryFilterKeys.AllApps, vm.SelectedApp);
 
             var customFrom = DateTime.Today.AddDays(-3);
             var customTo = DateTime.Today.AddDays(-2);
@@ -341,6 +374,56 @@ public sealed class TrendAndLayoutRegressionTests
         {
             try { Directory.Delete(tempDir, recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
         }
+    }
+
+    /// <summary>
+    /// 返工回归:视图层不得再把中文展示文案当逻辑值使用——
+    /// 「返回全部应用」必须传哨兵键,方向着色必须比对枚举,Tab 识别必须按稳定 ASCII Tag。
+    /// </summary>
+    [TestMethod]
+    public void Views_DoNotUseChineseDisplayTextAsLogicValues()
+    {
+        var historyXaml = File.ReadAllText(FindRepoFile("src", "DiskIoStats", "Views", "HistoryView.xaml"));
+        var historyCode = File.ReadAllText(FindRepoFile("src", "DiskIoStats", "Views", "HistoryView.xaml.cs"));
+        var mainXaml = File.ReadAllText(FindRepoFile("src", "DiskIoStats", "Views", "MainWindow.xaml"));
+
+        Assert.IsFalse(historyXaml.Contains("CommandParameter=\"全部应用\""),
+            "「返回全部应用」按钮不得传中文展示文案,否则会按名为\"全部应用\"的应用查询");
+        Assert.IsTrue(historyXaml.Contains("CommandParameter=\"{x:Static models:HistoryFilterKeys.AllApps}\""),
+            "「返回全部应用」按钮必须传 HistoryFilterKeys.AllApps 哨兵键");
+
+        foreach (var (name, xaml) in new[] { ("HistoryView.xaml", historyXaml), ("MainWindow.xaml", mainXaml) })
+        {
+            Assert.IsFalse(xaml.Contains("Binding=\"{Binding DirectionText}\" Value=\"写入\""),
+                $"{name} 方向触发器不得比对 DirectionText 中文文案");
+            Assert.IsFalse(xaml.Contains("Binding=\"{Binding DirectionText}\" Value=\"读取\""),
+                $"{name} 方向触发器不得比对 DirectionText 中文文案");
+            Assert.IsTrue(xaml.Contains("Binding=\"{Binding Direction}\" Value=\"{x:Static anomaly:AnomalyDirection.Write}\""),
+                $"{name} 方向触发器应比对 AnomalyDirection 枚举");
+        }
+
+        Assert.IsFalse(historyCode.Contains("Contains(\"回放\")"), "Tab 识别不得依赖中文 Header");
+        Assert.IsFalse(historyCode.Contains("Contains(\"应用趋势\")"), "Tab 识别不得依赖中文 Header");
+        Assert.IsFalse(historyCode.Contains("Contains(\"SMART\")"), "Tab 识别不得依赖 SMART Header 片段");
+        Assert.IsFalse(historyCode.Contains("Header: string"), "Tab 识别不得再读取 Header 展示文案");
+        Assert.IsFalse(historyCode.Contains("tab.Header"), "Tab 识别不得再读取 Header 展示文案");
+
+        foreach (var key in new[]
+                 {
+                     HistoryTabKeys.Replay,
+                     HistoryTabKeys.Trend,
+                     HistoryTabKeys.Anomalies,
+                     HistoryTabKeys.Reports,
+                     HistoryTabKeys.Smart
+                 })
+        {
+            Assert.IsTrue(key.All(char.IsAscii), $"Tab Key 必须是 ASCII: {key}");
+            Assert.IsTrue(historyXaml.Contains($"Tag=\"{key}\""), $"历史页 TabItem 应带稳定 ASCII Tag={key}");
+        }
+
+        Assert.IsTrue(historyCode.Contains("HistoryTabKeys.Replay"), "按需加载应按 Tag 常量识别回放页");
+        Assert.IsTrue(historyCode.Contains("HistoryTabKeys.Trend"), "默认落地页应按 Tag 常量识别应用趋势页");
+        Assert.IsTrue(historyCode.Contains("HistoryTabKeys.Smart"), "按需加载与托盘入口应按 Tag 常量识别 SMART 页");
     }
 
     private static string FindRepoFile(params string[] relativeParts)

@@ -2,6 +2,7 @@ using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using DiskIoStats.Config;
+using DiskIoStats.Localization;
 
 namespace DiskIoStats.Views;
 
@@ -71,13 +72,13 @@ public partial class OnboardingWindow : Window
                 i <= index ? "AccentBrush" : "DividerBrush");
         }
 
-        PageProgressText.Text = $"第 {index + 1} / {_pageState.PageCount} 步";
+        PageProgressText.Text = L.Format("Onboarding.StepProgress", index + 1, _pageState.PageCount);
         PreviousButton.IsEnabled = _pageState.CanGoBack;
 
         var isLastPage = _pageState.IsLastPage;
-        var primaryText = isLastPage ? "开始使用" : "下一步";
+        var primaryText = isLastPage ? L.Get("Onboarding.Start") : L.Get("Onboarding.Next");
         PrimaryButtonText.Text = primaryText;
-        PrimaryButton.ToolTip = isLastPage ? "应用所选档位并完成引导" : "进入下一步";
+        PrimaryButton.ToolTip = isLastPage ? L.Get("Onboarding.StartTooltip") : L.Get("Onboarding.NextTooltip");
         AutomationProperties.SetName(PrimaryButton, primaryText);
 
         _pageScrollViewers[index].ScrollToTop();

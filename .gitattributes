@@ -1,3 +1,4 @@
-# C# 源码与 XAML 使用 LF。
+# 仓库行尾约定:源码与 XAML 一律 LF(2026-09-21 交付审查后确立,
+# 起因:2e1bad2 曾整文件 CRLF 入库,96b19d4 花了 3152 行伪 diff 回退)。
 *.cs text eol=lf
 *.xaml text eol=lf

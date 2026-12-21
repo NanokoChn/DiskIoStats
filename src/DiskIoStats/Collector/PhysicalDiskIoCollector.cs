@@ -1,3 +1,4 @@
+using DiskIoStats.Localization;
 using DiskIoStats.Models;
 
 namespace DiskIoStats.Collector;
@@ -118,7 +119,8 @@ internal sealed class PhysicalDiskIoCollector : IPhysicalDiskIoCollector
         {
             if (_disposed)
             {
-                return new PhysicalDiskBatch(Array.Empty<PhysicalDiskReading>(), false, "采集器已释放");
+                return new PhysicalDiskBatch(
+                    Array.Empty<PhysicalDiskReading>(), false, L.Get("PhysicalDisk.Collector.Disposed"));
             }
 
             var topology = _topology.GetSnapshot();
@@ -135,7 +137,7 @@ internal sealed class PhysicalDiskIoCollector : IPhysicalDiskIoCollector
                         .ToList()
                     : new List<PhysicalDiskReading>();
                 return new PhysicalDiskBatch(
-                    retained, false, topology.StatusText ?? "物理磁盘清单暂不可用");
+                    retained, false, topology.StatusText ?? L.Get("PhysicalDisk.Collector.TopologyUnavailable"));
             }
 
             var notes = new List<string>();
@@ -160,7 +162,7 @@ internal sealed class PhysicalDiskIoCollector : IPhysicalDiskIoCollector
                     .Select(descriptor => BuildDevice(descriptor))
                     .ToList();
                 _lastKnownDevices = devices;
-                notes.Add($"物理磁盘计数读取失败:{ex.Message}");
+                notes.Add(L.Format("PhysicalDisk.Collector.CounterReadFailed", ex.Message));
                 return new PhysicalDiskBatch(
                     devices.Select(d => new PhysicalDiskReading(d, null)).ToList(),
                     true,
@@ -187,7 +189,7 @@ internal sealed class PhysicalDiskIoCollector : IPhysicalDiskIoCollector
 
             if (duplicateNumbers.Count > 0)
             {
-                notes.Add("部分物理盘计数实例编号重复,已按缺测处理");
+                notes.Add(L.Get("PhysicalDisk.Collector.DuplicateInstances"));
             }
 
             var activeNumbers = accepted.Select(d => d.Number).ToHashSet();
@@ -290,7 +292,7 @@ internal sealed class PhysicalDiskIoCollector : IPhysicalDiskIoCollector
 
             if (_identitySuspects.Count > 0)
             {
-                notes.Add("物理盘身份待确认,暂停记账");
+                notes.Add(L.Get("PhysicalDisk.Collector.IdentityPending"));
             }
 
             _lastKnownDevices = readings.Select(r => r.Device).ToList();
@@ -377,7 +379,7 @@ internal sealed class PhysicalDiskIoCollector : IPhysicalDiskIoCollector
 
         if (rejected > 0)
         {
-            notes.Add("物理磁盘身份不完整,部分设备未纳入统计");
+            notes.Add(L.Get("PhysicalDisk.Collector.IdentityIncomplete"));
         }
         return accepted;
     }
@@ -390,7 +392,7 @@ internal sealed class PhysicalDiskIoCollector : IPhysicalDiskIoCollector
                 _lastTopologyRevision, frameSeenSinceMark: false);
             _temporaryIdentities.Remove(number);
             _topology.RequestRefresh();
-            notes.Add("物理盘计数实例缺失,身份确认前暂停记账");
+            notes.Add(L.Get("PhysicalDisk.Collector.InstanceMissing"));
             return;
         }
 
@@ -405,7 +407,7 @@ internal sealed class PhysicalDiskIoCollector : IPhysicalDiskIoCollector
         _identitySuspects[number] = suspect;
         _temporaryIdentities.Remove(number);
         _topology.RequestRefresh();
-        notes.Add("物理盘计数或实例发生变化,身份确认前暂停记账");
+        notes.Add(L.Get("PhysicalDisk.Collector.InstanceChanged"));
         return suspect;
     }
 
@@ -415,7 +417,7 @@ internal sealed class PhysicalDiskIoCollector : IPhysicalDiskIoCollector
         suspect.FrameSeenSinceMark = true;
         suspect.RequiredRevision = _lastTopologyRevision;
         _topology.RequestRefresh();
-        notes.Add("物理盘计数实例重新出现,等待新清单确认身份");
+        notes.Add(L.Get("PhysicalDisk.Collector.InstanceReappeared"));
     }
 
     private PhysicalDiskDevice BuildDevice(PhysicalDiskDescriptor descriptor)

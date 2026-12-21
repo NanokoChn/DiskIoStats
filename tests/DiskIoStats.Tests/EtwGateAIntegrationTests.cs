@@ -105,7 +105,7 @@ public sealed class EtwGateAIntegrationTests
             Console.WriteLine($"观察到写入归因: {observedWrite} 字节");
             Console.WriteLine($"FileRundown 事件数: {status.FileRundownEvents}");
             Console.WriteLine($"FileRundown 补齐: {(status.FileRundownEvents > 0 ? "是(有 Rundown 事件)" : "否(无 Rundown 事件)")}");
-            Console.WriteLine($"归因结果: {(observedWrite > 0 ? "成功(高置信度)" : "失败(未归因或 Low)")}");
+            Console.WriteLine($"归因结果: {(observedWrite > 0 ? "成功(高置信度)" : "失败(未归因或 Low)")}"); 
             Console.WriteLine($"IO 后事件详情(全部 {diagnosedEvents.Count} 条,打印前 30 条):");
             eventIdx = 0;
             foreach (var ev in diagnosedEvents.Take(30))

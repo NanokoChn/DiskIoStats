@@ -3,6 +3,7 @@ using System.Text.Json;
 using DiskIoStats.Attribution.Core;
 using DiskIoStats.Anomaly;
 using DiskIoStats.Helpers;
+using DiskIoStats.Localization;
 using DiskIoStats.Stats;
 
 namespace DiskIoStats.Config;
@@ -79,6 +80,8 @@ public static class SettingsStore
             settings.SampleIntervalSeconds = NormalizeSampleInterval(settings.SampleIntervalSeconds);
             // WP4:Theme 白名单规范化:仅接受 System/Light/Dark,非法/未知值安全回退 System。
             settings.Theme = NormalizeTheme(settings.Theme);
+            // i18n(Task 1):Language 白名单规范化:仅接受 System/zh-CN/en-US,非法/未知值安全回退 System。
+            settings.Language = NormalizeLanguage(settings.Language);
             // Bug #4 迁移:旧版本 RetentionSeconds 默认值为 60,ADR §8.2 已改为 300(以 Close 驱动为主,
             // TTL 仅兜底)。旧 settings.json 中 60 是历史默认值而非用户主动选择,统一提升到 300。
             // 其他值(含 0=禁用 TTL、用户自定义值)保持不变。
@@ -111,7 +114,7 @@ public static class SettingsStore
         {
             // 损坏/无权限等情况降级为默认配置,不阻断启动,但记录日志并暴露提示供状态条展示
             ErrorLogger.Log(ex, "SettingsStore.Load");
-            LastLoadWarning = "配置文件已损坏或无法读取,已使用默认配置(详见 error.log)。";
+            LastLoadWarning = L.Get("Settings.LoadFailedWarning");
             return new AppSettings();
         }
     }
@@ -263,6 +266,20 @@ public static class SettingsStore
             "System" or "Light" or "Dark" => theme,
             _ => "System"
         };
+    }
+
+    /// <summary>
+    /// i18n(Task 1):规范化界面语言值。仅接受白名单 System / zh-CN / en-US(忽略大小写,
+    /// 并统一规范为标准大小写);旧 settings.json 缺字段(null/空)或损坏/未知值均安全回退 System。
+    /// 与 NormalizeTheme 的区别:语言名大小写不敏感,手改配置里的 "EN-us" 也应被接受。
+    /// </summary>
+    public static string NormalizeLanguage(string? language)
+    {
+        if (string.IsNullOrEmpty(language)) return L.System;
+        if (string.Equals(language, L.System, StringComparison.OrdinalIgnoreCase)) return L.System;
+        if (string.Equals(language, L.ZhCn, StringComparison.OrdinalIgnoreCase)) return L.ZhCn;
+        if (string.Equals(language, L.EnUs, StringComparison.OrdinalIgnoreCase)) return L.EnUs;
+        return L.System;
     }
 
     /// <summary>

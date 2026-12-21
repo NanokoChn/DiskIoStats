@@ -1,7 +1,8 @@
 <Window x:Class="DiskIoStats.Views.FeedbackWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="意见反馈"
+        xmlns:loc="clr-namespace:DiskIoStats.Localization"
+        Title="{loc:Tr Feedback.Title}"
         Width="520"
         Height="420"
         MinWidth="480"
@@ -10,7 +11,7 @@
         WindowStartupLocation="CenterOwner"
         Background="{DynamicResource ControlBackgroundBrush}"
         Foreground="{DynamicResource ForegroundBrush}"
-        FontFamily="Microsoft YaHei UI"
+        FontFamily="{DynamicResource AppFontFamily}"
         TextOptions.TextFormattingMode="Display"
         TextOptions.TextRenderingMode="Auto"
         UseLayoutRounding="True">
@@ -22,10 +23,10 @@
 
         <ScrollViewer VerticalScrollBarVisibility="Auto">
             <StackPanel>
-                <TextBlock Text="类型" Margin="0,0,0,6"/>
+                <TextBlock Text="{loc:Tr Feedback.CategoryLabel}" Margin="0,0,0,6"/>
                 <ComboBox x:Name="CategoryComboBox" Margin="0,0,0,12"/>
 
-                <TextBlock Text="内容" Margin="0,0,0,6"/>
+                <TextBlock Text="{loc:Tr Feedback.BodyLabel}" Margin="0,0,0,6"/>
                 <TextBox x:Name="BodyTextBox"
                          Height="120"
                          AcceptsReturn="True"
@@ -34,21 +35,21 @@
                          MaxLength="4000"
                          Margin="0,0,0,12"/>
 
-                <TextBlock Text="联系邮箱（选填）" Margin="0,0,0,6"/>
+                <TextBlock Text="{loc:Tr Feedback.EmailLabel}" Margin="0,0,0,6"/>
                 <TextBox x:Name="EmailTextBox"
                          MaxLength="254"
                          Margin="0,0,0,12"/>
 
                 <CheckBox x:Name="AttachErrorLogCheckBox"
-                          Content="附带当天错误日志"
+                          Content="{loc:Tr Feedback.AttachErrorLog}"
                           Margin="0,0,0,6"/>
-                <TextBlock Text="错误日志可能包含本机路径、异常堆栈，有时含进程名。将替换你的用户目录为 &lt;user&gt; 后再发送。"
+                <TextBlock Text="{loc:Tr Feedback.ErrorLogHint}"
                            Foreground="{DynamicResource HintForegroundBrush}"
                            FontSize="12"
                            TextWrapping="Wrap"
                            Margin="0,0,0,12"/>
 
-                <TextBlock Text="将同时发送版本、系统版本、安装标识，用于对照构建。安装标识可把你的多次反馈连在一起，但不是姓名。"
+                <TextBlock Text="{loc:Tr Feedback.EnvelopeHint}"
                            Foreground="{DynamicResource HintForegroundBrush}"
                            FontSize="12"
                            TextWrapping="Wrap"/>
@@ -62,9 +63,9 @@
         </ScrollViewer>
 
         <StackPanel Grid.Row="1" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,16,0,0">
-            <Button Content="取消" Width="76" Padding="10,5" Margin="0,0,8,0" IsCancel="True"/>
+            <Button Content="{loc:Tr Common.Cancel}" Width="76" Padding="10,5" Margin="0,0,8,0" IsCancel="True"/>
             <Button x:Name="SendButton"
-                    Content="发送"
+                    Content="{loc:Tr Feedback.Send}"
                     Width="76"
                     Padding="10,5"
                     Style="{StaticResource PrimaryButtonStyle}"

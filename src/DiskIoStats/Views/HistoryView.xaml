@@ -1,8 +1,11 @@
 <UserControl x:Class="DiskIoStats.Views.HistoryView"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:anomaly="clr-namespace:DiskIoStats.Anomaly"
              xmlns:controls="clr-namespace:DiskIoStats.Controls"
              xmlns:conv="clr-namespace:DiskIoStats.Converters"
+             xmlns:loc="clr-namespace:DiskIoStats.Localization"
+             xmlns:models="clr-namespace:DiskIoStats.Models"
              xmlns:vm="clr-namespace:DiskIoStats.ViewModels"
              Foreground="{DynamicResource ForegroundBrush}"
              Background="{DynamicResource ControlBackgroundBrush}"
@@ -175,7 +178,7 @@
                             <Style TargetType="TextBlock" BasedOn="{StaticResource DataListMetaTextStyle}">
                                 <Setter Property="Foreground" Value="{DynamicResource ReadMetricBrush}"/>
                                 <Style.Triggers>
-                                    <DataTrigger Binding="{Binding DirectionText}" Value="写入">
+                                    <DataTrigger Binding="{Binding Direction}" Value="{x:Static anomaly:AnomalyDirection.Write}">
                                         <Setter Property="Foreground" Value="{DynamicResource WriteMetricBrush}"/>
                                     </DataTrigger>
                                 </Style.Triggers>
@@ -193,13 +196,13 @@
         <DataTemplate x:Key="AnomalyMetricsColumnTemplate">
             <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
                 <TextBlock Style="{StaticResource DataListBodyTextStyle}" FontFamily="Consolas" TextAlignment="Left">
-                    <Run Text="峰值 " FontSize="11" Foreground="{DynamicResource HintForegroundBrush}"/>
+                    <Run Text="{loc:Tr History.Anomaly.Metrics.PeakPrefix}" FontSize="11" Foreground="{DynamicResource HintForegroundBrush}"/>
                     <Run Text="{Binding PeakSourceText, Mode=OneWay}" FontSize="11" Foreground="{DynamicResource HintForegroundBrush}"/>
                     <Run Text=" " FontSize="11"/>
                     <Run Text="{Binding PeakText, Mode=OneWay}" Foreground="{DynamicResource ForegroundBrush}"/>
                 </TextBlock>
                 <TextBlock Style="{StaticResource DataListBodyTextStyle}" FontFamily="Consolas" Margin="0,1,0,0" TextAlignment="Left">
-                    <Run Text="累计 " FontSize="11" Foreground="{DynamicResource HintForegroundBrush}"/>
+                    <Run Text="{loc:Tr History.Anomaly.Metrics.TotalPrefix}" FontSize="11" Foreground="{DynamicResource HintForegroundBrush}"/>
                     <Run Text="{Binding TotalDataText, Mode=OneWay}" Foreground="{DynamicResource MutedForegroundBrush}"/>
                 </TextBlock>
             </StackPanel>
@@ -234,11 +237,13 @@
             <Setter Property="BorderThickness" Value="0,0,1,1"/>
             <Setter Property="HorizontalContentAlignment" Value="Center"/>
             <Setter Property="VerticalContentAlignment" Value="Center"/>
+            <!-- i18n(Task 3):表头悬停显示自身文案,窄列被英文表头挤占时仍能读到完整表头 -->
+            <Setter Property="ToolTip" Value="{Binding Content, RelativeSource={RelativeSource Self}}"/>
         </Style>
 
         <Style x:Key="ContributionHeaderStyle" TargetType="GridViewColumnHeader" BasedOn="{StaticResource TableHeaderStyle}">
             <Setter Property="Focusable" Value="True"/>
-            <Setter Property="ToolTip" Value="点击排序，再次点击反转顺序"/>
+            <Setter Property="ToolTip" Value="{loc:Tr History.Contribution.SortHeaderTooltip}"/>
         </Style>
 
         <!-- 轻量下划线分段导航 TabItem -->
@@ -260,8 +265,8 @@
                                      Width="20" Height="20"
                                      Foreground="{DynamicResource AccentBrush}"
                                      Margin="0,0,10,3"/>
-                <TextBlock Text="历史数据" Style="{StaticResource PageTitleStyle}"/>
-                <TextBlock Text="查看应用读写趋势、异常记录和周期汇总"
+                <TextBlock Text="{loc:Tr History.Page.Title}" Style="{StaticResource PageTitleStyle}"/>
+                <TextBlock Text="{loc:Tr History.Page.Subtitle}"
                            Style="{StaticResource PageSubtitleStyle}"
                            VerticalAlignment="Bottom" Margin="12,0,0,2"/>
             </StackPanel>
@@ -274,7 +279,7 @@
                             FontSize="12" Padding="14,5" Cursor="Hand"
                             Click="OnDataInfoClick">
                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                            <TextBlock Text="数据说明" FontSize="12"
+                            <TextBlock Text="{loc:Tr History.DataNotes.Title}" FontSize="12"
                                        VerticalAlignment="Center"
                                        Foreground="{DynamicResource MutedForegroundBrush}"/>
                             <controls:VectorIcon Data="{StaticResource IconInfoGeometry}"
@@ -300,14 +305,14 @@
                                 <DropShadowEffect BlurRadius="10" ShadowDepth="2" Opacity="0.18" Color="{DynamicResource CardShadowColor}"/>
                             </Border.Effect>
                             <StackPanel>
-                                <TextBlock Text="数据说明" FontSize="13" FontWeight="Normal"
+                                <TextBlock Text="{loc:Tr History.DataNotes.Title}" FontSize="13" FontWeight="Normal"
                                            Foreground="{DynamicResource ForegroundBrush}" Margin="0,0,0,8"/>
                                 <TextBlock FontSize="11" Foreground="{DynamicResource MutedForegroundBrush}"
                                            TextWrapping="Wrap" LineHeight="18">
-                                    • 数据仅保存在本机 SQLite 数据库,不会上传。<LineBreak/>
-                                    • 每分钟生成一次聚合记录,保留明细 90 天。<LineBreak/>
-                                    • 日报长期保留,用于周期趋势回顾。<LineBreak/>
-                                    • 异常事件按本地时间记录,可追溯到具体时段。
+                                    <Run Text="{loc:Tr History.DataNotes.Item1}"/><LineBreak/>
+                                    <Run Text="{loc:Tr History.DataNotes.Item2}"/><LineBreak/>
+                                    <Run Text="{loc:Tr History.DataNotes.Item3}"/><LineBreak/>
+                                    <Run Text="{loc:Tr History.DataNotes.Item4}"/>
                                 </TextBlock>
                             </StackPanel>
                         </Border>
@@ -325,7 +330,7 @@
                 BorderThickness="1"
                 Visibility="{Binding IsPageLoading, Converter={StaticResource BooleanToVisibilityConverter}}">
             <StackPanel>
-                <TextBlock Text="正在加载历史数据…"
+                <TextBlock Text="{loc:Tr History.Page.Loading}"
                            FontSize="12"
                            Foreground="{DynamicResource MutedForegroundBrush}"/>
                 <ProgressBar Height="2" Margin="0,6,0,0" IsIndeterminate="True"/>
@@ -344,7 +349,7 @@
                     ItemContainerStyle="{StaticResource SegmentTabItem}">
 
             <!-- ===== 时间轴回放 ===== -->
-            <TabItem Header="回放">
+            <TabItem Tag="Replay" Header="{loc:Tr History.Tab.Replay}">
                 <ScrollViewer VerticalScrollBarVisibility="Hidden"
                               HorizontalScrollBarVisibility="Disabled"
                               Padding="24,16">
@@ -353,19 +358,19 @@
                             <StackPanel>
                                 <DockPanel>
                                     <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
-                                        <Button Content="导出应用日报与事件 JSON" FontSize="11" Padding="10,4" Margin="0,0,8,0"
+                                        <Button Content="{loc:Tr History.Replay.ExportJson}" FontSize="11" Padding="10,4" Margin="0,0,8,0"
                                                 Command="{Binding ExportHistoryJsonCommand}"
-                                                ToolTip="按当前回放日期导出应用日报与异常事件 JSON（不含物理盘设备行）"/>
-                                        <Button Content="查询" Command="{Binding QueryReplayCommand}"
-                                                Style="{StaticResource QueryButton}" Width="78"/>
+                                                ToolTip="{loc:Tr History.Replay.ExportJsonTooltip}"/>
+                                        <Button Content="{loc:Tr History.Button.Query}" Command="{Binding QueryReplayCommand}"
+                                                Style="{StaticResource QueryButton}" MinWidth="78" Padding="14,5"/>
                                     </StackPanel>
                                     <StackPanel Orientation="Horizontal">
-                                        <TextBlock Text="日期" VerticalAlignment="Center" FontSize="12"
+                                        <TextBlock Text="{loc:Tr History.Replay.Date}" VerticalAlignment="Center" FontSize="12"
                                                    Foreground="{DynamicResource HintForegroundBrush}" Margin="0,0,8,0"/>
                                         <DatePicker SelectedDate="{Binding ReplayDate}" Width="140"/>
-                                        <Button Content="上一分钟" Margin="12,0,0,0" Padding="10,4"
+                                        <Button Content="{loc:Tr History.Replay.PrevMinute}" Margin="12,0,0,0" Padding="10,4"
                                                 Command="{Binding StepReplayCommand}" CommandParameter="-1"/>
-                                        <Button Content="下一分钟" Margin="6,0,0,0" Padding="10,4"
+                                        <Button Content="{loc:Tr History.Replay.NextMinute}" Margin="6,0,0,0" Padding="10,4"
                                                 Command="{Binding StepReplayCommand}" CommandParameter="1"/>
                                     </StackPanel>
                                 </DockPanel>
@@ -382,20 +387,20 @@
 
                         <Border Style="{StaticResource CardBorderStyle}" Padding="16,12" Margin="0,0,0,14">
                             <StackPanel>
-                                <TextBlock Text="该分钟物理盘（Windows 设备计数）" FontSize="13" FontWeight="SemiBold" Margin="0,0,0,8"/>
+                                <TextBlock Text="{loc:Tr History.Replay.PhysicalDiskHeading}" FontSize="13" FontWeight="SemiBold" Margin="0,0,0,8"/>
                                 <ListView ItemsSource="{Binding ReplayDisks}" ItemContainerStyle="{StaticResource HistoryListItemStyle}"
                                           MaxHeight="220"
                                           ScrollViewer.HorizontalScrollBarVisibility="Auto">
                                     <ListView.View>
                                         <GridView ColumnHeaderContainerStyle="{StaticResource TableHeaderStyle}">
                                             <!-- 设备名按内容自适应,长型号不再被固定 120 截断;超出宽度时可横向滚动 -->
-                                            <GridViewColumn Header="设备" DisplayMemberBinding="{Binding DiskId}" Width="Auto"/>
-                                            <GridViewColumn Header="读" DisplayMemberBinding="{Binding ReadText}" Width="90"/>
-                                            <GridViewColumn Header="写" DisplayMemberBinding="{Binding WriteText}" Width="90"/>
-                                            <GridViewColumn Header="均读" DisplayMemberBinding="{Binding AvgReadText}" Width="100"/>
-                                            <GridViewColumn Header="均写" DisplayMemberBinding="{Binding AvgWriteText}" Width="100"/>
-                                            <GridViewColumn Header="峰读" DisplayMemberBinding="{Binding PeakReadText}" Width="100"/>
-                                            <GridViewColumn Header="峰写" DisplayMemberBinding="{Binding PeakWriteText}" Width="100"/>
+                                            <GridViewColumn Header="{loc:Tr History.Column.Device}" DisplayMemberBinding="{Binding DiskId}" Width="Auto"/>
+                                            <GridViewColumn Header="{loc:Tr History.Column.Read}" DisplayMemberBinding="{Binding ReadText}" Width="100"/>
+                                            <GridViewColumn Header="{loc:Tr History.Column.Write}" DisplayMemberBinding="{Binding WriteText}" Width="100"/>
+                                            <GridViewColumn Header="{loc:Tr History.Column.AvgRead}" DisplayMemberBinding="{Binding AvgReadText}" Width="120"/>
+                                            <GridViewColumn Header="{loc:Tr History.Column.AvgWrite}" DisplayMemberBinding="{Binding AvgWriteText}" Width="120"/>
+                                            <GridViewColumn Header="{loc:Tr History.Column.PeakRead}" DisplayMemberBinding="{Binding PeakReadText}" Width="120"/>
+                                            <GridViewColumn Header="{loc:Tr History.Column.PeakWrite}" DisplayMemberBinding="{Binding PeakWriteText}" Width="120"/>
                                         </GridView>
                                     </ListView.View>
                                 </ListView>
@@ -405,18 +410,18 @@
                         <Border Style="{StaticResource CardBorderStyle}" Padding="16,12" Margin="0,0,0,14"
                                 Visibility="{Binding HasReplayLegacyDisks, Converter={StaticResource BooleanToVisibilityConverter}}">
                             <StackPanel>
-                                <TextBlock Text="旧卷参考（按盘符记录的逻辑卷数据，不并入物理主表）" FontSize="13" FontWeight="SemiBold" Margin="0,0,0,8"/>
+                                <TextBlock Text="{loc:Tr History.Replay.LegacyHeading}" FontSize="13" FontWeight="SemiBold" Margin="0,0,0,8"/>
                                 <ListView ItemsSource="{Binding ReplayLegacyDisks}" ItemContainerStyle="{StaticResource HistoryListItemStyle}"
                                           MaxHeight="180">
                                     <ListView.View>
                                         <GridView ColumnHeaderContainerStyle="{StaticResource TableHeaderStyle}">
-                                            <GridViewColumn Header="卷" DisplayMemberBinding="{Binding DiskId}" Width="120"/>
-                                            <GridViewColumn Header="读" DisplayMemberBinding="{Binding ReadText}" Width="90"/>
-                                            <GridViewColumn Header="写" DisplayMemberBinding="{Binding WriteText}" Width="90"/>
-                                            <GridViewColumn Header="均读" DisplayMemberBinding="{Binding AvgReadText}" Width="100"/>
-                                            <GridViewColumn Header="均写" DisplayMemberBinding="{Binding AvgWriteText}" Width="100"/>
-                                            <GridViewColumn Header="峰读" DisplayMemberBinding="{Binding PeakReadText}" Width="100"/>
-                                            <GridViewColumn Header="峰写" DisplayMemberBinding="{Binding PeakWriteText}" Width="100"/>
+                                            <GridViewColumn Header="{loc:Tr History.Column.Volume}" DisplayMemberBinding="{Binding DiskId}" Width="120"/>
+                                            <GridViewColumn Header="{loc:Tr History.Column.Read}" DisplayMemberBinding="{Binding ReadText}" Width="100"/>
+                                            <GridViewColumn Header="{loc:Tr History.Column.Write}" DisplayMemberBinding="{Binding WriteText}" Width="100"/>
+                                            <GridViewColumn Header="{loc:Tr History.Column.AvgRead}" DisplayMemberBinding="{Binding AvgReadText}" Width="120"/>
+                                            <GridViewColumn Header="{loc:Tr History.Column.AvgWrite}" DisplayMemberBinding="{Binding AvgWriteText}" Width="120"/>
+                                            <GridViewColumn Header="{loc:Tr History.Column.PeakRead}" DisplayMemberBinding="{Binding PeakReadText}" Width="120"/>
+                                            <GridViewColumn Header="{loc:Tr History.Column.PeakWrite}" DisplayMemberBinding="{Binding PeakWriteText}" Width="120"/>
                                         </GridView>
                                     </ListView.View>
                                 </ListView>
@@ -425,14 +430,14 @@
 
                         <Border Style="{StaticResource CardBorderStyle}" Padding="16,12" Margin="0,0,0,14">
                             <StackPanel>
-                                <TextBlock Text="应用 I/O 参考 · Top 应用" FontSize="13" FontWeight="SemiBold" Margin="0,0,0,8"/>
+                                <TextBlock Text="{loc:Tr History.Replay.AppReferenceHeading}" FontSize="13" FontWeight="SemiBold" Margin="0,0,0,8"/>
                                 <ListView ItemsSource="{Binding ReplayApps}" ItemContainerStyle="{StaticResource HistoryListItemStyle}"
                                           MaxHeight="220">
                                     <ListView.View>
                                         <GridView ColumnHeaderContainerStyle="{StaticResource TableHeaderStyle}">
-                                            <GridViewColumn Header="应用" DisplayMemberBinding="{Binding AppName}" Width="220"/>
-                                            <GridViewColumn Header="读" DisplayMemberBinding="{Binding ReadText}" Width="110"/>
-                                            <GridViewColumn Header="写" DisplayMemberBinding="{Binding WriteText}" Width="110"/>
+                                            <GridViewColumn Header="{loc:Tr Common.App}" DisplayMemberBinding="{Binding AppName}" Width="220"/>
+                                            <GridViewColumn Header="{loc:Tr History.Column.Read}" DisplayMemberBinding="{Binding ReadText}" Width="110"/>
+                                            <GridViewColumn Header="{loc:Tr History.Column.Write}" DisplayMemberBinding="{Binding WriteText}" Width="110"/>
                                         </GridView>
                                     </ListView.View>
                                 </ListView>
@@ -442,7 +447,7 @@
                         <Border Style="{StaticResource CardBorderStyle}" Padding="16,12" Margin="0,0,0,14"
                                 Visibility="{Binding HasReplayDiskShares, Converter={StaticResource BooleanToVisibilityConverter}}">
                             <StackPanel>
-                                <TextBlock Text="应用 × 盘占比（有 ETW 数据时）" FontSize="13" FontWeight="SemiBold" Margin="0,0,0,8"/>
+                                <TextBlock Text="{loc:Tr History.Replay.AppShareHeading}" FontSize="13" FontWeight="SemiBold" Margin="0,0,0,8"/>
                                 <ItemsControl ItemsSource="{Binding ReplayShares}">
                                     <ItemsControl.ItemTemplate>
                                         <DataTemplate>
@@ -458,16 +463,16 @@
 
                         <Border Style="{StaticResource CardBorderStyle}" Padding="16,12">
                             <StackPanel>
-                                <TextBlock Text="当日异常锚点" FontSize="13" FontWeight="SemiBold" Margin="0,0,0,8"/>
+                                <TextBlock Text="{loc:Tr History.Replay.AnchorsHeading}" FontSize="13" FontWeight="SemiBold" Margin="0,0,0,8"/>
                                 <ListView ItemsSource="{Binding ReplayAnchors}"
                                           ItemContainerStyle="{StaticResource HistoryListItemStyle}"
                                           MaxHeight="240"
                                           MouseDoubleClick="OnReplayAnchorDoubleClick">
                                     <ListView.View>
                                         <GridView ColumnHeaderContainerStyle="{StaticResource TableHeaderStyle}">
-                                            <GridViewColumn Header="时段" DisplayMemberBinding="{Binding TimeText}" Width="120"/>
-                                            <GridViewColumn Header="摘要" DisplayMemberBinding="{Binding Summary}" Width="360"/>
-                                            <GridViewColumn Header="状态" DisplayMemberBinding="{Binding StatusText}" Width="90"/>
+                                            <GridViewColumn Header="{loc:Tr History.Column.Period}" DisplayMemberBinding="{Binding TimeText}" Width="130"/>
+                                            <GridViewColumn Header="{loc:Tr History.Column.Summary}" DisplayMemberBinding="{Binding Summary}" Width="360"/>
+                                            <GridViewColumn Header="{loc:Tr Anomaly.Column.Status}" DisplayMemberBinding="{Binding StatusText}" Width="100"/>
                                         </GridView>
                                     </ListView.View>
                                 </ListView>
@@ -478,7 +483,7 @@
             </TabItem>
 
             <!-- ===== 应用趋势 ===== -->
-            <TabItem Header="应用趋势">
+            <TabItem Tag="Trend" Header="{loc:Tr History.Tab.Trend}">
                 <ScrollViewer VerticalScrollBarVisibility="Hidden"
                               HorizontalScrollBarVisibility="Disabled"
                               HorizontalContentAlignment="Stretch"
@@ -502,7 +507,7 @@
                                 <!-- 第一行:快捷时间 + 应用 -->
                                 <DockPanel>
                                     <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Margin="16,0,24,0">
-                                        <TextBlock Text="应用" VerticalAlignment="Center"
+                                        <TextBlock Text="{loc:Tr Common.App}" VerticalAlignment="Center"
                                                    FontSize="12" Foreground="{DynamicResource HintForegroundBrush}"
                                                    Margin="0,0,8,0"/>
                                         <!-- 可搜索的应用选择器:TextBox + Popup ListBox,
@@ -517,7 +522,7 @@
                                                       PreviewMouseLeftButtonDown="OnAppSearchBoxPreviewMouseLeftButtonDown"
                                                       LostFocus="OnAppSearchBoxLostFocus"
                                                       KeyDown="OnAppSearchBoxKeyDown"
-                                                      ToolTip="输入应用名搜索,或点击箭头浏览全部"/>
+                                                      ToolTip="{loc:Tr History.Trend.AppSearchTooltip}"/>
                                             <!-- 未聚焦且无搜索文本时显示当前选中应用(占位) -->
                                             <TextBlock x:Name="AppPlaceholder"
                                                        IsHitTestVisible="False"
@@ -525,7 +530,7 @@
                                                        Margin="8,0,26,0"
                                                        FontSize="12"
                                                        Foreground="{DynamicResource HintForegroundBrush}"
-                                                       Text="{Binding SelectedApp}"/>
+                                                       Text="{Binding SelectedAppDisplay}"/>
                                             <!-- 下拉箭头按钮 -->
                                             <Button x:Name="AppDropdownButton"
                                                     Content="&#xE70D;"
@@ -538,7 +543,7 @@
                                                     Background="Transparent"
                                                     BorderThickness="0"
                                                     Focusable="False"
-                                                    ToolTip="显示全部应用"
+                                                    ToolTip="{loc:Tr History.Trend.ShowAllAppsTooltip}"
                                                     Click="OnAppDropdownButtonClick"/>
                                             <Popup x:Name="AppSearchPopup"
                                                    IsOpen="{Binding IsAppSearchPopupOpen}"
@@ -584,7 +589,7 @@
                                         <!-- 对比应用选择器(可清空) - 仅在有候选对比应用时显示 -->
                                         <StackPanel Orientation="Horizontal"
                                                     Visibility="{Binding CanCompareApps, Converter={StaticResource BooleanToVisibilityConverter}}">
-                                            <TextBlock Text="对比" VerticalAlignment="Center"
+                                            <TextBlock Text="{loc:Tr History.Trend.CompareLabel}" VerticalAlignment="Center"
                                                        FontSize="12" Foreground="{DynamicResource HintForegroundBrush}"
                                                        Margin="16,0,8,0"/>
                                             <ComboBox x:Name="CompareAppBox"
@@ -594,7 +599,7 @@
                                                       IsEditable="False"
                                                       FontSize="12"
                                                       Padding="8,4"
-                                                      ToolTip="选择一个应用与主应用对比趋势">
+                                                      ToolTip="{loc:Tr History.Trend.CompareTooltip}">
                                                 <ComboBox.ItemTemplate>
                                                     <DataTemplate>
                                                         <TextBlock Text="{Binding}" TextTrimming="CharacterEllipsis"/>
@@ -609,7 +614,7 @@
                                                     Foreground="{DynamicResource MutedForegroundBrush}"
                                                     Cursor="Hand"
                                                     Visibility="{Binding HasCompareApp, Converter={StaticResource BooleanToVisibilityConverter}}"
-                                                    ToolTip="清空对比应用"
+                                                    ToolTip="{loc:Tr History.Trend.ClearCompareTooltip}"
                                                     Click="OnClearCompareAppClick"/>
                                         </StackPanel>
 
@@ -617,31 +622,31 @@
 
                                         <!-- 快捷范围允许换行:窄窗口下不能把「昨天」挤出视口 -->
                                         <WrapPanel Orientation="Horizontal">
-                                        <Button Style="{StaticResource QuickRangeButton}" Content="近 1 小时"
+                                        <Button Style="{StaticResource QuickRangeButton}" Content="{loc:Tr Common.Range.LastHour}"
                                                 Command="{Binding SetTrendRangeCommand}" CommandParameter="1h"/>
-                                        <Button Style="{StaticResource QuickRangeButton}" Content="近 24 小时"
+                                        <Button Style="{StaticResource QuickRangeButton}" Content="{loc:Tr History.Range.Last24Hours}"
                                                 Command="{Binding SetTrendRangeCommand}" CommandParameter="24h"/>
-                                        <Button Style="{StaticResource QuickRangeButton}" Content="近 7 天"
+                                        <Button Style="{StaticResource QuickRangeButton}" Content="{loc:Tr History.Range.Last7Days}"
                                                 Command="{Binding SetTrendRangeCommand}" CommandParameter="7d"/>
-                                        <Button Style="{StaticResource QuickRangeButton}" Content="今天"
+                                        <Button Style="{StaticResource QuickRangeButton}" Content="{loc:Tr Common.Range.Today}"
                                                 Command="{Binding SetTrendRangeCommand}" CommandParameter="today"/>
-                                        <Button Style="{StaticResource QuickRangeButton}" Content="昨天"
+                                        <Button Style="{StaticResource QuickRangeButton}" Content="{loc:Tr History.Range.Yesterday}"
                                                 Command="{Binding SetTrendRangeCommand}" CommandParameter="yesterday"
-                                                ToolTip="完整昨天 00:00–24:00，便于与首页磁盘卡对齐"/>
+                                                ToolTip="{loc:Tr History.Trend.YesterdayTooltip}"/>
                                     </WrapPanel>
                                 </DockPanel>
 
                                 <!-- 第二行:自定义时间 + 查询 -->
                                 <WrapPanel Orientation="Horizontal" Margin="0,10,0,0">
                                     <StackPanel Orientation="Horizontal" Margin="0,0,12,0">
-                                        <TextBlock Text="从" VerticalAlignment="Center"
+                                        <TextBlock Text="{loc:Tr History.Filter.From}" VerticalAlignment="Center"
                                                    FontSize="12" Foreground="{DynamicResource HintForegroundBrush}"
                                                    Margin="0,0,6,0"/>
                                         <controls:DateTimePicker SelectedDateTime="{Binding TrendFrom}" VerticalAlignment="Center"/>
                                     </StackPanel>
                                     <StackPanel Orientation="Horizontal" Margin="0,0,12,0"
-                                                ToolTip="统计截至所填时刻。选择次日 00:00 可查询前一天全天。">
-                                        <TextBlock Text="到" VerticalAlignment="Center"
+                                                ToolTip="{loc:Tr History.Trend.EndTimeTooltip}">
+                                        <TextBlock Text="{loc:Tr History.Filter.To}" VerticalAlignment="Center"
                                                    FontSize="12" Foreground="{DynamicResource HintForegroundBrush}"
                                                    Margin="0,0,6,0"/>
                                         <controls:DateTimePicker SelectedDateTime="{Binding TrendTo}" VerticalAlignment="Center"/>
@@ -651,17 +656,17 @@
                                             IsEnabled="{Binding IsQueryingTrend, Converter={StaticResource InverseBooleanConverter}}">
                                         <Button.Style>
                                             <Style TargetType="Button" BasedOn="{StaticResource QueryButton}">
-                                                <Setter Property="Content" Value="查询"/>
+                                                <Setter Property="Content" Value="{loc:Tr History.Button.Query}"/>
                                                 <Style.Triggers>
                                                     <DataTrigger Binding="{Binding IsQueryingTrend}" Value="True">
-                                                        <Setter Property="Content" Value="查询中…"/>
+                                                        <Setter Property="Content" Value="{loc:Tr History.Button.Querying}"/>
                                                     </DataTrigger>
                                                 </Style.Triggers>
                                             </Style>
                                         </Button.Style>
                                     </Button>
                                 </WrapPanel>
-                                <TextBlock Text="时间范围已变化，请点击查询" FontSize="11" Margin="0,8,0,0"
+                                <TextBlock Text="{loc:Tr History.Trend.RangeChanged}" FontSize="11" Margin="0,8,0,0"
                                            Foreground="{DynamicResource MutedForegroundBrush}"
                                            Visibility="{Binding HasPendingTrendRange, Converter={StaticResource BooleanToVisibilityConverter}}"/>
                                 <!-- 查询进行中细进度条 -->
@@ -687,9 +692,9 @@
                             <StackPanel>
                                 <DockPanel LastChildFill="False">
                                     <StackPanel DockPanel.Dock="Left">
-                                        <TextBlock Text="物理磁盘设备读写" FontSize="13" FontWeight="SemiBold"
+                                        <TextBlock Text="{loc:Tr History.Trend.PhysicalHeading}" FontSize="13" FontWeight="SemiBold"
                                                    Foreground="{DynamicResource ForegroundBrush}"/>
-                                        <TextBlock Text="Windows PhysicalDisk 设备计数（排除 _Total），与首页磁盘卡同源；一个设备可映射多个卷。"
+                                        <TextBlock Text="{loc:Tr History.Trend.PhysicalSubtitle}"
                                                    FontSize="11" Foreground="{DynamicResource HintForegroundBrush}"
                                                    TextWrapping="Wrap" Margin="0,2,0,0" Opacity="0.85"/>
                                     </StackPanel>
@@ -708,7 +713,7 @@
                                     </Grid.ColumnDefinitions>
                                     <Border Grid.Column="0" Style="{StaticResource MetricCard}" Margin="0,0,6,0">
                                         <StackPanel>
-                                            <TextBlock Text="设备总读" FontSize="11"
+                                            <TextBlock Text="{loc:Tr History.Trend.DeviceTotalRead}" FontSize="11"
                                                        Foreground="{DynamicResource ReadMetricBrush}"/>
                                             <TextBlock Text="{Binding DiskTotalReadText}" FontSize="17" FontWeight="Normal"
                                                        Foreground="{DynamicResource ReadMetricBrush}" Margin="0,4,0,0"
@@ -717,7 +722,7 @@
                                     </Border>
                                     <Border Grid.Column="1" Style="{StaticResource MetricCard}" Margin="6,0">
                                         <StackPanel>
-                                            <TextBlock Text="设备总写" FontSize="11"
+                                            <TextBlock Text="{loc:Tr History.Trend.DeviceTotalWrite}" FontSize="11"
                                                        Foreground="{DynamicResource WriteMetricBrush}"/>
                                             <TextBlock Text="{Binding DiskTotalWriteText}" FontSize="17" FontWeight="Normal"
                                                        Foreground="{DynamicResource WriteMetricBrush}" Margin="0,4,0,0"
@@ -725,9 +730,9 @@
                                         </StackPanel>
                                     </Border>
                                     <Border Grid.Column="2" Style="{StaticResource MetricCard}" Margin="6,0"
-                                            ToolTip="所选区间内任意单块物理盘的最高分钟采样读速；不是全盘合计，也不等同于主图的跨盘分钟均速。">
+                                            ToolTip="{loc:Tr History.Trend.PeakReadTooltip}">
                                         <StackPanel>
-                                            <TextBlock Text="单盘最高采样读速" FontSize="11"
+                                            <TextBlock Text="{loc:Tr History.Trend.SingleDiskPeakRead}" FontSize="11"
                                                        Foreground="{DynamicResource HintForegroundBrush}"/>
                                             <TextBlock Text="{Binding DiskPeakReadText}" FontSize="17" FontWeight="Normal"
                                                        Foreground="{DynamicResource ForegroundBrush}" Margin="0,4,0,0"
@@ -735,9 +740,9 @@
                                         </StackPanel>
                                     </Border>
                                     <Border Grid.Column="3" Style="{StaticResource MetricCard}" Margin="6,0,0,0"
-                                            ToolTip="所选区间内任意单块物理盘的最高分钟采样写速；不是全盘合计，也不等同于主图的跨盘分钟均速。">
+                                            ToolTip="{loc:Tr History.Trend.PeakWriteTooltip}">
                                         <StackPanel>
-                                            <TextBlock Text="单盘最高采样写速" FontSize="11"
+                                            <TextBlock Text="{loc:Tr History.Trend.SingleDiskPeakWrite}" FontSize="11"
                                                        Foreground="{DynamicResource HintForegroundBrush}"/>
                                             <TextBlock Text="{Binding DiskPeakWriteText}" FontSize="17" FontWeight="Normal"
                                                        Foreground="{DynamicResource ForegroundBrush}" Margin="0,4,0,0"
@@ -770,14 +775,14 @@
                                             <ColumnDefinition Width="*"/>
                                             <ColumnDefinition Width="*"/>
                                         </Grid.ColumnDefinitions>
-                                        <TextBlock Text="设备" FontSize="11" Foreground="{DynamicResource HintForegroundBrush}"/>
-                                        <TextBlock Grid.Column="1" Text="读" FontSize="11"
+                                        <TextBlock Text="{loc:Tr History.Column.Device}" FontSize="11" Foreground="{DynamicResource HintForegroundBrush}"/>
+                                        <TextBlock Grid.Column="1" Text="{loc:Tr History.Column.Read}" FontSize="11"
                                                    Foreground="{DynamicResource ReadMetricBrush}" TextAlignment="Right"/>
-                                        <TextBlock Grid.Column="2" Text="写" FontSize="11"
+                                        <TextBlock Grid.Column="2" Text="{loc:Tr History.Column.Write}" FontSize="11"
                                                    Foreground="{DynamicResource WriteMetricBrush}" TextAlignment="Right"/>
-                                        <TextBlock Grid.Column="3" Text="单盘峰值读" FontSize="11"
+                                        <TextBlock Grid.Column="3" Text="{loc:Tr History.Trend.SingleDiskPeakReadShort}" FontSize="11"
                                                    Foreground="{DynamicResource HintForegroundBrush}" TextAlignment="Right"/>
-                                        <TextBlock Grid.Column="4" Text="单盘峰值写" FontSize="11"
+                                        <TextBlock Grid.Column="4" Text="{loc:Tr History.Trend.SingleDiskPeakWriteShort}" FontSize="11"
                                                    Foreground="{DynamicResource HintForegroundBrush}" TextAlignment="Right"/>
                                     </Grid>
                                     <ItemsControl ItemsSource="{Binding DiskBreakdownRows}">
@@ -825,7 +830,7 @@
                                         <ColumnDefinition Width="Auto"/>
                                     </Grid.ColumnDefinitions>
                                     <StackPanel Grid.Column="0">
-                                        <TextBlock Text="应用统计口径" FontSize="13" FontWeight="SemiBold"
+                                        <TextBlock Text="{loc:Tr History.Trend.CaliberHeading}" FontSize="13" FontWeight="SemiBold"
                                                    Foreground="{DynamicResource ForegroundBrush}"/>
                                         <TextBlock Text="{Binding TrendCaliberStatusText}" FontSize="11"
                                                    Foreground="{DynamicResource HintForegroundBrush}"
@@ -833,11 +838,11 @@
                                     </StackPanel>
                                     <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center"
                                                 Margin="16,0,0,0">
-                                        <RadioButton Content="进程 I/O（默认）" GroupName="TrendCaliberGroup"
+                                        <RadioButton Content="{loc:Tr History.Trend.Caliber.Process}" GroupName="TrendCaliberGroup"
                                                      Style="{StaticResource SegmentPillStyle}"
                                                      IsChecked="{Binding IsProcessCaliber, Mode=TwoWay}"
                                                      VerticalAlignment="Center"/>
-                                        <RadioButton Content="按盘归因 · 文件层（ETW）" GroupName="TrendCaliberGroup"
+                                        <RadioButton Content="{loc:Tr History.Trend.Caliber.Etw}" GroupName="TrendCaliberGroup"
                                                      Style="{StaticResource SegmentPillStyle}"
                                                      IsChecked="{Binding IsDiskAttributionCaliber, Mode=TwoWay}"
                                                      VerticalAlignment="Center"/>
@@ -846,14 +851,14 @@
                                 <TextBlock Text="{Binding TrendUnknownTargetText}" FontSize="11"
                                            Foreground="{DynamicResource HintForegroundBrush}"
                                            TextWrapping="Wrap" Margin="0,6,0,0" Opacity="0.85"/>
-                                <Button Content="前往设置开启文件请求归因"
+                                <Button Content="{loc:Tr History.Trend.OpenSettingsEtw}"
                                         Margin="0,8,0,0" HorizontalAlignment="Left" Padding="10,4"
                                         Style="{StaticResource ShellButtonStyle}"
                                         Visibility="{Binding ShowEtwEnableCtaForTrend, Converter={StaticResource BooleanToVisibilityConverter}}"
                                         Command="{Binding DataContext.OpenSettingsTabCommand, RelativeSource={RelativeSource AncestorType=Window}}"
                                         CommandParameter="1"
-                                        ToolTip="打开设置 → 监控性能，启用高级精准定位（ETW 文件请求按目标卷归因）"/>
-                                <TextBlock Text="读写占比与应用×盘热力图仅在「按盘归因 · 文件层」口径下显示。"
+                                        ToolTip="{loc:Tr History.Trend.OpenSettingsEtwTooltip}"/>
+                                <TextBlock Text="{loc:Tr History.Trend.CaliberNote}"
                                            FontSize="10" Foreground="{DynamicResource HintForegroundBrush}"
                                            Margin="0,6,0,0" Opacity="0.8" TextWrapping="Wrap"/>
                             </StackPanel>
@@ -862,12 +867,12 @@
                         <!-- 汇总指标 -->
                         <StackPanel Grid.Row="3" Margin="0,0,0,14">
                             <DockPanel Margin="0,0,0,8">
-                                <Button DockPanel.Dock="Right" Content="返回全部应用" Padding="10,4" Margin="8,0,0,0"
+                                <Button DockPanel.Dock="Right" Content="{loc:Tr History.Trend.BackToAllApps}" Padding="10,4" Margin="8,0,0,0"
                                         Style="{StaticResource ShellButtonStyle}" Command="{Binding SelectAppCommand}"
-                                        CommandParameter="全部应用"
+                                        CommandParameter="{x:Static models:HistoryFilterKeys.AllApps}"
                                         Visibility="{Binding HasPrimaryTrendApp, Converter={StaticResource BooleanToVisibilityConverter}}"/>
                                 <TextBlock VerticalAlignment="Center" FontSize="13"
-                                           Text="{Binding PrimaryTrendLabel, StringFormat='应用汇总 · {0}'}"
+                                           Text="{Binding PrimaryTrendSummaryLabel}"
                                            ToolTip="{Binding PrimaryTrendLabel}" TextTrimming="CharacterEllipsis"
                                            Foreground="{DynamicResource ForegroundBrush}"/>
                             </DockPanel>
@@ -934,29 +939,29 @@
                                     <!-- 操作区先靠右布局,标题/状态占剩余宽度并允许换行,窄幅时不再挤掉导出与刻度 -->
                                     <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center"
                                                 Margin="12,0,0,0">
-                                        <CheckBox Content="叠加应用线" FontSize="11" VerticalAlignment="Center"
+                                        <CheckBox Content="{loc:Tr History.Trend.OverlayAppLine}" FontSize="11" VerticalAlignment="Center"
                                                   Margin="0,0,12,0" IsChecked="{Binding ShowAppOverlay}"
                                                   Visibility="{Binding HasDiskTrendData, Converter={StaticResource BooleanToVisibilityConverter}}"
-                                                  ToolTip="物理盘设备线始终显示；勾选后叠加当前应用口径的读写线"/>
-                                        <Button Content="物理趋势 CSV" FontSize="11" Padding="10,4" Margin="0,0,8,0"
+                                                  ToolTip="{loc:Tr History.Trend.OverlayAppLineTooltip}"/>
+                                        <Button Content="{loc:Tr History.Trend.ExportPhysicalCsv}" FontSize="11" Padding="10,4" Margin="0,0,8,0"
                                                 Command="{Binding ExportPhysicalTrendCsvCommand}"
-                                                ToolTip="导出本次成功查询的物理盘分钟时刻、读写字节与单盘峰值；空区间只写表头"
+                                                ToolTip="{loc:Tr History.Trend.ExportPhysicalCsvTooltip}"
                                                 Visibility="{Binding CanExportPhysicalTrend, Converter={StaticResource BooleanToVisibilityConverter}}"/>
-                                        <Button Content="应用趋势 CSV" FontSize="11" Padding="10,4" Margin="0,0,12,0"
-                                                Command="{Binding ExportTrendCsvCommand}" ToolTip="按当前应用口径导出趋势数据"
+                                        <Button Content="{loc:Tr History.Trend.ExportAppCsv}" FontSize="11" Padding="10,4" Margin="0,0,12,0"
+                                                Command="{Binding ExportTrendCsvCommand}" ToolTip="{loc:Tr History.Trend.ExportAppCsvTooltip}"
                                                 Visibility="{Binding CanExportActiveTrend, Converter={StaticResource BooleanToVisibilityConverter}}"/>
-                                        <TextBlock Text="刻度" FontSize="11" Foreground="{DynamicResource HintForegroundBrush}"
+                                        <TextBlock Text="{loc:Tr History.Trend.ScaleLabel}" FontSize="11" Foreground="{DynamicResource HintForegroundBrush}"
                                                    VerticalAlignment="Center" Margin="0,0,6,0"/>
-                                        <RadioButton x:Name="ScaleLinear" Content="自适应" FontSize="11" IsChecked="True"
+                                        <RadioButton x:Name="ScaleLinear" Content="{loc:Tr History.Trend.ScaleAuto}" FontSize="11" IsChecked="True"
                                                      VerticalAlignment="Center" Margin="0,0,8,0" Cursor="Hand"/>
-                                        <RadioButton x:Name="ScaleLog" Content="对数" FontSize="11"
+                                        <RadioButton x:Name="ScaleLog" Content="{loc:Tr History.Trend.ScaleLog}" FontSize="11"
                                                      VerticalAlignment="Center" Cursor="Hand"/>
                                     </StackPanel>
                                     <StackPanel>
                                         <StackPanel Orientation="Horizontal">
-                                            <TextBlock Text="读写分钟均速趋势" FontSize="13" FontWeight="Normal"
+                                            <TextBlock Text="{loc:Tr History.Trend.ChartTitle}" FontSize="13" FontWeight="Normal"
                                                        Foreground="{DynamicResource MutedForegroundBrush}"/>
-                                            <TextBlock Text="{Binding PrimaryTrendLabel, StringFormat=' · {0}'}" FontSize="11"
+                                            <TextBlock Text="{Binding PrimaryTrendSuffixLabel}" FontSize="11"
                                                        Foreground="{DynamicResource HintForegroundBrush}"
                                                        VerticalAlignment="Center" Margin="6,0,0,0"
                                                        Visibility="{Binding HasCompareApp, Converter={StaticResource BooleanToVisibilityConverter}}"/>
@@ -979,10 +984,10 @@
                                                              Width="40" Height="40"
                                                              Foreground="{DynamicResource HintForegroundBrush}"
                                                              Opacity="0.4"/>
-                                        <TextBlock Text="查询一次，查看应用读写趋势" FontSize="13"
+                                        <TextBlock Text="{loc:Tr History.Trend.EmptyUnqueriedTitle}" FontSize="13"
                                                    Foreground="{DynamicResource HintForegroundBrush}"
                                                    HorizontalAlignment="Center" Margin="0,10,0,0"/>
-                                        <TextBlock Text="在上方选择时间范围与应用后点击「查询」" FontSize="11"
+                                        <TextBlock Text="{loc:Tr History.Trend.EmptyUnqueriedBody}" FontSize="11"
                                                    Foreground="{DynamicResource HintForegroundBrush}"
                                                    HorizontalAlignment="Center" Margin="0,4,0,0" Opacity="0.7"/>
                                     </StackPanel>
@@ -992,10 +997,10 @@
                                                              Width="40" Height="40"
                                                              Foreground="{DynamicResource HintForegroundBrush}"
                                                              Opacity="0.4"/>
-                                        <TextBlock Text="暂无趋势数据" FontSize="13"
+                                        <TextBlock Text="{loc:Tr History.Trend.NoData}" FontSize="13"
                                                    Foreground="{DynamicResource HintForegroundBrush}"
                                                    HorizontalAlignment="Center" Margin="0,10,0,0"/>
-                                        <TextBlock Text="调整应用或时间范围后重新查询" FontSize="11"
+                                        <TextBlock Text="{loc:Tr History.Trend.EmptyNoDataBody}" FontSize="11"
                                                    Foreground="{DynamicResource HintForegroundBrush}"
                                                    HorizontalAlignment="Center" Margin="0,4,0,0" Opacity="0.7"/>
                                     </StackPanel>
@@ -1036,7 +1041,7 @@
                                             </DataTemplate>
                                         </ItemsControl.ItemTemplate>
                                     </ItemsControl>
-                                    <TextBlock Text="实线=读取 · 虚线=写入" FontSize="10" VerticalAlignment="Center"
+                                    <TextBlock Text="{loc:Tr History.Trend.LegendStyle}" FontSize="10" VerticalAlignment="Center"
                                                Foreground="{DynamicResource HintForegroundBrush}" Margin="0,0,0,0"/>
                                 </StackPanel>
                                 <!-- 经典单序列回退图例 -->
@@ -1046,14 +1051,14 @@
                                         <Rectangle Width="16" Height="3" RadiusX="1.5" RadiusY="1.5"
                                                    Fill="{DynamicResource ReadMetricBrush}"
                                                    VerticalAlignment="Center" Margin="0,0,6,0"/>
-                                        <TextBlock Text="读取" FontSize="11" VerticalAlignment="Center"
+                                        <TextBlock Text="{loc:Tr Common.Read}" FontSize="11" VerticalAlignment="Center"
                                                    Foreground="{DynamicResource MutedForegroundBrush}"/>
                                     </StackPanel>
                                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,2,16,0">
                                         <Border Width="16" Height="3" BorderThickness="1.5"
                                                 BorderBrush="{DynamicResource WriteMetricBrush}" CornerRadius="1.5"
                                                 VerticalAlignment="Center" Margin="0,0,6,0"/>
-                                        <TextBlock Text="写入" FontSize="11" VerticalAlignment="Center"
+                                        <TextBlock Text="{loc:Tr Common.Write}" FontSize="11" VerticalAlignment="Center"
                                                    Foreground="{DynamicResource MutedForegroundBrush}"/>
                                     </StackPanel>
                                 </StackPanel>
@@ -1065,11 +1070,11 @@
                                 Visibility="{Binding ShowTrendContributions, Converter={StaticResource BooleanToVisibilityConverter}}">
                             <StackPanel>
                                 <DockPanel Margin="0,0,0,10">
-                                    <Button DockPanel.Dock="Right" Content="返回全部应用" Padding="10,4" Margin="8,0,0,0"
+                                    <Button DockPanel.Dock="Right" Content="{loc:Tr History.Trend.BackToAllApps}" Padding="10,4" Margin="8,0,0,0"
                                             Style="{StaticResource ShellButtonStyle}" Command="{Binding SelectAppCommand}"
-                                            CommandParameter="全部应用"
+                                            CommandParameter="{x:Static models:HistoryFilterKeys.AllApps}"
                                             Visibility="{Binding HasPrimaryTrendApp, Converter={StaticResource BooleanToVisibilityConverter}}"/>
-                                    <TextBlock Text="全部应用贡献排行" FontSize="13" VerticalAlignment="Center"
+                                    <TextBlock Text="{loc:Tr History.Contribution.Title}" FontSize="13" VerticalAlignment="Center"
                                                Foreground="{DynamicResource MutedForegroundBrush}"/>
                                 </DockPanel>
                                 <TextBlock Text="{Binding TrendContributionCoverageText}" FontSize="11" TextWrapping="Wrap"
@@ -1098,7 +1103,7 @@
                                                     </DataTemplate>
                                                 </GridViewColumn.CellTemplate>
                                             </GridViewColumn>
-                                            <GridViewColumn Width="100">
+                                            <GridViewColumn Width="110">
                                                 <GridViewColumn.Header>
                                                     <GridViewColumnHeader Content="{Binding TrendContributionTotalHeader}"
                                                                           Command="{Binding SortTrendContributionsCommand}"
@@ -1112,7 +1117,7 @@
                                                     </DataTemplate>
                                                 </GridViewColumn.CellTemplate>
                                             </GridViewColumn>
-                                            <GridViewColumn Width="90">
+                                            <GridViewColumn Width="100">
                                                 <GridViewColumn.Header>
                                                     <GridViewColumnHeader Content="{Binding TrendContributionReadHeader}"
                                                                           Command="{Binding SortTrendContributionsCommand}"
@@ -1126,7 +1131,7 @@
                                                     </DataTemplate>
                                                 </GridViewColumn.CellTemplate>
                                             </GridViewColumn>
-                                            <GridViewColumn Width="90">
+                                            <GridViewColumn Width="100">
                                                 <GridViewColumn.Header>
                                                     <GridViewColumnHeader Content="{Binding TrendContributionWriteHeader}"
                                                                           Command="{Binding SortTrendContributionsCommand}"
@@ -1140,12 +1145,12 @@
                                                     </DataTemplate>
                                                 </GridViewColumn.CellTemplate>
                                             </GridViewColumn>
-                                            <GridViewColumn Width="80">
+                                            <GridViewColumn Width="90">
                                                 <GridViewColumn.Header>
                                                     <GridViewColumnHeader Content="{Binding TrendContributionShareHeader}"
                                                                           Command="{Binding SortTrendContributionsCommand}"
                                                                           CommandParameter="{x:Static vm:TrendContributionSortColumn.Share}"
-                                                                          ToolTip="该应用读写合计占全部应用读写合计的比例。点击排序，再次点击反转顺序"/>
+                                                                          ToolTip="{loc:Tr History.Contribution.ShareTooltip}"/>
                                                 </GridViewColumn.Header>
                                                 <GridViewColumn.CellTemplate>
                                                     <DataTemplate>
@@ -1169,29 +1174,30 @@
                             <StackPanel>
                                 <DockPanel Margin="0,0,0,10" LastChildFill="False">
                                     <StackPanel DockPanel.Dock="Left">
-                                        <TextBlock Text="读写占比 · 应用分布（ETW 按盘归因）" FontSize="13" FontWeight="SemiBold"
+                                        <TextBlock Text="{loc:Tr History.Share.Title}" FontSize="13" FontWeight="SemiBold"
                                                    Foreground="{DynamicResource ForegroundBrush}"/>
                                         <TextBlock Text="{Binding ShareStatusText}" FontSize="11" FontWeight="Normal"
                                                    Foreground="{DynamicResource HintForegroundBrush}"
                                                    TextWrapping="Wrap" LineHeight="18"
                                                    Margin="0,2,0,0" Opacity="0.85"
                                                    Visibility="{Binding HasShareStatus, Converter={StaticResource BooleanToVisibilityConverter}}"/>
-                                        <Button Content="前往设置开启文件请求归因"
+                                        <Button Content="{loc:Tr History.Trend.OpenSettingsEtw}"
                                                 Margin="0,8,0,0" HorizontalAlignment="Left" Padding="10,4"
                                                 Style="{StaticResource ShellButtonStyle}"
                                                 Visibility="{Binding ShowEtwEnableCtaForShare, Converter={StaticResource BooleanToVisibilityConverter}}"
                                                 Command="{Binding DataContext.OpenSettingsTabCommand, RelativeSource={RelativeSource AncestorType=Window}}"
                                                 CommandParameter="1"
-                                                ToolTip="打开设置 → 监控性能，启用高级精准定位（ETW 文件请求按目标卷归因）"/>
+                                                ToolTip="{loc:Tr History.Trend.OpenSettingsEtwTooltip}"/>
                                     </StackPanel>
                                     <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
-                                        <TextBlock Text="盘筛选" FontSize="12" VerticalAlignment="Center"
+                                        <TextBlock Text="{loc:Tr History.Share.DiskFilterLabel}" FontSize="12" VerticalAlignment="Center"
                                                    Foreground="{DynamicResource HintForegroundBrush}" Margin="0,0,8,0"/>
                                         <ComboBox Width="140" VerticalAlignment="Center"
                                                   ItemsSource="{Binding ShareDiskOptions}"
-                                                  SelectedItem="{Binding SelectedShareDisk}"
+                                                  DisplayMemberPath="Label" SelectedValuePath="Key"
+                                                  SelectedValue="{Binding SelectedShareDisk}"
                                                   IsEditable="False" FontSize="12" Padding="8,4"
-                                                  ToolTip="按文件请求目标卷筛选应用占比（ETW 已识别卷，排除未识别目标）"/>
+                                                  ToolTip="{loc:Tr History.Share.DiskFilterTooltip}"/>
                                     </StackPanel>
                                 </DockPanel>
                                 <controls:AppContributionBar Segments="{Binding ShareSegments}"
@@ -1209,22 +1215,22 @@
                             <StackPanel>
                                 <DockPanel Margin="0,0,0,10" LastChildFill="False">
                                     <StackPanel DockPanel.Dock="Left">
-                                        <TextBlock Text="应用×目标卷热力图（ETW 文件请求）" FontSize="13" FontWeight="SemiBold"
+                                        <TextBlock Text="{loc:Tr History.Heatmap.AppDisk.Title}" FontSize="13" FontWeight="SemiBold"
                                                    Foreground="{DynamicResource ForegroundBrush}"/>
-                                        <TextBlock Text="颜色越深表示该应用在该目标卷上的文件请求字节越多；未识别目标卷的请求不会显示在这里。" FontSize="10"
+                                        <TextBlock Text="{loc:Tr History.Heatmap.AppDisk.Subtitle}" FontSize="10"
                                                    Foreground="{DynamicResource HintForegroundBrush}" Margin="0,2,0,0" Opacity="0.85"/>
                                         <TextBlock Text="{Binding AppDiskHeatmapStatusText}" FontSize="11" FontWeight="Normal"
                                                    Foreground="{DynamicResource HintForegroundBrush}"
                                                    TextWrapping="Wrap" LineHeight="18"
                                                    Margin="0,2,0,0" Opacity="0.85"
                                                    Visibility="{Binding HasAppDiskHeatmapStatus, Converter={StaticResource BooleanToVisibilityConverter}}"/>
-                                        <Button Content="前往设置开启文件请求归因"
+                                        <Button Content="{loc:Tr History.Trend.OpenSettingsEtw}"
                                                 Margin="0,8,0,0" HorizontalAlignment="Left" Padding="10,4"
                                                 Style="{StaticResource ShellButtonStyle}"
                                                 Visibility="{Binding ShowEtwEnableCtaForHeatmap, Converter={StaticResource BooleanToVisibilityConverter}}"
                                                 Command="{Binding DataContext.OpenSettingsTabCommand, RelativeSource={RelativeSource AncestorType=Window}}"
                                                 CommandParameter="1"
-                                                ToolTip="打开设置 → 监控性能，启用高级精准定位（ETW 文件请求按目标卷归因）"/>
+                                                ToolTip="{loc:Tr History.Trend.OpenSettingsEtwTooltip}"/>
                                     </StackPanel>
                                 </DockPanel>
                                 <ScrollViewer MaxHeight="260" VerticalScrollBarVisibility="Hidden" HorizontalScrollBarVisibility="Disabled"
@@ -1314,7 +1320,7 @@
                                 <!-- 色阶图例 -->
                                 <StackPanel Orientation="Horizontal" Margin="140,8,0,0" VerticalAlignment="Center"
                                             Visibility="{Binding HasAppDiskHeatmap, Converter={StaticResource BooleanToVisibilityConverter}}">
-                                    <TextBlock Text="少" FontSize="11" Foreground="{DynamicResource HintForegroundBrush}" VerticalAlignment="Center"/>
+                                    <TextBlock Text="{loc:Tr History.Heatmap.Legend.Less}" FontSize="11" Foreground="{DynamicResource HintForegroundBrush}" VerticalAlignment="Center"/>
                                     <Rectangle Width="80" Height="8" RadiusX="2" RadiusY="2" Margin="6,0">
                                         <Rectangle.Fill>
                                             <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
@@ -1323,8 +1329,8 @@
                                             </LinearGradientBrush>
                                         </Rectangle.Fill>
                                     </Rectangle>
-                                    <TextBlock Text="多" FontSize="11" Foreground="{DynamicResource HintForegroundBrush}" VerticalAlignment="Center"/>
-                                    <TextBlock Text="(空色 = 无此范围数据)" FontSize="10" Margin="10,0,0,0"
+                                    <TextBlock Text="{loc:Tr History.Heatmap.Legend.More}" FontSize="11" Foreground="{DynamicResource HintForegroundBrush}" VerticalAlignment="Center"/>
+                                    <TextBlock Text="{loc:Tr History.Heatmap.EmptyLegend}" FontSize="10" Margin="10,0,0,0"
                                                Foreground="{DynamicResource HintForegroundBrush}" VerticalAlignment="Center"/>
                                 </StackPanel>
                                 <!-- 应用×盘热力图单元格明细(点击色块后显示) -->
@@ -1338,7 +1344,7 @@
                                                 Background="Transparent" BorderThickness="0"
                                                 Foreground="{DynamicResource MutedForegroundBrush}"
                                                 Cursor="Hand"
-                                                ToolTip="关闭明细"
+                                                ToolTip="{loc:Tr History.Heatmap.CloseDetailTooltip}"
                                                 Command="{Binding ClearSelectedAppDiskHeatCellCommand}"/>
                                         <TextBlock Text="{Binding SelectedAppDiskHeatCell.DetailText}"
                                                    FontSize="12" FontFamily="Consolas"
@@ -1353,29 +1359,29 @@
                         <!-- 常驻口径说明:避免把物理设备计数、旧卷参考、应用逻辑 I/O 与 ETW 文件请求混为一谈 -->
                         <Border Grid.Row="8" Style="{StaticResource CardBorderStyle}" Margin="0,0,0,14" Padding="16,14">
                             <StackPanel>
-                                <TextBlock Text="口径说明" FontSize="13" FontWeight="SemiBold"
+                                <TextBlock Text="{loc:Tr History.CaliberNotes.Title}" FontSize="13" FontWeight="SemiBold"
                                            Foreground="{DynamicResource ForegroundBrush}" Margin="0,0,0,6"/>
                                 <TextBlock FontSize="11" Foreground="{DynamicResource HintForegroundBrush}"
                                            TextWrapping="Wrap" LineHeight="18" Opacity="0.85"
-                                           Text="• 物理磁盘设备读写：来自 Windows PhysicalDisk 累积计数器差分（排除 _Total），是设备层主统计；一个设备可映射多个卷。"/>
+                                           Text="{loc:Tr History.CaliberNotes.Item1}"/>
                                 <TextBlock FontSize="11" Foreground="{DynamicResource HintForegroundBrush}"
                                            TextWrapping="Wrap" LineHeight="18" Opacity="0.85" Margin="0,4,0,0"
-                                           Text="• 旧卷参考：按 LogicalDisk 盘符/卷记录，仅在下方单独显示，不补进物理主图与主汇总。"/>
+                                           Text="{loc:Tr History.CaliberNotes.Item2}"/>
                                 <TextBlock FontSize="11" Foreground="{DynamicResource HintForegroundBrush}"
                                            TextWrapping="Wrap" LineHeight="18" Opacity="0.85" Margin="0,4,0,0"
-                                           Text="• 进程 I/O：来自 GetProcessIoCounters，覆盖能采样的用户进程，含网络、命名管道、缓存命中；可能高于或低于设备读写，不能相加。"/>
+                                           Text="{loc:Tr History.CaliberNotes.Item3}"/>
                                 <TextBlock FontSize="11" Foreground="{DynamicResource HintForegroundBrush}"
                                            TextWrapping="Wrap" LineHeight="18" Opacity="0.85" Margin="0,4,0,0"
-                                           Text="• 按盘归因 · 文件层累计 ETW 文件请求字节，包含缓存访问。设备读写量见物理盘汇总，未识别目标盘的请求量单列。"/>
+                                           Text="{loc:Tr History.CaliberNotes.Item4}"/>
                                 <TextBlock FontSize="11" Foreground="{DynamicResource HintForegroundBrush}"
                                            TextWrapping="Wrap" LineHeight="18" Opacity="0.85" Margin="0,4,0,0"
-                                           Text="• 范围：首页「今日」从本次启动或零点起算；历史趋势包含当天所有会话；分钟明细按保留设置滚动清理。"/>
+                                           Text="{loc:Tr History.CaliberNotes.Item5}"/>
                             </StackPanel>
                         </Border>
                     </Grid>
                 </ScrollViewer>
             </TabItem>
-            <TabItem Header="异常回溯">
+            <TabItem Tag="Anomalies" Header="{loc:Tr History.Tab.Anomalies}">
                 <Border Padding="24,16">
                     <Grid>
                         <Grid.RowDefinitions>
@@ -1389,32 +1395,33 @@
                                 <!-- 第一行:快捷时间 + 磁盘 -->
                                 <DockPanel>
                                     <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Margin="16,0,0,0">
-                                        <TextBlock Text="磁盘" VerticalAlignment="Center"
+                                        <TextBlock Text="{loc:Tr Common.Disk}" VerticalAlignment="Center"
                                                    FontSize="12" Foreground="{DynamicResource HintForegroundBrush}"
                                                    Margin="0,0,8,0"/>
                                         <ComboBox Width="180"
                                                   ItemsSource="{Binding KnownDisks}"
-                                                  SelectedItem="{Binding SelectedDisk}"
+                                                  DisplayMemberPath="Label" SelectedValuePath="Key"
+                                                  SelectedValue="{Binding SelectedDisk}"
                                                   VerticalAlignment="Center"/>
                                     </StackPanel>
                                     <StackPanel Orientation="Horizontal">
-                                        <Button Style="{StaticResource QuickRangeButton}" Content="近 24 小时"
+                                        <Button Style="{StaticResource QuickRangeButton}" Content="{loc:Tr History.Range.Last24Hours}"
                                                 Command="{Binding SetAnomalyRangeCommand}" CommandParameter="24h"/>
-                                        <Button Style="{StaticResource QuickRangeButton}" Content="近 7 天"
+                                        <Button Style="{StaticResource QuickRangeButton}" Content="{loc:Tr History.Range.Last7Days}"
                                                 Command="{Binding SetAnomalyRangeCommand}" CommandParameter="7d"/>
-                                        <Button Style="{StaticResource QuickRangeButton}" Content="近 30 天"
+                                        <Button Style="{StaticResource QuickRangeButton}" Content="{loc:Tr History.Range.Last30Days}"
                                                 Command="{Binding SetAnomalyRangeCommand}" CommandParameter="30d"/>
                                     </StackPanel>
                                 </DockPanel>
 
                                 <!-- 第二行:自定义时间 + 查询 -->
                                 <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
-                                    <TextBlock Text="从" VerticalAlignment="Center"
+                                    <TextBlock Text="{loc:Tr History.Filter.From}" VerticalAlignment="Center"
                                                FontSize="12" Foreground="{DynamicResource HintForegroundBrush}"
                                                Margin="0,0,6,0"/>
                                     <controls:DateTimePicker SelectedDateTime="{Binding AnomalyFrom}"
                                                               VerticalAlignment="Center"/>
-                                    <TextBlock Text="到" VerticalAlignment="Center"
+                                    <TextBlock Text="{loc:Tr History.Filter.To}" VerticalAlignment="Center"
                                                FontSize="12" Foreground="{DynamicResource HintForegroundBrush}"
                                                Margin="12,0,6,0"/>
                                     <controls:DateTimePicker SelectedDateTime="{Binding AnomalyTo}"
@@ -1424,10 +1431,10 @@
                                             IsEnabled="{Binding IsQueryingAnomaly, Converter={StaticResource InverseBooleanConverter}}">
                                         <Button.Style>
                                             <Style TargetType="Button" BasedOn="{StaticResource QueryButton}">
-                                                <Setter Property="Content" Value="查询"/>
+                                                <Setter Property="Content" Value="{loc:Tr History.Button.Query}"/>
                                                 <Style.Triggers>
                                                     <DataTrigger Binding="{Binding IsQueryingAnomaly}" Value="True">
-                                                        <Setter Property="Content" Value="查询中…"/>
+                                                        <Setter Property="Content" Value="{loc:Tr History.Button.Querying}"/>
                                                     </DataTrigger>
                                                 </Style.Triggers>
                                             </Style>
@@ -1462,7 +1469,7 @@
                             </Grid.ColumnDefinitions>
                             <Border Grid.Column="0" Style="{StaticResource MetricCard}">
                                 <StackPanel>
-                                    <TextBlock Text="异常总数" FontSize="11"
+                                    <TextBlock Text="{loc:Tr History.Anomaly.Stat.Total}" FontSize="11"
                                                Foreground="{DynamicResource HintForegroundBrush}"/>
                                     <TextBlock Text="{Binding AnomalyTotalText}" FontSize="18" FontWeight="Normal"
                                                FontFamily="Consolas"
@@ -1473,7 +1480,7 @@
                             </Border>
                             <Border Grid.Column="1" Style="{StaticResource MetricCard}">
                                 <StackPanel>
-                                    <TextBlock Text="持续中" FontSize="11"
+                                    <TextBlock Text="{loc:Tr Anomaly.Status.Active}" FontSize="11"
                                                Foreground="{DynamicResource HintForegroundBrush}"/>
                                     <TextBlock Text="{Binding AnomalyActiveText}" FontSize="18" FontWeight="Normal"
                                                FontFamily="Consolas"
@@ -1482,7 +1489,7 @@
                             </Border>
                             <Border Grid.Column="2" Style="{StaticResource MetricCard}">
                                 <StackPanel>
-                                    <TextBlock Text="已恢复" FontSize="11"
+                                    <TextBlock Text="{loc:Tr Anomaly.Status.Recovered}" FontSize="11"
                                                Foreground="{DynamicResource HintForegroundBrush}"/>
                                     <TextBlock Text="{Binding AnomalyRecoveredText}" FontSize="18" FontWeight="Normal"
                                                FontFamily="Consolas"
@@ -1491,7 +1498,7 @@
                             </Border>
                             <Border Grid.Column="3" Style="{StaticResource MetricCard}">
                                 <StackPanel>
-                                    <TextBlock Text="最高峰值" FontSize="11"
+                                    <TextBlock Text="{loc:Tr History.Anomaly.Stat.Peak}" FontSize="11"
                                                Foreground="{DynamicResource HintForegroundBrush}"/>
                                     <TextBlock Text="{Binding AnomalyPeakText}" FontSize="18" FontWeight="Normal"
                                                FontFamily="Consolas"
@@ -1512,10 +1519,10 @@
                                     <RowDefinition Height="Auto"/>
                                 </Grid.RowDefinitions>
                                 <DockPanel Grid.Row="0" Margin="0,0,0,10" LastChildFill="False">
-                                    <TextBlock Text="异常事件明细" FontSize="13" FontWeight="Normal"
+                                    <TextBlock Text="{loc:Tr History.Anomaly.ListTitle}" FontSize="13" FontWeight="Normal"
                                                Foreground="{DynamicResource MutedForegroundBrush}" DockPanel.Dock="Left"/>
                                     <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
-                                        <Button Content="导出 CSV" FontSize="11" Padding="10,4"
+                                        <Button Content="{loc:Tr History.Button.ExportCsv}" FontSize="11" Padding="10,4"
                                                 Command="{Binding ExportAnomalyCsvCommand}"
                                                 Visibility="{Binding HasAnomalyData, Converter={StaticResource BooleanToVisibilityConverter}}"/>
                                         <TextBlock Text="{Binding AnomalyStatusText}" FontSize="11"
@@ -1532,10 +1539,10 @@
                                                              Width="40" Height="40"
                                                              Foreground="{DynamicResource HintForegroundBrush}"
                                                              Opacity="0.4"/>
-                                        <TextBlock Text="查询一次，回溯该时段的异常事件" FontSize="13"
+                                        <TextBlock Text="{loc:Tr History.Anomaly.EmptyUnqueriedTitle}" FontSize="13"
                                                    Foreground="{DynamicResource HintForegroundBrush}"
                                                    HorizontalAlignment="Center" Margin="0,10,0,0"/>
-                                        <TextBlock Text="在上方选择时间范围后点击「查询」" FontSize="11"
+                                        <TextBlock Text="{loc:Tr History.Anomaly.EmptyUnqueriedBody}" FontSize="11"
                                                    Foreground="{DynamicResource HintForegroundBrush}"
                                                    HorizontalAlignment="Center" Margin="0,4,0,0" Opacity="0.7"/>
                                     </StackPanel>
@@ -1545,10 +1552,10 @@
                                                              Width="40" Height="40"
                                                              Foreground="{DynamicResource HintForegroundBrush}"
                                                              Opacity="0.4"/>
-                                        <TextBlock Text="该时间段没有异常记录" FontSize="13"
+                                        <TextBlock Text="{loc:Tr History.Anomaly.Empty}" FontSize="13"
                                                    Foreground="{DynamicResource HintForegroundBrush}"
                                                    HorizontalAlignment="Center" Margin="0,10,0,0"/>
-                                        <TextBlock Text="所选磁盘在此期间未检测到异常读写" FontSize="11"
+                                        <TextBlock Text="{loc:Tr History.Anomaly.EmptyBody}" FontSize="11"
                                                    Foreground="{DynamicResource HintForegroundBrush}"
                                                    HorizontalAlignment="Center" Margin="0,4,0,0" Opacity="0.7"/>
                                     </StackPanel>
@@ -1568,7 +1575,7 @@
                                                ItemContainerStyle="{StaticResource AnomalyHistoryListItemStyle}">
                                         <ListView.View>
                                             <GridView ColumnHeaderContainerStyle="{StaticResource TableHeaderStyle}">
-                                                <GridViewColumn Header="时间" Width="120">
+                                                <GridViewColumn Header="{loc:Tr Anomaly.Column.Time}" Width="120">
                                                     <GridViewColumn.CellTemplate>
                                                         <DataTemplate>
                                                             <TextBlock Text="{Binding StartedAtText}" Style="{StaticResource DataListBodyTextStyle}"
@@ -1576,7 +1583,7 @@
                                                         </DataTemplate>
                                                     </GridViewColumn.CellTemplate>
                                                 </GridViewColumn>
-                                                <GridViewColumn x:Name="AnomalyObjectColumn" Header="事件对象" Width="80">
+                                                <GridViewColumn x:Name="AnomalyObjectColumn" Header="{loc:Tr Anomaly.Column.Object}" Width="80">
                                                     <GridViewColumn.CellTemplate>
                                                         <DataTemplate>
                                                             <TextBlock Text="{Binding EventObjectText}" Style="{StaticResource DataListBodyTextStyle}"
@@ -1584,15 +1591,15 @@
                                                         </DataTemplate>
                                                     </GridViewColumn.CellTemplate>
                                                 </GridViewColumn>
-                                                <GridViewColumn Header="异常类型" Width="120"
+                                                <GridViewColumn Header="{loc:Tr Anomaly.Column.Type}" Width="120"
                                                                 CellTemplate="{StaticResource AnomalyTypeColumnTemplate}"/>
-                                                <GridViewColumn Header="关键指标" Width="110"
+                                                <GridViewColumn Header="{loc:Tr Anomaly.Column.Metrics}" Width="110"
                                                                 CellTemplate="{StaticResource AnomalyMetricsColumnTemplate}"/>
-                                                <GridViewColumn Header="状态" Width="80"
+                                                <GridViewColumn Header="{loc:Tr Anomaly.Column.Status}" Width="80"
                                                                 CellTemplate="{StaticResource AnomalyStatusBadgeTemplate}"/>
-                                                <GridViewColumn x:Name="AnomalySuspectColumn" Header="关联应用" Width="120"
+                                                <GridViewColumn x:Name="AnomalySuspectColumn" Header="{loc:Tr Anomaly.Column.Apps}" Width="120"
                                                                 CellTemplate="{StaticResource AnomalySuspectColumnTemplate}"/>
-                                                <GridViewColumn Header="持续" Width="70">
+                                                <GridViewColumn Header="{loc:Tr Anomaly.Row.Duration}" Width="70">
                                                     <GridViewColumn.CellTemplate>
                                                         <DataTemplate>
                                                             <TextBlock Text="{Binding DurationText}" Style="{StaticResource DataListBodyTextStyle}"
@@ -1621,15 +1628,15 @@
                                             <DockPanel>
                                                 <StackPanel DockPanel.Dock="Bottom" Margin="0,14,0,0">
                                                     <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-                                                        <Button Content="查看实时异常页"
+                                                        <Button Content="{loc:Tr History.Anomaly.OpenLivePage}"
                                                                 FontSize="12" Padding="10,5"
                                                                 Click="OnViewLiveAnomalyClick"
-                                                                ToolTip="跳转到实时异常事件页"/>
-                                                        <Button Content="复制事件信息"
+                                                                ToolTip="{loc:Tr History.Anomaly.OpenLivePageTooltip}"/>
+                                                        <Button Content="{loc:Tr History.Anomaly.CopyInfo}"
                                                                 FontSize="12" Padding="10,5" Margin="8,0,0,0"
                                                                 Command="{Binding CopyEventInfoCommand}"
                                                                 CommandParameter="{Binding SelectedAnomalyEvent}"/>
-                                                        <Button Content="关闭"
+                                                        <Button Content="{loc:Tr Common.Close}"
                                                                 FontSize="12" Padding="10,5" Margin="8,0,0,0"
                                                                 Click="OnCloseAnomalyDetailClick"/>
                                                     </StackPanel>
@@ -1637,74 +1644,74 @@
                                                                 Foreground="{DynamicResource HintForegroundBrush}"
                                                                 Margin="0,8,0,0" TextWrapping="Wrap"
                                                                 HorizontalAlignment="Right" TextAlignment="Right"
-                                                                Text="注:实时异常页展示当前活动异常;历史事件可在该页按时间回溯。"/>
+                                                                Text="{loc:Tr History.Anomaly.LiveNote}"/>
                                                 </StackPanel>
                                                 <ScrollViewer VerticalScrollBarVisibility="Hidden"
                                                               HorizontalScrollBarVisibility="Disabled">
                                                     <StackPanel DataContext="{Binding SelectedAnomalyEvent}">
-                                                        <TextBlock Text="事件详情" FontSize="15" FontWeight="Normal"
+                                                        <TextBlock Text="{loc:Tr Anomaly.Detail.Title}" FontSize="15" FontWeight="Normal"
                                                                    Margin="0,0,0,14"
                                                                    Foreground="{DynamicResource ForegroundBrush}"/>
                                                         <TextBlock FontSize="13" Margin="0,5,0,5">
-                                                            <Run Text="开始时间 " Foreground="{DynamicResource HintForegroundBrush}"/>
+                                                            <Run Text="{loc:Tr History.Anomaly.Detail.StartedAt}" Foreground="{DynamicResource HintForegroundBrush}"/>
                                                             <Run Text="{Binding StartedAtText, Mode=OneWay}" FontFamily="Consolas" Foreground="{DynamicResource ForegroundBrush}"/>
                                                         </TextBlock>
                                                         <TextBlock FontSize="13" Margin="0,5,0,5">
-                                                            <Run Text="恢复时间 " Foreground="{DynamicResource HintForegroundBrush}"/>
+                                                            <Run Text="{loc:Tr History.Anomaly.Detail.EndedAt}" Foreground="{DynamicResource HintForegroundBrush}"/>
                                                             <Run Text="{Binding EndedAtText, Mode=OneWay}" FontFamily="Consolas" Foreground="{DynamicResource ForegroundBrush}"/>
                                                         </TextBlock>
                                                         <TextBlock FontSize="13" Margin="0,5,0,5">
-                                                            <Run Text="持续时长 " Foreground="{DynamicResource HintForegroundBrush}"/>
+                                                            <Run Text="{loc:Tr History.Anomaly.Detail.Duration}" Foreground="{DynamicResource HintForegroundBrush}"/>
                                                             <Run Text="{Binding DurationText, Mode=OneWay}" Foreground="{DynamicResource ForegroundBrush}"/>
                                                         </TextBlock>
                                                         <TextBlock FontSize="13" Margin="0,5,0,5">
-                                                            <Run Text="事件对象 " Foreground="{DynamicResource HintForegroundBrush}"/>
+                                                            <Run Text="{loc:Tr History.Anomaly.Detail.Object}" Foreground="{DynamicResource HintForegroundBrush}"/>
                                                             <Run Text="{Binding EventObjectText, Mode=OneWay}" Foreground="{DynamicResource ForegroundBrush}"/>
                                                         </TextBlock>
                                                         <TextBlock FontSize="13" Margin="0,5,0,5">
-                                                            <Run Text="异常类型 " Foreground="{DynamicResource HintForegroundBrush}"/>
+                                                            <Run Text="{loc:Tr History.Anomaly.Detail.Type}" Foreground="{DynamicResource HintForegroundBrush}"/>
                                                             <Run Text="{Binding TypeText, Mode=OneWay}" Foreground="{DynamicResource ForegroundBrush}"/>
                                                         </TextBlock>
                                                         <TextBlock FontSize="13" Margin="0,5,0,5">
-                                                            <Run Text="方向 " Foreground="{DynamicResource HintForegroundBrush}"/>
+                                                            <Run Text="{loc:Tr History.Anomaly.Detail.Direction}" Foreground="{DynamicResource HintForegroundBrush}"/>
                                                             <Run Text="{Binding DirectionText, Mode=OneWay}" Foreground="{DynamicResource ForegroundBrush}"/>
                                                         </TextBlock>
                                                         <TextBlock FontSize="13" Margin="0,5,0,5">
-                                                            <Run Text="严重度 " Foreground="{DynamicResource HintForegroundBrush}"/>
+                                                            <Run Text="{loc:Tr History.Anomaly.Detail.Severity}" Foreground="{DynamicResource HintForegroundBrush}"/>
                                                             <Run Text="{Binding SeverityText, Mode=OneWay}" Foreground="{DynamicResource ForegroundBrush}"/>
                                                         </TextBlock>
                                                         <TextBlock FontSize="13" Margin="0,5,0,5">
-                                                            <Run Text="峰值速度 " Foreground="{DynamicResource HintForegroundBrush}"/>
+                                                            <Run Text="{loc:Tr History.Anomaly.Detail.PeakSpeed}" Foreground="{DynamicResource HintForegroundBrush}"/>
                                                             <Run Text="{Binding PeakSourceText, Mode=OneWay}" Foreground="{DynamicResource HintForegroundBrush}"/>
                                                             <Run Text=" " Foreground="{DynamicResource HintForegroundBrush}"/>
                                                             <Run Text="{Binding PeakText, Mode=OneWay}" FontFamily="Consolas" Foreground="{DynamicResource WriteMetricBrush}"/>
                                                         </TextBlock>
                                                         <TextBlock FontSize="13" Margin="0,5,0,5">
-                                                            <Run Text="累计读 " Foreground="{DynamicResource HintForegroundBrush}"/>
+                                                            <Run Text="{loc:Tr History.Anomaly.Detail.TotalRead}" Foreground="{DynamicResource HintForegroundBrush}"/>
                                                             <Run Text="{Binding ReadText, Mode=OneWay}" FontFamily="Consolas" Foreground="{DynamicResource ReadMetricBrush}"/>
                                                         </TextBlock>
                                                         <TextBlock FontSize="13" Margin="0,5,0,5">
-                                                            <Run Text="累计写 " Foreground="{DynamicResource HintForegroundBrush}"/>
+                                                            <Run Text="{loc:Tr History.Anomaly.Detail.TotalWrite}" Foreground="{DynamicResource HintForegroundBrush}"/>
                                                             <Run Text="{Binding WriteText, Mode=OneWay}" FontFamily="Consolas" Foreground="{DynamicResource WriteMetricBrush}"/>
                                                         </TextBlock>
                                                         <TextBlock FontSize="13" Margin="0,5,0,5">
-                                                            <Run Text="累计数据量 " Foreground="{DynamicResource HintForegroundBrush}"/>
+                                                            <Run Text="{loc:Tr History.Anomaly.Detail.TotalData}" Foreground="{DynamicResource HintForegroundBrush}"/>
                                                             <Run Text="{Binding TotalDataText, Mode=OneWay}" FontFamily="Consolas" Foreground="{DynamicResource ForegroundBrush}"/>
                                                         </TextBlock>
                                                         <TextBlock FontSize="13" Margin="0,5,0,5">
-                                                            <Run Text="主嫌疑应用 " Foreground="{DynamicResource HintForegroundBrush}"/>
+                                                            <Run Text="{loc:Tr History.Anomaly.Detail.PrimarySuspect}" Foreground="{DynamicResource HintForegroundBrush}"/>
                                                             <Run Text="{Binding PrimarySuspectText, Mode=OneWay}" Foreground="{DynamicResource ForegroundBrush}"/>
                                                         </TextBlock>
                                                         <TextBlock FontSize="13" Margin="0,5,0,5">
-                                                            <Run Text="关联应用 " Foreground="{DynamicResource HintForegroundBrush}"/>
+                                                            <Run Text="{loc:Tr History.Anomaly.Detail.Apps}" Foreground="{DynamicResource HintForegroundBrush}"/>
                                                             <Run Text="{Binding SuspectedProcessText, Mode=OneWay}" Foreground="{DynamicResource ForegroundBrush}"/>
                                                         </TextBlock>
                                                         <TextBlock FontSize="13" Margin="0,6,0,6">
-                                                            <Run Text="状态 " Foreground="{DynamicResource HintForegroundBrush}"/>
+                                                            <Run Text="{loc:Tr History.Anomaly.Detail.Status}" Foreground="{DynamicResource HintForegroundBrush}"/>
                                                             <Run Text="{Binding StatusText, Mode=OneWay}" Foreground="{DynamicResource ForegroundBrush}"/>
                                                         </TextBlock>
                                                         <TextBlock FontSize="13" Margin="0,12,0,8" TextWrapping="Wrap">
-                                                            <Run Text="处理记录 " Foreground="{DynamicResource HintForegroundBrush}"/>
+                                                            <Run Text="{loc:Tr History.Anomaly.Detail.UserActions}" Foreground="{DynamicResource HintForegroundBrush}"/>
                                                             <Run Text="{Binding UserActionText, Mode=OneWay}" Foreground="{DynamicResource MutedForegroundBrush}"/>
                                                         </TextBlock>
                                                     </StackPanel>
@@ -1717,29 +1724,29 @@
                                 <DockPanel Grid.Row="2" Margin="0,10,0,0" Visibility="{Binding HasAnomalyData, Converter={StaticResource BooleanToVisibilityConverter}}">
                                     <TextBlock DockPanel.Dock="Left" VerticalAlignment="Center" FontSize="11"
                                                Foreground="{DynamicResource HintForegroundBrush}">
-                                        <Run Text="共 "/>
+                                        <Run Text="{loc:Tr History.Pagination.TotalPrefix}"/>
                                         <Run Text="{Binding AnomalyTotalCount}" FontFamily="Consolas"/>
-                                        <Run Text=" 条"/>
+                                        <Run Text="{loc:Tr History.Pagination.ItemsSuffix}"/>
                                     </TextBlock>
                                     <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" HorizontalAlignment="Right">
                                         <ComboBox x:Name="AnomalyPageSizeCombo" Width="80" FontSize="11"
                                                   SelectedIndex="0" SelectionChanged="OnAnomalyPageSizeChanged">
-                                            <ComboBoxItem Content="20 条/页"/>
-                                            <ComboBoxItem Content="50 条/页"/>
-                                            <ComboBoxItem Content="100 条/页"/>
+                                            <ComboBoxItem Content="{loc:Tr History.Pagination.PageSize20}"/>
+                                            <ComboBoxItem Content="{loc:Tr History.Pagination.PageSize50}"/>
+                                            <ComboBoxItem Content="{loc:Tr History.Pagination.PageSize100}"/>
                                         </ComboBox>
-                                        <Button Content="上一页" FontSize="11" Padding="10,4" Margin="8,0,0,0"
+                                        <Button Content="{loc:Tr History.Pagination.Prev}" FontSize="11" Padding="10,4" Margin="8,0,0,0"
                                                 Command="{Binding PrevAnomalyPageCommand}"
                                                 IsEnabled="{Binding CanPrevAnomalyPage}"/>
                                         <TextBlock VerticalAlignment="Center" FontSize="11" Margin="8,0"
                                                    Foreground="{DynamicResource HintForegroundBrush}">
-                                            <Run Text="第 "/>
+                                            <Run Text="{loc:Tr History.Pagination.PagePrefix}"/>
                                             <Run Text="{Binding AnomalyPageNumber}" FontFamily="Consolas"/>
                                             <Run Text=" / "/>
                                             <Run Text="{Binding AnomalyTotalPages}" FontFamily="Consolas"/>
-                                            <Run Text=" 页"/>
+                                            <Run Text="{loc:Tr History.Pagination.PageSuffix}"/>
                                         </TextBlock>
-                                        <Button Content="下一页" FontSize="11" Padding="10,4" Margin="0,0,0,0"
+                                        <Button Content="{loc:Tr History.Pagination.Next}" FontSize="11" Padding="10,4" Margin="0,0,0,0"
                                                 Command="{Binding NextAnomalyPageCommand}"
                                                 IsEnabled="{Binding CanNextAnomalyPage}"/>
                                     </StackPanel>
@@ -1751,46 +1758,46 @@
             </TabItem>
 
             <!-- ===== 日报/周报 ===== -->
-            <TabItem Header="日报与周报">
+            <TabItem Tag="Reports" Header="{loc:Tr History.Tab.Reports}">
                 <Border Padding="24,16">
                     <ScrollViewer VerticalScrollBarVisibility="Hidden" HorizontalScrollBarVisibility="Disabled"
                                   HorizontalContentAlignment="Stretch">
                     <StackPanel>
                         <TextBlock FontSize="11" Foreground="{DynamicResource HintForegroundBrush}"
                                    TextWrapping="Wrap" LineHeight="17" Margin="0,0,0,10" Opacity="0.85"
-                                   Text="主统计：物理磁盘设备读写（Windows PhysicalDisk，排除 _Total）。应用日报、Top 5 与应用明细属于「应用 I/O 参考」，不与物理量相加。"/>
+                                   Text="{loc:Tr History.Report.ScopeNote}"/>
                         <!-- 查询条件(统一两行布局:上行快捷按钮+筛选,下行时间选择器+查询) -->
                         <Border Style="{StaticResource CardBorderStyle}" Margin="0,0,0,14" Padding="16,12">
                             <StackPanel>
                                 <!-- 第一行:快捷时间 -->
                                 <StackPanel Orientation="Horizontal">
-                                    <Button Style="{StaticResource QuickRangeButton}" Content="近 7 天"
+                                    <Button Style="{StaticResource QuickRangeButton}" Content="{loc:Tr History.Range.Last7Days}"
                                             Command="{Binding SetReportRangeCommand}" CommandParameter="7d"/>
-                                    <Button Style="{StaticResource QuickRangeButton}" Content="近 14 天"
+                                    <Button Style="{StaticResource QuickRangeButton}" Content="{loc:Tr History.Range.Last14Days}"
                                             Command="{Binding SetReportRangeCommand}" CommandParameter="14d"/>
-                                    <Button Style="{StaticResource QuickRangeButton}" Content="近 30 天"
+                                    <Button Style="{StaticResource QuickRangeButton}" Content="{loc:Tr History.Range.Last30Days}"
                                             Command="{Binding SetReportRangeCommand}" CommandParameter="30d"/>
                                 </StackPanel>
 
                                 <!-- 第二行:自定义时间 + 查询 -->
                                 <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
-                                    <TextBlock Text="从" VerticalAlignment="Center"
+                                    <TextBlock Text="{loc:Tr History.Filter.From}" VerticalAlignment="Center"
                                                FontSize="12" Foreground="{DynamicResource HintForegroundBrush}"
                                                Margin="0,0,6,0"/>
                                     <DatePicker SelectedDate="{Binding ReportFrom}" Width="140"
                                                 VerticalAlignment="Center"/>
-                                    <TextBlock Text="到" VerticalAlignment="Center"
+                                    <TextBlock Text="{loc:Tr History.Filter.To}" VerticalAlignment="Center"
                                                FontSize="12" Foreground="{DynamicResource HintForegroundBrush}"
                                                Margin="12,0,6,0"/>
                                     <DatePicker SelectedDate="{Binding ReportTo}" Width="140"
                                                 VerticalAlignment="Center"/>
                                     <Button Command="{Binding QueryReportCommand}" Margin="12,0,0,0"
-                                            Width="78" HorizontalContentAlignment="Center"
+                                            MinWidth="78" Padding="14,5" HorizontalContentAlignment="Center"
                                             VerticalContentAlignment="Center"
                                             IsEnabled="{Binding IsQueryingReport, Converter={StaticResource InverseBooleanConverter}}">
                                         <Button.Style>
                                             <Style TargetType="Button" BasedOn="{StaticResource QueryButton}">
-                                                <Setter Property="Content" Value="查询"/>
+                                                <Setter Property="Content" Value="{loc:Tr History.Button.Query}"/>
                                             </Style>
                                         </Button.Style>
                                     </Button>
@@ -1817,9 +1824,9 @@
                         <DockPanel Margin="0,0,0,14">
                             <!-- 物理报表导出与日/周视图无关,放在切换行避免周报视图下无处导出 -->
                             <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Center">
-                                <Button Content="物理盘报表 CSV" FontSize="11" Padding="10,4" Margin="0,0,8,0"
+                                <Button Content="{loc:Tr History.Report.ExportPhysicalReport}" FontSize="11" Padding="10,4" Margin="0,0,8,0"
                                         Command="{Binding ExportPhysicalReportCsvCommand}"
-                                        ToolTip="按当前日/周视图导出物理盘报表：起止、观测分钟数、读写字节"
+                                        ToolTip="{loc:Tr History.Report.ExportPhysicalReportTooltip}"
                                         Visibility="{Binding CanExportPhysicalReport, Converter={StaticResource BooleanToVisibilityConverter}}"/>
                                 <TextBlock Text="{Binding PhysicalReportExportStatusText}" FontSize="11"
                                            Foreground="{DynamicResource HintForegroundBrush}"
@@ -1827,10 +1834,10 @@
                                            Visibility="{Binding HasPhysicalReportExportStatus, Converter={StaticResource BooleanToVisibilityConverter}}"/>
                             </StackPanel>
                             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
-                                <RadioButton Style="{StaticResource ReportViewModeRadioStyle}" Content="日报" IsChecked="True"
+                                <RadioButton Style="{StaticResource ReportViewModeRadioStyle}" Content="{loc:Tr History.Report.Mode.Daily}" IsChecked="True"
                                              Margin="0,0,10,0"
                                              Command="{Binding SwitchReportViewCommand}" CommandParameter="Daily"/>
-                                <RadioButton Style="{StaticResource ReportViewModeRadioStyle}" Content="周报"
+                                <RadioButton Style="{StaticResource ReportViewModeRadioStyle}" Content="{loc:Tr History.Report.Mode.Weekly}"
                                              Command="{Binding SwitchReportViewCommand}" CommandParameter="Weekly"/>
                             </StackPanel>
                         </DockPanel>
@@ -1845,7 +1852,7 @@
                             </Grid.ColumnDefinitions>
                             <Border Grid.Column="0" Style="{StaticResource MetricCard}">
                                 <StackPanel>
-                                    <TextBlock Text="物理盘总读" FontSize="11"
+                                    <TextBlock Text="{loc:Tr History.Report.Stat.TotalRead}" FontSize="11"
                                                Foreground="{DynamicResource HintForegroundBrush}"/>
                                     <TextBlock Text="{Binding ReportTotalReadText}" FontSize="18" FontWeight="Normal"
                                                FontFamily="Consolas"
@@ -1857,7 +1864,7 @@
                             </Border>
                             <Border Grid.Column="1" Style="{StaticResource MetricCard}">
                                 <StackPanel>
-                                    <TextBlock Text="物理盘总写" FontSize="11"
+                                    <TextBlock Text="{loc:Tr History.Report.Stat.TotalWrite}" FontSize="11"
                                                Foreground="{DynamicResource HintForegroundBrush}"/>
                                     <TextBlock Text="{Binding ReportTotalWriteText}" FontSize="18" FontWeight="Normal"
                                                FontFamily="Consolas"
@@ -1869,7 +1876,7 @@
                             </Border>
                             <Border Grid.Column="2" Style="{StaticResource MetricCard}">
                                 <StackPanel>
-                                    <TextBlock Text="异常总次数" FontSize="11"
+                                    <TextBlock Text="{loc:Tr History.Report.Stat.AnomalyTotal}" FontSize="11"
                                                Foreground="{DynamicResource HintForegroundBrush}"/>
                                     <TextBlock Text="{Binding ReportAnomalyTotalText}" FontSize="18" FontWeight="Normal"
                                                FontFamily="Consolas"
@@ -1880,7 +1887,7 @@
                             </Border>
                             <Border Grid.Column="3" Style="{StaticResource MetricCard}">
                                 <StackPanel>
-                                    <TextBlock Text="物理覆盖天数" FontSize="11"
+                                    <TextBlock Text="{loc:Tr History.Report.Stat.CoveredDays}" FontSize="11"
                                                Foreground="{DynamicResource HintForegroundBrush}"/>
                                     <TextBlock Text="{Binding ReportCoveredDaysText}" FontSize="18" FontWeight="Normal"
                                                FontFamily="Consolas"
@@ -1906,7 +1913,7 @@
                         <Border Style="{StaticResource CardBorderStyle}" Margin="0,0,0,14" Padding="16,14"
                                 Visibility="{Binding HasReportData, Converter={StaticResource BooleanToVisibilityConverter}}">
                             <StackPanel>
-                                <TextBlock Text="每日读写量" FontSize="13" FontWeight="Normal" Margin="0,0,0,10"
+                                <TextBlock Text="{loc:Tr History.Report.Chart.DailyIo}" FontSize="13" FontWeight="Normal" Margin="0,0,0,10"
                                            Foreground="{DynamicResource MutedForegroundBrush}"/>
                                 <ItemsControl ItemsSource="{Binding DailyBars}">
                                     <ItemsControl.ItemTemplate>
@@ -1955,11 +1962,11 @@
                                 <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
                                     <TextBlock FontSize="11" VerticalAlignment="Center">
                                         <Run Text="■" Foreground="{DynamicResource WriteMetricBrush}"/>
-                                        <Run Text=" 写入 " Foreground="{DynamicResource HintForegroundBrush}"/>
+                                        <Run Text="{loc:Tr History.Report.Legend.Write}" Foreground="{DynamicResource HintForegroundBrush}"/>
                                     </TextBlock>
                                     <TextBlock FontSize="11" VerticalAlignment="Center" Margin="16,0,0,0">
                                         <Run Text="■" Foreground="{DynamicResource ReadMetricBrush}"/>
-                                        <Run Text=" 读取 " Foreground="{DynamicResource HintForegroundBrush}"/>
+                                        <Run Text="{loc:Tr History.Report.Legend.Read}" Foreground="{DynamicResource HintForegroundBrush}"/>
                                     </TextBlock>
                                 </StackPanel>
                             </StackPanel>
@@ -1969,9 +1976,9 @@
                         <Border Style="{StaticResource CardBorderStyle}" Margin="0,0,0,14" Padding="16,14"
                                 Visibility="{Binding HasHeatmap, Converter={StaticResource BooleanToVisibilityConverter}}">
                             <StackPanel>
-                                <TextBlock Text="物理盘分时热力图" FontSize="13" FontWeight="Normal" Margin="0,0,0,4"
+                                <TextBlock Text="{loc:Tr History.Report.Heatmap.Title}" FontSize="13" FontWeight="Normal" Margin="0,0,0,4"
                                            Foreground="{DynamicResource MutedForegroundBrush}"/>
-                                <TextBlock Text="颜色越深表示该小时物理盘读写总量越高；空格=未采样，0 B=已采样空闲" FontSize="10"
+                                <TextBlock Text="{loc:Tr History.Report.Heatmap.Subtitle}" FontSize="10"
                                            Foreground="{DynamicResource HintForegroundBrush}" Margin="0,0,0,8" Opacity="0.85"/>
                                 <ScrollViewer MaxHeight="260" VerticalScrollBarVisibility="Hidden" HorizontalScrollBarVisibility="Disabled">
                                     <StackPanel>
@@ -2057,7 +2064,7 @@
                                 </ScrollViewer>
                                 <!-- 色阶图例 -->
                                 <StackPanel Orientation="Horizontal" Margin="84,8,0,0" VerticalAlignment="Center">
-                                    <TextBlock Text="少" FontSize="11" Foreground="{DynamicResource HintForegroundBrush}" VerticalAlignment="Center"/>
+                                    <TextBlock Text="{loc:Tr History.Heatmap.Legend.Less}" FontSize="11" Foreground="{DynamicResource HintForegroundBrush}" VerticalAlignment="Center"/>
                                     <Rectangle Width="80" Height="8" RadiusX="2" RadiusY="2" Margin="6,0">
                                         <Rectangle.Fill>
                                             <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
@@ -2066,7 +2073,7 @@
                                             </LinearGradientBrush>
                                         </Rectangle.Fill>
                                     </Rectangle>
-                                    <TextBlock Text="多" FontSize="11" Foreground="{DynamicResource HintForegroundBrush}" VerticalAlignment="Center"/>
+                                    <TextBlock Text="{loc:Tr History.Heatmap.Legend.More}" FontSize="11" Foreground="{DynamicResource HintForegroundBrush}" VerticalAlignment="Center"/>
                                 </StackPanel>
                                 <!-- 热力图单元格明细(点击色块后显示) -->
                                 <Border Margin="84,8,0,0" Padding="8,6"
@@ -2079,7 +2086,7 @@
                                                 Background="Transparent" BorderThickness="0"
                                                 Foreground="{DynamicResource MutedForegroundBrush}"
                                                 Cursor="Hand"
-                                                ToolTip="关闭明细"
+                                                ToolTip="{loc:Tr History.Heatmap.CloseDetailTooltip}"
                                                 Command="{Binding ClearSelectedHeatCellCommand}"/>
                                         <TextBlock Text="{Binding SelectedHeatCell.DetailText}"
                                                    FontSize="12" FontFamily="Consolas"
@@ -2095,7 +2102,7 @@
                         <Border Style="{StaticResource CardBorderStyle}" Margin="0,0,0,14" Padding="16,14"
                                 Visibility="{Binding HasTopAppBars, Converter={StaticResource BooleanToVisibilityConverter}}">
                             <StackPanel>
-                                <TextBlock Text="应用 I/O 参考 · 区间读写量 Top 5 应用" FontSize="13" FontWeight="Normal" Margin="0,0,0,10"
+                                <TextBlock Text="{loc:Tr History.Report.TopAppsTitle}" FontSize="13" FontWeight="Normal" Margin="0,0,0,10"
                                            Foreground="{DynamicResource MutedForegroundBrush}"/>
                                 <ItemsControl ItemsSource="{Binding TopAppBars}">
                                     <ItemsControl.ItemTemplate>
@@ -2145,11 +2152,11 @@
                                 <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
                                     <TextBlock FontSize="11" VerticalAlignment="Center">
                                         <Run Text="■" Foreground="{DynamicResource WriteMetricBrush}"/>
-                                        <Run Text=" 写入 " Foreground="{DynamicResource HintForegroundBrush}"/>
+                                        <Run Text="{loc:Tr History.Report.Legend.Write}" Foreground="{DynamicResource HintForegroundBrush}"/>
                                     </TextBlock>
                                     <TextBlock FontSize="11" VerticalAlignment="Center" Margin="16,0,0,0">
                                         <Run Text="■" Foreground="{DynamicResource ReadMetricBrush}"/>
-                                        <Run Text=" 读取 " Foreground="{DynamicResource HintForegroundBrush}"/>
+                                        <Run Text="{loc:Tr History.Report.Legend.Read}" Foreground="{DynamicResource HintForegroundBrush}"/>
                                     </TextBlock>
                                 </StackPanel>
                             </StackPanel>
@@ -2159,14 +2166,14 @@
                         <Border Style="{StaticResource CardBorderStyle}" Margin="0,0,0,14">
                             <StackPanel>
                                 <DockPanel Margin="0,0,0,10" LastChildFill="False">
-                                    <TextBlock Text="应用 I/O 参考 · 每日应用读写汇总" FontSize="13" FontWeight="Normal"
+                                    <TextBlock Text="{loc:Tr History.Report.DailyTitle}" FontSize="13" FontWeight="Normal"
                                                Foreground="{DynamicResource MutedForegroundBrush}" DockPanel.Dock="Left"/>
                                     <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
                                         <!-- 分组切换:分段式 RadioButton(共享 GroupName 互斥) -->
                                         <Border CornerRadius="6" Background="{DynamicResource SurfaceBrush}"
                                                 Padding="2" VerticalAlignment="Center">
                                             <StackPanel Orientation="Horizontal">
-                                                <RadioButton x:Name="GroupByDateBtn" Content="按日期" FontSize="11"
+                                                <RadioButton x:Name="GroupByDateBtn" Content="{loc:Tr History.Report.GroupByDate}" FontSize="11"
                                                              GroupName="ReportGroupSegment"
                                                              IsChecked="True" Cursor="Hand"
                                                              Command="{Binding SwitchReportGroupCommand}" CommandParameter="ByDate">
@@ -2196,7 +2203,7 @@
                                                         </Style>
                                                     </RadioButton.Style>
                                                 </RadioButton>
-                                                <RadioButton x:Name="GroupByAppBtn" Content="按应用" FontSize="11"
+                                                <RadioButton x:Name="GroupByAppBtn" Content="{loc:Tr History.Report.GroupByApp}" FontSize="11"
                                                              GroupName="ReportGroupSegment"
                                                              Cursor="Hand" Margin="2,0,0,0"
                                                              Command="{Binding SwitchReportGroupCommand}" CommandParameter="ByApp">
@@ -2228,9 +2235,9 @@
                                                 </RadioButton>
                                             </StackPanel>
                                         </Border>
-                                        <Button Content="应用日报 CSV" FontSize="11" Padding="10,4"
+                                        <Button Content="{loc:Tr History.Report.ExportAppDaily}" FontSize="11" Padding="10,4"
                                                 Command="{Binding ExportReportCsvCommand}"
-                                                ToolTip="导出应用日报明细（应用 I/O 参考，不含物理盘设备行）"
+                                                ToolTip="{loc:Tr History.Report.ExportAppDailyTooltip}"
                                                 Visibility="{Binding HasAppReferenceRows, Converter={StaticResource BooleanToVisibilityConverter}}"/>
                                         <TextBlock Text="{Binding ReportStatusText}" FontSize="11"
                                                    Foreground="{DynamicResource HintForegroundBrush}"
@@ -2246,10 +2253,10 @@
                                                              Width="40" Height="40"
                                                              Foreground="{DynamicResource HintForegroundBrush}"
                                                              Opacity="0.4"/>
-                                        <TextBlock Text="查询一次，生成日/周汇总" FontSize="13"
+                                        <TextBlock Text="{loc:Tr History.Report.EmptyUnqueriedTitle}" FontSize="13"
                                                    Foreground="{DynamicResource HintForegroundBrush}"
                                                    HorizontalAlignment="Center" Margin="0,10,0,0"/>
-                                        <TextBlock Text="在上方选择时间范围后点击「查询」" FontSize="11"
+                                        <TextBlock Text="{loc:Tr History.Report.EmptyUnqueriedBody}" FontSize="11"
                                                    Foreground="{DynamicResource HintForegroundBrush}"
                                                    HorizontalAlignment="Center" Margin="0,4,0,0" Opacity="0.7"/>
                                     </StackPanel>
@@ -2259,16 +2266,16 @@
                                                              Width="40" Height="40"
                                                              Foreground="{DynamicResource HintForegroundBrush}"
                                                              Opacity="0.4"/>
-                                        <TextBlock Text="暂无汇总数据" FontSize="13"
+                                        <TextBlock Text="{loc:Tr History.Report.NoData}" FontSize="13"
                                                    Foreground="{DynamicResource HintForegroundBrush}"
                                                    HorizontalAlignment="Center" Margin="0,10,0,0"/>
-                                        <TextBlock Text="物理盘采样或应用读写活动后，这里会生成历史汇总" FontSize="11"
+                                        <TextBlock Text="{loc:Tr History.Report.EmptyNoDataBody}" FontSize="11"
                                                    Foreground="{DynamicResource HintForegroundBrush}"
                                                    HorizontalAlignment="Center" Margin="0,4,0,0" Opacity="0.7"/>
                                     </StackPanel>
                                 </Grid>
 
-                                <TextBlock Text="该范围没有应用日报行；物理盘主统计仍独立显示。"
+                                <TextBlock Text="{loc:Tr History.Report.NoAppDailyRows}"
                                            FontSize="11" Foreground="{DynamicResource HintForegroundBrush}"
                                            Margin="0,4,0,8"
                                            Visibility="{Binding ShowAppReferenceEmptyNote, Converter={StaticResource BooleanToVisibilityConverter}}"/>
@@ -2281,7 +2288,7 @@
                                           Visibility="{Binding HasReportData, Converter={StaticResource BooleanToVisibilityConverter}}">
                                     <ListView.View>
                                         <GridView ColumnHeaderContainerStyle="{StaticResource TableHeaderStyle}">
-                                            <GridViewColumn Header="日期" Width="110">
+                                            <GridViewColumn Header="{loc:Tr History.Column.Date}" Width="110">
                                                 <GridViewColumn.CellTemplate>
                                                     <DataTemplate>
                                                          <TextBlock Text="{Binding DayText}" Style="{StaticResource DataListBodyTextStyle}" FontWeight="Medium"
@@ -2289,7 +2296,7 @@
                                                     </DataTemplate>
                                                 </GridViewColumn.CellTemplate>
                                             </GridViewColumn>
-                                            <GridViewColumn Header="应用" Width="130">
+                                            <GridViewColumn Header="{loc:Tr Common.App}" Width="130">
                                                 <GridViewColumn.CellTemplate>
                                                     <DataTemplate>
                                                          <TextBlock Text="{Binding AppName}" Style="{StaticResource DataListBodyTextStyle}" FontWeight="Normal"
@@ -2297,7 +2304,7 @@
                                                     </DataTemplate>
                                                 </GridViewColumn.CellTemplate>
                                             </GridViewColumn>
-                                            <GridViewColumn Header="总读" Width="100">
+                                            <GridViewColumn Header="{loc:Tr History.Column.TotalRead}" Width="100">
                                                 <GridViewColumn.CellTemplate>
                                                     <DataTemplate>
                                                         <TextBlock Text="{Binding TotalReadText}" Style="{StaticResource DataListBodyTextStyle}" FontWeight="Medium"
@@ -2306,7 +2313,7 @@
                                                     </DataTemplate>
                                                 </GridViewColumn.CellTemplate>
                                             </GridViewColumn>
-                                            <GridViewColumn Header="总写" Width="100">
+                                            <GridViewColumn Header="{loc:Tr History.Column.TotalWrite}" Width="100">
                                                 <GridViewColumn.CellTemplate>
                                                     <DataTemplate>
                                                         <TextBlock Text="{Binding TotalWriteText}" Style="{StaticResource DataListBodyTextStyle}" FontWeight="Medium"
@@ -2315,7 +2322,7 @@
                                                     </DataTemplate>
                                                 </GridViewColumn.CellTemplate>
                                             </GridViewColumn>
-                                                    <GridViewColumn Header="异常次数" Width="80">
+                                                    <GridViewColumn Header="{loc:Tr History.Column.AnomalyCount}" Width="80">
                                                 <GridViewColumn.CellTemplate>
                                                     <DataTemplate>
                                                         <TextBlock Text="{Binding AnomalyCountText}"
@@ -2335,7 +2342,7 @@
                                                     </DataTemplate>
                                                 </GridViewColumn.CellTemplate>
                                             </GridViewColumn>
-                                            <GridViewColumn Header="峰值时段" Width="80">
+                                            <GridViewColumn Header="{loc:Tr History.Column.PeakPeriod}" Width="80">
                                                 <GridViewColumn.CellTemplate>
                                                     <DataTemplate>
                                                         <TextBlock Text="{Binding PeakHourText}" Style="{StaticResource DataListBodyTextStyle}"
@@ -2344,7 +2351,7 @@
                                                     </DataTemplate>
                                                 </GridViewColumn.CellTemplate>
                                             </GridViewColumn>
-                                            <GridViewColumn Header="峰值读速" Width="100">
+                                            <GridViewColumn Header="{loc:Tr History.Column.PeakReadSpeed}" Width="100">
                                                 <GridViewColumn.CellTemplate>
                                                     <DataTemplate>
                                                         <TextBlock Text="{Binding PeakReadSpeedText}" Style="{StaticResource DataListBodyTextStyle}"
@@ -2353,7 +2360,7 @@
                                                     </DataTemplate>
                                                 </GridViewColumn.CellTemplate>
                                             </GridViewColumn>
-                                            <GridViewColumn Header="峰值写速" Width="100">
+                                            <GridViewColumn Header="{loc:Tr History.Column.PeakWriteSpeed}" Width="100">
                                                 <GridViewColumn.CellTemplate>
                                                     <DataTemplate>
                                                         <TextBlock Text="{Binding PeakWriteSpeedText}" Style="{StaticResource DataListBodyTextStyle}"
@@ -2370,29 +2377,29 @@
                                 <DockPanel Margin="0,10,0,0" Visibility="{Binding HasReportData, Converter={StaticResource BooleanToVisibilityConverter}}">
                                     <TextBlock DockPanel.Dock="Left" VerticalAlignment="Center" FontSize="11"
                                                Foreground="{DynamicResource HintForegroundBrush}">
-                                        <Run Text="共 "/>
+                                        <Run Text="{loc:Tr History.Pagination.TotalPrefix}"/>
                                         <Run Text="{Binding ReportTotalCount}" FontFamily="Consolas"/>
-                                        <Run Text=" 行"/>
+                                        <Run Text="{loc:Tr History.Pagination.RowsSuffix}"/>
                                     </TextBlock>
                                     <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" HorizontalAlignment="Right">
                                         <ComboBox x:Name="ReportPageSizeCombo" Width="80" FontSize="11"
                                                   SelectedIndex="0" SelectionChanged="OnReportPageSizeChanged">
-                                            <ComboBoxItem Content="20 条/页"/>
-                                            <ComboBoxItem Content="50 条/页"/>
-                                            <ComboBoxItem Content="100 条/页"/>
+                                            <ComboBoxItem Content="{loc:Tr History.Pagination.PageSize20}"/>
+                                            <ComboBoxItem Content="{loc:Tr History.Pagination.PageSize50}"/>
+                                            <ComboBoxItem Content="{loc:Tr History.Pagination.PageSize100}"/>
                                         </ComboBox>
-                                        <Button Content="上一页" FontSize="11" Padding="10,4" Margin="8,0,0,0"
+                                        <Button Content="{loc:Tr History.Pagination.Prev}" FontSize="11" Padding="10,4" Margin="8,0,0,0"
                                                 Command="{Binding PrevReportPageCommand}"
                                                 IsEnabled="{Binding CanPrevReportPage}"/>
                                         <TextBlock VerticalAlignment="Center" FontSize="11" Margin="8,0"
                                                    Foreground="{DynamicResource HintForegroundBrush}">
-                                            <Run Text="第 "/>
+                                            <Run Text="{loc:Tr History.Pagination.PagePrefix}"/>
                                             <Run Text="{Binding ReportPageNumber}" FontFamily="Consolas"/>
                                             <Run Text=" / "/>
                                             <Run Text="{Binding ReportTotalPages}" FontFamily="Consolas"/>
-                                            <Run Text=" 页"/>
+                                            <Run Text="{loc:Tr History.Pagination.PageSuffix}"/>
                                         </TextBlock>
-                                        <Button Content="下一页" FontSize="11" Padding="10,4" Margin="0,0,0,0"
+                                        <Button Content="{loc:Tr History.Pagination.Next}" FontSize="11" Padding="10,4" Margin="0,0,0,0"
                                                 Command="{Binding NextReportPageCommand}"
                                                 IsEnabled="{Binding CanNextReportPage}"/>
                                     </StackPanel>
@@ -2418,7 +2425,7 @@
                         <Border Style="{StaticResource CardBorderStyle}" Margin="0,0,0,14" Padding="16,14"
                                 Visibility="{Binding HasWeeklyData, Converter={StaticResource BooleanToVisibilityConverter}}">
                             <StackPanel>
-                                <TextBlock Text="物理盘周报汇总（应用事件另计）" FontSize="13" FontWeight="Normal" Margin="0,0,0,10"
+                                <TextBlock Text="{loc:Tr History.Weekly.Title}" FontSize="13" FontWeight="Normal" Margin="0,0,0,10"
                                            Foreground="{DynamicResource MutedForegroundBrush}"/>
                                 <Grid MinHeight="320">
                                 <ListView ItemsSource="{Binding WeeklySummaries}"
@@ -2427,7 +2434,7 @@
                                           ItemContainerStyle="{StaticResource HistoryListItemStyle}">
                                     <ListView.View>
                                         <GridView ColumnHeaderContainerStyle="{StaticResource TableHeaderStyle}">
-                                            <GridViewColumn Header="周区间" Width="140">
+                                            <GridViewColumn Header="{loc:Tr History.Weekly.Column.WeekRange}" Width="140">
                                                 <GridViewColumn.CellTemplate>
                                                     <DataTemplate>
                                                          <TextBlock Text="{Binding WeekRangeText}" Style="{StaticResource DataListBodyTextStyle}" FontWeight="Medium"
@@ -2435,7 +2442,7 @@
                                                     </DataTemplate>
                                                 </GridViewColumn.CellTemplate>
                                             </GridViewColumn>
-                                            <GridViewColumn Header="总读" Width="100">
+                                            <GridViewColumn Header="{loc:Tr History.Column.TotalRead}" Width="100">
                                                 <GridViewColumn.CellTemplate>
                                                     <DataTemplate>
                                                         <TextBlock Text="{Binding TotalReadText}" Style="{StaticResource DataListBodyTextStyle}"
@@ -2444,7 +2451,7 @@
                                                     </DataTemplate>
                                                 </GridViewColumn.CellTemplate>
                                             </GridViewColumn>
-                                            <GridViewColumn Header="总写" Width="100">
+                                            <GridViewColumn Header="{loc:Tr History.Column.TotalWrite}" Width="100">
                                                 <GridViewColumn.CellTemplate>
                                                     <DataTemplate>
                                                         <TextBlock Text="{Binding TotalWriteText}" Style="{StaticResource DataListBodyTextStyle}"
@@ -2453,7 +2460,7 @@
                                                     </DataTemplate>
                                                 </GridViewColumn.CellTemplate>
                                             </GridViewColumn>
-                                            <GridViewColumn Header="合计" Width="100">
+                                            <GridViewColumn Header="{loc:Tr History.Column.Total}" Width="100">
                                                 <GridViewColumn.CellTemplate>
                                                     <DataTemplate>
                                                         <TextBlock Text="{Binding TotalText}" Style="{StaticResource DataListBodyTextStyle}" FontWeight="Normal"
@@ -2463,7 +2470,7 @@
                                                     </DataTemplate>
                                                 </GridViewColumn.CellTemplate>
                                             </GridViewColumn>
-                                            <GridViewColumn Header="环比上周（可比时）" Width="130">
+                                            <GridViewColumn Header="{loc:Tr History.Weekly.Column.Wow}" Width="130">
                                                 <GridViewColumn.CellTemplate>
                                                     <DataTemplate>
                                                         <TextBlock Text="{Binding PrevTotalText}" Style="{StaticResource DataListBodyTextStyle}"
@@ -2472,7 +2479,7 @@
                                                     </DataTemplate>
                                                 </GridViewColumn.CellTemplate>
                                             </GridViewColumn>
-                                            <GridViewColumn Header="异常次数" Width="80">
+                                            <GridViewColumn Header="{loc:Tr History.Column.AnomalyCount}" Width="80">
                                                 <GridViewColumn.CellTemplate>
                                                     <DataTemplate>
                                                         <TextBlock Text="{Binding AnomalyCountText}" Style="{StaticResource DataListBodyTextStyle}"
@@ -2481,7 +2488,7 @@
                                                     </DataTemplate>
                                                 </GridViewColumn.CellTemplate>
                                             </GridViewColumn>
-                                            <GridViewColumn Header="物理覆盖天数" Width="100">
+                                            <GridViewColumn Header="{loc:Tr History.Weekly.Column.CoveredDays}" Width="100">
                                                 <GridViewColumn.CellTemplate>
                                                     <DataTemplate>
                                                         <TextBlock Text="{Binding CoveredDaysText}" Style="{StaticResource DataListBodyTextStyle}"
@@ -2490,7 +2497,7 @@
                                                     </DataTemplate>
                                                 </GridViewColumn.CellTemplate>
                                             </GridViewColumn>
-                                            <GridViewColumn Header="应用参考" Width="120">
+                                            <GridViewColumn Header="{loc:Tr History.Weekly.Column.AppReference}" Width="120">
                                                 <GridViewColumn.CellTemplate>
                                                     <DataTemplate>
                                                         <TextBlock Text="{Binding TopAppText}" Style="{StaticResource DataListBodyTextStyle}" FontWeight="SemiBold"
@@ -2499,7 +2506,7 @@
                                                     </DataTemplate>
                                                 </GridViewColumn.CellTemplate>
                                             </GridViewColumn>
-                                            <GridViewColumn Header="峰值日期" Width="80">
+                                            <GridViewColumn Header="{loc:Tr History.Weekly.Column.PeakDate}" Width="80">
                                                 <GridViewColumn.CellTemplate>
                                                     <DataTemplate>
                                                         <TextBlock Text="{Binding PeakDayText}" Style="{StaticResource DataListBodyTextStyle}"
@@ -2514,7 +2521,7 @@
                                 <!-- 数据少时占位提示 -->
                                 <TextBlock FontSize="11" Foreground="{DynamicResource HintForegroundBrush}"
                                            HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,12,0,0"
-                                           Text="周汇总按周一至周日；未完整覆盖的周不参与环比，可切换日报查看明细"/>
+                                           Text="{loc:Tr History.Weekly.Note}"/>
                                 </Grid>
                             </StackPanel>
                         </Border>
@@ -2525,7 +2532,8 @@
             </TabItem>
 
             <!-- ===== SMART 佐证 ===== -->
-            <TabItem Header="SMART 佐证"
+            <TabItem Tag="Smart"
+                     Header="{loc:Tr History.Tab.Smart}"
                      Visibility="{Binding ShowSmartTab, Converter={StaticResource BooleanToVisibilityConverter}}">
                 <ScrollViewer VerticalScrollBarVisibility="Hidden"
                               HorizontalScrollBarVisibility="Disabled"
@@ -2552,22 +2560,22 @@
                                                  IsIndeterminate="True"
                                                  Visibility="{Binding IsQueryingSmart, Converter={StaticResource BooleanToVisibilityConverter}}"
                                                  VerticalAlignment="Center"/>
-                                    <TextBlock Text="查询中…" VerticalAlignment="Center"
+                                    <TextBlock Text="{loc:Tr History.Button.Querying}" VerticalAlignment="Center"
                                                Foreground="{DynamicResource AccentBrush}"
                                                Margin="0,0,12,0"
                                                Visibility="{Binding IsQueryingSmart, Converter={StaticResource BooleanToVisibilityConverter}}"/>
-                                    <TextBlock Text="范围" VerticalAlignment="Center"
+                                    <TextBlock Text="{loc:Tr History.Smart.RangeLabel}" VerticalAlignment="Center"
                                                FontSize="12" Foreground="{DynamicResource HintForegroundBrush}"
                                                Margin="0,0,8,0"/>
-                                    <Button Style="{StaticResource QuickRangeButton}" Content="近 30 天"
+                                    <Button Style="{StaticResource QuickRangeButton}" Content="{loc:Tr History.Range.Last30Days}"
                                             Command="{Binding SetSmartTrendRangeCommand}" CommandParameter="30d"
                                             IsEnabled="{Binding IsQueryingSmart, Converter={StaticResource InverseBooleanConverter}}"/>
-                                    <Button Style="{StaticResource QuickRangeButton}" Content="近 365 天"
+                                    <Button Style="{StaticResource QuickRangeButton}" Content="{loc:Tr History.Range.Last365Days}"
                                             Command="{Binding SetSmartTrendRangeCommand}" CommandParameter="365d"
                                             IsEnabled="{Binding IsQueryingSmart, Converter={StaticResource InverseBooleanConverter}}"/>
                                 </StackPanel>
                                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                    <TextBlock Text="物理盘" VerticalAlignment="Center"
+                                    <TextBlock Text="{loc:Tr History.Smart.DiskLabel}" VerticalAlignment="Center"
                                                FontSize="12" Foreground="{DynamicResource HintForegroundBrush}"
                                                Margin="0,0,8,0"/>
                                     <ComboBox Width="310"
@@ -2577,7 +2585,7 @@
                                               IsEditable="False"
                                               FontSize="12"
                                               Padding="8,4"
-                                              ToolTip="选择硬盘查看自报读写趋势、寿命数据，以及与 Windows 逻辑卷统计的对照">
+                                              ToolTip="{loc:Tr History.Smart.DiskSelectorTooltip}">
                                         <ComboBox.ItemTemplate>
                                             <DataTemplate>
                                                 <TextBlock Text="{Binding DisplayName}"
@@ -2589,7 +2597,7 @@
                             </DockPanel>
                             <TextBlock FontSize="11" Foreground="{DynamicResource HintForegroundBrush}"
                                        TextWrapping="Wrap" LineHeight="17" Margin="0,8,0,0" Opacity="0.85"
-                                       Text="SMART 为硬盘自报的只读佐证；Windows 对照线与天×盘热力图来自逻辑卷统计，不是物理盘主统计。物理盘读写见「应用趋势」页。"/>
+                                       Text="{loc:Tr History.Smart.ScopeNote}"/>
                             <Grid Margin="0,10,0,0">
                                 <Grid Visibility="{Binding HasSmartDiskOptions, Converter={StaticResource BooleanToVisibilityConverter}}">
                                     <Grid DataContext="{Binding SelectedSmartDiskOption}">
@@ -2599,7 +2607,7 @@
                                     <ColumnDefinition Width="1.1*"/>
                                 </Grid.ColumnDefinitions>
                                 <StackPanel Grid.Column="0" Margin="0,0,18,0">
-                                    <TextBlock Text="当前型号" FontSize="10"
+                                    <TextBlock Text="{loc:Tr History.Smart.CurrentModel}" FontSize="10"
                                                Foreground="{DynamicResource HintForegroundBrush}"/>
                                     <TextBlock Text="{Binding DisplayName}" FontSize="13"
                                                Foreground="{DynamicResource ForegroundBrush}"
@@ -2641,7 +2649,7 @@
                                                TextWrapping="Wrap" Margin="14,2,0,0"/>
                                 </StackPanel>
                                 <StackPanel Grid.Column="2">
-                                    <TextBlock Text="硬盘类型与读取状态" FontSize="10"
+                                    <TextBlock Text="{loc:Tr History.Smart.TypeAndReadStatus}" FontSize="10"
                                                Foreground="{DynamicResource HintForegroundBrush}"/>
                                     <TextBlock Text="{Binding TransportDisplay}" FontSize="12"
                                                Foreground="{DynamicResource ForegroundBrush}"/>
@@ -2658,13 +2666,13 @@
                                                    Foreground="{DynamicResource HintForegroundBrush}"
                                                    FontSize="11"
                                                    TextWrapping="Wrap"/>
-                                        <Button Content="前往设置启用 SMART"
+                                        <Button Content="{loc:Tr History.Smart.OpenSettingsEnable}"
                                                 Margin="0,8,0,0" HorizontalAlignment="Left" Padding="10,4"
                                                 Style="{StaticResource ShellButtonStyle}"
                                                 Visibility="{Binding ShowSmartEnableCta, Converter={StaticResource BooleanToVisibilityConverter}}"
                                                 Command="{Binding DataContext.OpenSettingsTabCommand, RelativeSource={RelativeSource AncestorType=Window}}"
                                                 CommandParameter="1"
-                                                ToolTip="打开设置 → 监控性能，启用 SMART 只读佐证"/>
+                                                ToolTip="{loc:Tr History.Smart.OpenSettingsEnableTooltip}"/>
                                     </StackPanel>
                                 </Border>
                             </Grid>
@@ -2675,9 +2683,9 @@
                         <Border Grid.Row="1" Style="{StaticResource CardBorderStyle}" Margin="0,0,0,14" Padding="16,12"
                                 Visibility="{Binding HasSmartStatus, Converter={StaticResource BooleanToVisibilityConverter}}">
                             <StackPanel>
-                                <TextBlock Style="{StaticResource SmartSectionTitleStyle}" Text="数据状态"/>
+                                <TextBlock Style="{StaticResource SmartSectionTitleStyle}" Text="{loc:Tr History.Smart.DataStatus}"/>
                                 <TextBlock Style="{StaticResource SmartDegradedTextStyle}" Text="{Binding SmartStatusText}"/>
-                                <Button Content="前往设置启用 SMART"
+                                <Button Content="{loc:Tr History.Smart.OpenSettingsEnable}"
                                         Margin="0,8,0,0" HorizontalAlignment="Left" Padding="10,4"
                                         Style="{StaticResource ShellButtonStyle}"
                                         Visibility="{Binding ShowSmartEnableCta, Converter={StaticResource BooleanToVisibilityConverter}}"
@@ -2702,18 +2710,18 @@
                         <Border Grid.Row="2" Style="{StaticResource CardBorderStyle}" Margin="0,0,0,14" Padding="16,14">
                             <StackPanel>
                                 <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
-                                    <TextBlock Style="{StaticResource SmartSectionTitleStyle}" Text="读取速率 (B/h)"
+                                    <TextBlock Style="{StaticResource SmartSectionTitleStyle}" Text="{loc:Tr History.Smart.ReadRateTitle}"
                                                Margin="0,0,14,0" VerticalAlignment="Center"/>
                                     <Rectangle Width="10" Height="3" RadiusX="1" RadiusY="1"
                                                Fill="{DynamicResource SmartTrendSmartBrush}"
                                                VerticalAlignment="Center" Margin="0,0,4,0"/>
-                                    <TextBlock Style="{StaticResource SmartLegendTextStyle}" Text="硬盘自报"/>
+                                    <TextBlock Style="{StaticResource SmartLegendTextStyle}" Text="{loc:Tr History.Smart.Series.DiskReported}"/>
                                     <Rectangle Width="10" Height="3" RadiusX="1" RadiusY="1"
                                                Fill="{DynamicResource SmartTrendOsBrush}"
                                                VerticalAlignment="Center" Margin="12,0,4,0"/>
-                                    <TextBlock Style="{StaticResource SmartLegendTextStyle}" Text="Windows 逻辑卷记录"/>
+                                    <TextBlock Style="{StaticResource SmartLegendTextStyle}" Text="{loc:Tr History.Smart.Series.WindowsLogicalVolume}"/>
                                 </StackPanel>
-                                <TextBlock Style="{StaticResource SmartDegradedTextStyle}" Text="该范围无读速率数据"
+                                <TextBlock Style="{StaticResource SmartDegradedTextStyle}" Text="{loc:Tr History.Smart.NoReadRateData}"
                                            Margin="0,4,0,8"
                                            Visibility="{Binding HasSmartReadData, Converter={StaticResource InverseBoolToVisibility}}"/>
                                 <Grid Height="240"
@@ -2732,18 +2740,18 @@
                         <Border Grid.Row="3" Style="{StaticResource CardBorderStyle}" Margin="0,0,0,14" Padding="16,14">
                             <StackPanel>
                                 <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
-                                    <TextBlock Style="{StaticResource SmartSectionTitleStyle}" Text="写入速率 (B/h)"
+                                    <TextBlock Style="{StaticResource SmartSectionTitleStyle}" Text="{loc:Tr History.Smart.WriteRateTitle}"
                                                Margin="0,0,14,0" VerticalAlignment="Center"/>
                                     <Rectangle Width="10" Height="3" RadiusX="1" RadiusY="1"
                                                Fill="{DynamicResource SmartTrendSmartBrush}"
                                                VerticalAlignment="Center" Margin="0,0,4,0"/>
-                                    <TextBlock Style="{StaticResource SmartLegendTextStyle}" Text="硬盘自报"/>
+                                    <TextBlock Style="{StaticResource SmartLegendTextStyle}" Text="{loc:Tr History.Smart.Series.DiskReported}"/>
                                     <Rectangle Width="10" Height="3" RadiusX="1" RadiusY="1"
                                                Fill="{DynamicResource SmartTrendOsBrush}"
                                                VerticalAlignment="Center" Margin="12,0,4,0"/>
-                                    <TextBlock Style="{StaticResource SmartLegendTextStyle}" Text="Windows 逻辑卷记录"/>
+                                    <TextBlock Style="{StaticResource SmartLegendTextStyle}" Text="{loc:Tr History.Smart.Series.WindowsLogicalVolume}"/>
                                 </StackPanel>
-                                <TextBlock Style="{StaticResource SmartDegradedTextStyle}" Text="该范围无写入速率数据"
+                                <TextBlock Style="{StaticResource SmartDegradedTextStyle}" Text="{loc:Tr History.Smart.NoWriteRateData}"
                                            Margin="0,4,0,8"
                                            Visibility="{Binding HasSmartWriteData, Converter={StaticResource InverseBoolToVisibility}}"/>
                                 <Grid Height="240"
@@ -2777,8 +2785,8 @@
                                     </Style>
                                 </Border.Style>
                                 <StackPanel>
-                                    <TextBlock Style="{StaticResource SmartSectionTitleStyle}" Text="已用寿命"/>
-                                    <TextBlock Text="数值越高，表示硬盘已经用掉的寿命越多。"
+                                    <TextBlock Style="{StaticResource SmartSectionTitleStyle}" Text="{loc:Tr History.Smart.Series.Wear}"/>
+                                    <TextBlock Text="{loc:Tr History.Smart.WearSubtitle}"
                                                FontSize="10" Foreground="{DynamicResource HintForegroundBrush}"
                                                Margin="0,2,0,4" TextWrapping="Wrap"/>
                                     <TextBlock Style="{StaticResource SmartDegradedTextStyle}"
@@ -2798,8 +2806,8 @@
                             </Border>
                             <Border Grid.Column="2" Style="{StaticResource CardBorderStyle}" Padding="16,14">
                                 <StackPanel>
-                                    <TextBlock Style="{StaticResource SmartSectionTitleStyle}" Text="通电小时"/>
-                                    <TextBlock Style="{StaticResource SmartDegradedTextStyle}" Text="该范围无通电小时数据"
+                                    <TextBlock Style="{StaticResource SmartSectionTitleStyle}" Text="{loc:Tr History.Smart.Series.PowerOnHours}"/>
+                                    <TextBlock Style="{StaticResource SmartDegradedTextStyle}" Text="{loc:Tr History.Smart.NoPowerData}"
                                                Margin="0,4,0,8"
                                                Visibility="{Binding HasSmartPowerData, Converter={StaticResource InverseBoolToVisibility}}"/>
                                     <Grid Height="180"
@@ -2818,8 +2826,8 @@
                         <!-- 天×盘热力图(Windows 统计 × 当前硬盘对应盘符;覆盖内补零,覆盖外不着色) -->
                         <Border Grid.Row="5" Style="{StaticResource CardBorderStyle}" Margin="0,0,0,14" Padding="16,14">
                             <StackPanel>
-                                <TextBlock Style="{StaticResource SmartSectionTitleStyle}" Text="天×逻辑卷热力图（Windows 统计）"/>
-                                <TextBlock Text="颜色越深表示当天映射卷的读写总量越多；灰色表示这段时间没有足够记录。逻辑卷量用于与 SMART 自报对照，不是物理盘主统计。" FontSize="10"
+                                <TextBlock Style="{StaticResource SmartSectionTitleStyle}" Text="{loc:Tr History.Smart.Heatmap.Title}"/>
+                                <TextBlock Text="{loc:Tr History.Smart.Heatmap.Subtitle}" FontSize="10"
                                            Foreground="{DynamicResource HintForegroundBrush}" Margin="0,2,0,8" Opacity="0.85"/>
                                 <!-- 空态:完全超出覆盖范围或无映射盘时不画全零网格 -->
                                 <TextBlock Style="{StaticResource SmartDegradedTextStyle}" Text="{Binding SmartDiskHeatmapStatusText}"
@@ -2911,7 +2919,7 @@
                                 <!-- 色阶图例 -->
                                 <StackPanel Orientation="Horizontal" Margin="84,8,0,0" VerticalAlignment="Center"
                                             Visibility="{Binding HasSmartDiskHeatmap, Converter={StaticResource BooleanToVisibilityConverter}}">
-                                    <TextBlock Text="少" FontSize="11" Foreground="{DynamicResource HintForegroundBrush}" VerticalAlignment="Center"/>
+                                    <TextBlock Text="{loc:Tr History.Heatmap.Legend.Less}" FontSize="11" Foreground="{DynamicResource HintForegroundBrush}" VerticalAlignment="Center"/>
                                     <Rectangle Width="80" Height="8" RadiusX="2" RadiusY="2" Margin="6,0">
                                         <Rectangle.Fill>
                                             <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
@@ -2920,8 +2928,8 @@
                                             </LinearGradientBrush>
                                         </Rectangle.Fill>
                                     </Rectangle>
-                                    <TextBlock Text="多" FontSize="11" Foreground="{DynamicResource HintForegroundBrush}" VerticalAlignment="Center"/>
-                                    <TextBlock Text="(空色 = 无此范围数据)" FontSize="10" Margin="10,0,0,0"
+                                    <TextBlock Text="{loc:Tr History.Heatmap.Legend.More}" FontSize="11" Foreground="{DynamicResource HintForegroundBrush}" VerticalAlignment="Center"/>
+                                    <TextBlock Text="{loc:Tr History.Heatmap.EmptyLegend}" FontSize="10" Margin="10,0,0,0"
                                                Foreground="{DynamicResource HintForegroundBrush}" VerticalAlignment="Center"/>
                                 </StackPanel>
                                 <!-- 天×盘热力图单元格明细(点击色块后显示) -->
@@ -2935,7 +2943,7 @@
                                                 Background="Transparent" BorderThickness="0"
                                                 Foreground="{DynamicResource MutedForegroundBrush}"
                                                 Cursor="Hand"
-                                                ToolTip="关闭明细"
+                                                ToolTip="{loc:Tr History.Heatmap.CloseDetailTooltip}"
                                                 Command="{Binding ClearSelectedSmartDiskHeatCellCommand}"/>
                                         <TextBlock Text="{Binding SelectedSmartDiskHeatCell.DetailText}"
                                                    FontSize="12" FontFamily="Consolas"
@@ -2951,25 +2959,25 @@
                         <Border Grid.Row="6" Style="{StaticResource CardBorderStyle}" Margin="0,0,0,14" Padding="16,14">
                             <StackPanel>
                                 <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
-                                    <TextBlock Style="{StaticResource SmartSectionTitleStyle}" Text="寿命提醒"
+                                    <TextBlock Style="{StaticResource SmartSectionTitleStyle}" Text="{loc:Tr History.Smart.Alerts.Title}"
                                                Margin="0,0,10,0" VerticalAlignment="Center"/>
                                     <TextBlock Text="{Binding SmartAlertRangeText}" Style="{StaticResource SmartLegendTextStyle}"
                                                VerticalAlignment="Center"/>
                                     <ProgressBar Width="42" Height="4" Margin="10,0,0,0" IsIndeterminate="True"
                                                  VerticalAlignment="Center"
                                                  Visibility="{Binding IsQueryingSmartAlerts, Converter={StaticResource BooleanToVisibilityConverter}}"/>
-                                    <Button Style="{StaticResource QuickRangeButton}" Content="导出 CSV"
+                                    <Button Style="{StaticResource QuickRangeButton}" Content="{loc:Tr History.Button.ExportCsv}"
                                             Margin="12,0,0,0"
                                             Command="{Binding ExportSmartCsvCommand}"
                                             IsEnabled="{Binding CanSmartExport}"
                                             Visibility="{Binding HasSmartExportData, Converter={StaticResource BooleanToVisibilityConverter}}"
-                                            ToolTip="导出当前硬盘和当前范围内的寿命数据与提醒记录"/>
+                                            ToolTip="{loc:Tr History.Smart.Alerts.ExportTooltip}"/>
                                 </StackPanel>
                                 <TextBlock Text="{Binding SmartExportStatusText}"
                                            Foreground="{DynamicResource HintForegroundBrush}"
                                            FontSize="11" Margin="0,0,0,8"
                                            TextWrapping="Wrap" TextTrimming="CharacterEllipsis"/>
-                                <TextBlock Text="当硬盘报告的已用寿命达到提醒线时，会在这里显示。没有寿命百分比的硬盘不会生成寿命提醒。" FontSize="10"
+                                <TextBlock Text="{loc:Tr History.Smart.Alerts.Description}" FontSize="10"
                                            Foreground="{DynamicResource HintForegroundBrush}" Margin="0,0,0,8" Opacity="0.85"/>
                                 <!-- 空态/失败文案:无数据或查询失败时显示(有数据时隐藏) -->
                                 <TextBlock Style="{StaticResource SmartDegradedTextStyle}" Text="{Binding SmartAlertStatusText}"
@@ -2986,7 +2994,7 @@
                                           Visibility="{Binding HasSmartAlerts, Converter={StaticResource BooleanToVisibilityConverter}}">
                                     <ListView.View>
                                         <GridView ColumnHeaderContainerStyle="{StaticResource TableHeaderStyle}">
-                                            <GridViewColumn Header="盘型号" Width="170">
+                                            <GridViewColumn Header="{loc:Tr History.Smart.Column.Model}" Width="170">
                                                 <GridViewColumn.CellTemplate>
                                                     <DataTemplate>
                                                         <TextBlock Text="{Binding Model}" Style="{StaticResource DataListBodyTextStyle}"
@@ -2995,7 +3003,7 @@
                                                     </DataTemplate>
                                                 </GridViewColumn.CellTemplate>
                                             </GridViewColumn>
-                                            <GridViewColumn Header="序列号" Width="150">
+                                            <GridViewColumn Header="{loc:Tr History.Smart.Column.Serial}" Width="150">
                                                 <GridViewColumn.CellTemplate>
                                                     <DataTemplate>
                                                         <TextBlock Text="{Binding PhysicalSerial}" Style="{StaticResource DataListBodyTextStyle}"
@@ -3005,7 +3013,7 @@
                                                     </DataTemplate>
                                                 </GridViewColumn.CellTemplate>
                                             </GridViewColumn>
-                                            <GridViewColumn Header="已用寿命%" Width="80">
+                                            <GridViewColumn Header="{loc:Tr History.Smart.Column.Wear}" Width="80">
                                                 <GridViewColumn.CellTemplate>
                                                     <DataTemplate>
                                                         <TextBlock Text="{Binding WearPercentText}" Style="{StaticResource DataListBodyTextStyle}"
@@ -3013,7 +3021,7 @@
                                                     </DataTemplate>
                                                 </GridViewColumn.CellTemplate>
                                             </GridViewColumn>
-                                            <GridViewColumn Header="等级" Width="70">
+                                            <GridViewColumn Header="{loc:Tr History.Smart.Column.Severity}" Width="70">
                                                 <GridViewColumn.CellTemplate>
                                                     <DataTemplate>
                                                         <!-- Warning 用现有警告色,Critical 用稍强的强调色;克制色彩,不做整卡高饱和红色 -->
@@ -3032,7 +3040,7 @@
                                                     </DataTemplate>
                                                 </GridViewColumn.CellTemplate>
                                             </GridViewColumn>
-                                            <GridViewColumn Header="检测时间" Width="135">
+                                            <GridViewColumn Header="{loc:Tr History.Smart.Column.DetectedAt}" Width="135">
                                                 <GridViewColumn.CellTemplate>
                                                     <DataTemplate>
                                                         <TextBlock Text="{Binding DetectedAtText}" Style="{StaticResource DataListBodyTextStyle}"
@@ -3040,7 +3048,7 @@
                                                     </DataTemplate>
                                                 </GridViewColumn.CellTemplate>
                                             </GridViewColumn>
-                                            <GridViewColumn Header="状态" Width="80">
+                                            <GridViewColumn Header="{loc:Tr Anomaly.Column.Status}" Width="80">
                                                 <GridViewColumn.CellTemplate>
                                                     <DataTemplate>
                                                         <TextBlock Text="{Binding StatusText}" TextAlignment="Center">
@@ -3061,10 +3069,10 @@
                                                     </DataTemplate>
                                                 </GridViewColumn.CellTemplate>
                                             </GridViewColumn>
-                                            <GridViewColumn Header="操作" Width="100">
+                                            <GridViewColumn Header="{loc:Tr Anomaly.Column.Action}" Width="100">
                                                 <GridViewColumn.CellTemplate>
                                                     <DataTemplate>
-                                                        <Button Content="忽略此盘" FontSize="11" Padding="10,4"
+                                                        <Button Content="{loc:Tr History.Smart.Alerts.IgnoreDisk}" FontSize="11" Padding="10,4"
                                                                 Command="{Binding DataContext.IgnoreDiskAlertCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
                                                                 CommandParameter="{Binding PhysicalSerial}"
                                                                 Visibility="{Binding CanIgnore, Converter={StaticResource BooleanToVisibilityConverter}}"/>

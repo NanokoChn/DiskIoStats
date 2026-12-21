@@ -1,3 +1,5 @@
+using DiskIoStats.Localization;
+
 namespace DiskIoStats.Stats;
 
 /// <summary>近 1 小时偏高采样占比。纯内存，重启重建，不落库、不补通知。</summary>
@@ -31,7 +33,7 @@ public sealed class AnomalyRateWindow
     public string FormatStatus(DateTime now)
     {
         var pct = (int)Math.Round(Rate(now) * 100);
-        return $"近 1 小时偏高采样占比 {pct}%";
+        return L.Format("Status.AnomalyRateWindow", pct);
     }
 
     private void Trim(DateTime now)

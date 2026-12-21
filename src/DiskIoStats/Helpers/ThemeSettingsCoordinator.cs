@@ -1,3 +1,5 @@
+using DiskIoStats.Localization;
+
 namespace DiskIoStats.Helpers;
 
 /// <summary>
@@ -69,7 +71,7 @@ internal sealed class ThemeSettingsCoordinator
             var saved = await saveSettingsWithThemeAsync(oldTheme);
             if (!saved)
             {
-                _showSettingsNotice("配置保存失败。请检查磁盘空间或权限。");
+                _showSettingsNotice(L.Get("Settings.Notice.SaveFailed"));
                 return ThemeCommitResult.SaveFailedNoThemeChange;
             }
             return ThemeCommitResult.AllSucceeded;
@@ -84,10 +86,10 @@ internal sealed class ThemeSettingsCoordinator
             var saved = await saveSettingsWithThemeAsync(oldTheme);
             if (!saved)
             {
-                _showSettingsNotice("主题切换失败,配置保存也失败。请检查主题文件及磁盘空间/权限。");
+                _showSettingsNotice(L.Get("Settings.Notice.ThemeApplyAndSaveFailed"));
                 return ThemeCommitResult.ThemeApplyFailedAndSaveFailed;
             }
-            _showSettingsNotice("主题切换失败,已恢复原主题。请检查主题文件是否完整。");
+            _showSettingsNotice(L.Get("Settings.Notice.ThemeApplyFailed"));
             return ThemeCommitResult.ThemeApplyFailed;
         }
 
@@ -101,11 +103,11 @@ internal sealed class ThemeSettingsCoordinator
             if (RollbackAppTheme(oldTheme))
             {
                 _setRuntimeTheme(oldTheme);
-                _showSettingsNotice("配置保存失败,已恢复原主题。请检查磁盘空间或权限。");
+                _showSettingsNotice(L.Get("Settings.Notice.SaveFailedRolledBack"));
             }
             else
             {
-                _showSettingsNotice("配置保存失败且无法恢复原主题,应用状态可能不一致,请重启。");
+                _showSettingsNotice(L.Get("Settings.Notice.SaveFailedNoRollback"));
                 // 不回滚 VM theme——App 资源处于不一致状态,不假装已恢复
             }
             return ThemeCommitResult.SaveFailed;
@@ -131,7 +133,7 @@ internal sealed class ThemeSettingsCoordinator
         if (!applied)
         {
             _setRuntimeTheme(oldTheme);
-            _showSettingsNotice("主题切换失败,已恢复原主题。");
+            _showSettingsNotice(L.Get("Settings.Notice.ThemeApplyFailedRuntime"));
             return false;
         }
         _setRuntimeTheme(newTheme);

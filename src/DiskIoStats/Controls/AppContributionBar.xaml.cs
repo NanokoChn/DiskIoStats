@@ -4,6 +4,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Shapes;
 using DiskIoStats.Helpers;
+using DiskIoStats.Localization;
 using DiskIoStats.ViewModels;
 
 namespace DiskIoStats.Controls;
@@ -123,7 +124,11 @@ public partial class AppContributionBar : UserControl
             };
             // DynamicResource 语义:主题切换(Light/Dark)时自动换色;键缺失时透明(由 VM 保证键有效)
             rect.SetResourceReference(Shape.FillProperty, s.ColorKey);
-            rect.ToolTip = $"{s.Name} · {s.PercentText} · 读写合计 {FormatHelper.FormatBytes(s.Bytes)}";
+            rect.ToolTip = L.Format(
+                "Chart.Contribution.Tooltip",
+                s.Name,
+                s.PercentText,
+                FormatHelper.FormatBytes(s.Bytes));
             BarPanel.Children.Add(rect);
         }
         SetCurrentValue(VisibilityProperty, Visibility.Visible);

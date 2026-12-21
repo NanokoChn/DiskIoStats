@@ -1,6 +1,7 @@
 using System.IO;
 using System.Runtime.InteropServices;
 using DiskIoStats.Config;
+using DiskIoStats.Localization;
 
 namespace DiskIoStats.Support;
 
@@ -46,7 +47,7 @@ internal sealed class UpdateCoordinator : IDisposable
             using var client = _clientFactory();
             if (client is null)
             {
-                return LatestCheckOutcome.Fail("此构建未配置发布服务器。");
+                return LatestCheckOutcome.Fail(L.Get("Common.NoOrigin"));
             }
 
             var outcome = await client.GetLatestAsync(AppVersionInfo.Channel, cancellationToken)

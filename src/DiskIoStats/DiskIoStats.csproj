@@ -45,6 +45,14 @@
     <Resource Include="Assets\onboarding-overview.png" />
   </ItemGroup>
 
+  <!-- i18n(Task 1):语言包以固定 LogicalName 内嵌进主程序集。
+       固定逻辑名避免 MSBuild 默认按项目相对路径生成 LogicalName(不同 SDK/目录布局下会漂移),
+       也避免生成 en-US/ 卫星程序集目录,保持"单 DiskIoStats.exe 可运行"。 -->
+  <ItemGroup>
+    <EmbeddedResource Include="Localization\zh-CN.json" LogicalName="DiskIoStats.Localization.zh-CN.json" />
+    <EmbeddedResource Include="Localization\en-US.json" LogicalName="DiskIoStats.Localization.en-US.json" />
+  </ItemGroup>
+
   <!-- 测试项目访问 internal seam(WmiDiskInfoProvider 映射、通知门控)用于单元测试 -->
   <ItemGroup>
     <InternalsVisibleTo Include="DiskIoStats.Tests" />

@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.IO;
 using DiskIoStats.Attribution.Contracts;
+using DiskIoStats.Localization;
 
 namespace DiskIoStats.Ipc;
 
@@ -81,7 +82,7 @@ public sealed class TraceHostLauncher : IDisposable
     {
         if (HostProcess != null && !HostProcess.HasExited)
         {
-            LastError = "TraceHost 已在运行";
+            LastError = L.Get("Ipc.Launcher.AlreadyRunning");
             return true;  // 幂等
         }
 
@@ -90,7 +91,7 @@ public sealed class TraceHostLauncher : IDisposable
             var path = traceHostPath ?? FindTraceHostPath();
             if (path == null)
             {
-                LastError = "未找到 DiskIoStats.TraceHost.exe";
+                LastError = L.Get("Ipc.Launcher.HostNotFound");
                 return false;
             }
 
@@ -108,7 +109,7 @@ public sealed class TraceHostLauncher : IDisposable
             HostProcess = Process.Start(startInfo);
             if (HostProcess == null)
             {
-                LastError = "Process.Start 返回 null";
+                LastError = L.Get("Ipc.Launcher.StartReturnedNull");
                 return false;
             }
 
@@ -119,13 +120,13 @@ public sealed class TraceHostLauncher : IDisposable
         {
             // UAC 拒绝(NativeErrorCode=1223)或其他系统错误
             LastError = ex.NativeErrorCode == 1223
-                ? "用户取消了 UAC 提权请求"
-                : $"启动 TraceHost 失败(错误码 {ex.NativeErrorCode}): {ex.Message}";
+                ? L.Get("Ipc.Launcher.UacCancelled")
+                : L.Format("Ipc.Launcher.StartFailed", ex.NativeErrorCode, ex.Message);
             return false;
         }
         catch (Exception ex)
         {
-            LastError = $"启动 TraceHost 异常: {ex.Message}";
+            LastError = L.Format("Ipc.Launcher.StartException", ex.Message);
             return false;
         }
     }

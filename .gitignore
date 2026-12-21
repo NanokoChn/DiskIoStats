@@ -40,21 +40,6 @@ error.log.old
 disk-io.csv
 disk-io-*.csv
 settings.json
-support-state.json
-*.db
-*.db-wal
-*.db-shm
-*.sqlite
-*.sqlite3
-.env
-.env.*
-!.env.example
-*.pfx
-*.p12
-*.snk
-.agents/
-.codex/
-.screenshots/
 
 # 操作系统
 Thumbs.db

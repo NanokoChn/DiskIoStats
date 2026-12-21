@@ -5,6 +5,7 @@ using System.Windows;
 using System.Windows.Media;
 using DiskIoStats.Anomaly;
 using DiskIoStats.Helpers;
+using DiskIoStats.Localization;
 using DiskIoStats.Services;
 using DiskIoStats.Stats;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -213,8 +214,15 @@ public partial class ProcessItemViewModel : ObservableObject
     {
         get
         {
-            var status = IsActive ? "活跃" : "空闲";
-            return InstanceCount > 0 ? $"{status} · {InstanceCount} 个实例" : status;
+            var status = IsActive ? L.Get("Process.Activity.Active") : L.Get("Process.Activity.Idle");
+            return InstanceCount > 0
+                ? L.Plural(
+                    "Process.Activity.WithInstances",
+                    "Process.Activity.WithInstancesPlural",
+                    InstanceCount,
+                    status,
+                    InstanceCount)
+                : status;
         }
     }
 
@@ -225,7 +233,7 @@ public partial class ProcessItemViewModel : ObservableObject
     }
 
     /// <summary>分组名称:"活跃应用"或"空闲应用",用于 CollectionViewSource 分组(P2-2)。</summary>
-    public string ActivityGroupName => IsActive ? "活跃应用" : "空闲应用";
+    public string ActivityGroupName => IsActive ? L.Get("Process.Activity.GroupActive") : L.Get("Process.Activity.GroupIdle");
 
     /// <summary>详情图原始读速度序列(B/s);NaN 表示暂停/缺样断点。</summary>
     public IReadOnlyList<double> ReadSpeedSeries { get; private set; } = Array.Empty<double>();
@@ -260,8 +268,8 @@ public partial class ProcessItemViewModel : ObservableObject
             0,
             "N/A",
             0,
-            "路径未知",
-            "路径未知",
+            L.Get("Process.Path.Unknown"),
+            L.Get("Process.Path.Unknown"),
             default,
             0,
             0,
@@ -301,8 +309,8 @@ public partial class ProcessItemViewModel : ObservableObject
         InstanceCount = Math.Max(0, instanceCount);
         InstanceCountText = string.IsNullOrWhiteSpace(instanceCountText) ? "N/A" : instanceCountText;
         ExecutablePathCount = Math.Max(0, executablePathCount);
-        LocationCompletenessText = string.IsNullOrWhiteSpace(locationCompletenessText) ? "路径未知" : locationCompletenessText;
-        LocationSummaryText = string.IsNullOrWhiteSpace(locationSummaryText) ? "路径未知" : locationSummaryText;
+        LocationCompletenessText = string.IsNullOrWhiteSpace(locationCompletenessText) ? L.Get("Process.Path.Unknown") : locationCompletenessText;
+        LocationSummaryText = string.IsNullOrWhiteSpace(locationSummaryText) ? L.Get("Process.Path.Unknown") : locationSummaryText;
         SampleTimestamp = sampleTimestamp;
         StartTime = startTime;
         RunningDurationText = FormatRunningDuration(startTime);
@@ -513,8 +521,8 @@ public partial class ProcessItemViewModel : ObservableObject
         InstanceCount = Math.Max(0, instanceCount);
         InstanceCountText = string.IsNullOrWhiteSpace(instanceCountText) ? "N/A" : instanceCountText;
         ExecutablePathCount = Math.Max(0, executablePathCount);
-        LocationCompletenessText = string.IsNullOrWhiteSpace(locationCompletenessText) ? "路径未知" : locationCompletenessText;
-        LocationSummaryText = string.IsNullOrWhiteSpace(locationSummaryText) ? "路径未知" : locationSummaryText;
+        LocationCompletenessText = string.IsNullOrWhiteSpace(locationCompletenessText) ? L.Get("Process.Path.Unknown") : locationCompletenessText;
+        LocationSummaryText = string.IsNullOrWhiteSpace(locationSummaryText) ? L.Get("Process.Path.Unknown") : locationSummaryText;
         SampleTimestamp = sampleTimestamp;
         StartTime = startTime;
         RunningDurationText = FormatRunningDuration(startTime);
@@ -761,7 +769,7 @@ public partial class ProcessItemViewModel : ObservableObject
         OnPropertyChanged(nameof(FocusTotalBytes));
         HasRuleHit = !string.IsNullOrWhiteSpace(ruleHint);
         RuleHitHint = HasRuleHit
-            ? $"偏高：{ruleHint}。确认、本次忽略或暂停 1 小时请到异常事件页操作。"
+            ? L.Format("Process.RuleHitHint", ruleHint)
             : string.Empty;
     }
 
@@ -834,3 +842,4 @@ public record ProcessInstanceInfo(
     string WriteSpeedText,
     string ReadSpeedText,
     string RunningDurationText);
+

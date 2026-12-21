@@ -1,5 +1,6 @@
 using System.Reflection;
 using System.Xml.Linq;
+using DiskIoStats.Localization;
 using DiskIoStats.Views;
 
 namespace DiskIoStats.Tests;
@@ -91,8 +92,8 @@ public sealed class Wp6ResponsiveLayoutTests
             "摘要与运行时长不能放在无限测量的横向 StackPanel 中");
         Assert.IsTrue(section.Contains("Grid.Column=\"1\""), "状态摘要应占用受约束的剩余宽度");
         Assert.IsTrue(section.Contains("Grid.Column=\"2\""), "运行时长应使用独立的固定宽度列");
-        Assert.IsTrue(section.Contains("MaxWidth=\"180\""),
-            "运行时长自身应有最大宽度,极窄时以省略号收尾而非硬裁切");
+        Assert.IsTrue(section.Contains("MaxWidth=\"220\""),
+            "运行时长自身应有最大宽度(i18n Task 3 由 180 放宽到 220 吸收英文膨胀),极窄时以省略号收尾而非硬裁切");
         Assert.IsTrue(section.Contains("ToolTip=\"{Binding AppRunningTimeText}\""),
             "运行时长被截断时应能查看完整内容");
         Assert.IsTrue(section.Contains("ToolTip=\"{Binding GlobalStatusSummaryText}\""),
@@ -109,10 +110,12 @@ public sealed class Wp6ResponsiveLayoutTests
     public void MainWindow_OverviewCompactLastHour_SplitsReadAndWriteOntoSeparateLines()
     {
         var xaml = File.ReadAllText(FindProjectFile("MainWindow.xaml"));
+        var zh = L.LoadDictionaryForTesting(L.ZhCn);
         var start = xaml.IndexOf(
-            "Text=\"近 1 小时\" Style=\"{StaticResource MetricLabelStyle}\"", StringComparison.Ordinal);
+            "Text=\"{loc:Tr Common.Range.LastHour}\" Style=\"{StaticResource MetricLabelStyle}\"", StringComparison.Ordinal);
         var end = xaml.IndexOf("Grid.Column=\"4\"", start, StringComparison.Ordinal);
         Assert.IsTrue(start >= 0 && end > start, "应找到概览紧凑模式的近 1 小时块");
+        Assert.AreEqual("近 1 小时", zh["Common.Range.LastHour"], "近 1 小时标签的中文文案应保持不变");
 
         var section = xaml.Substring(start, end - start);
         Assert.IsTrue(section.Contains("LastHourWriteText"));
@@ -140,8 +143,11 @@ public sealed class Wp6ResponsiveLayoutTests
         Assert.AreSame(header, peak.Ancestors(wpf + "Grid").First(),
             "折线峰值与盘符应位于同一个卡片头部");
         var headerLabels = header.Descendants(wpf + "TextBlock").Select(text => (string?)text.Attribute("Text"));
-        CollectionAssert.IsSubsetOf(new[] { "写入", "读取" }, headerLabels.ToArray(),
-            "两条曲线的图例应跟随峰值移动到卡片头部");
+        var zh = L.LoadDictionaryForTesting(L.ZhCn);
+        CollectionAssert.IsSubsetOf(new[] { "{loc:Tr Common.Write}", "{loc:Tr Common.Read}" }, headerLabels.ToArray(),
+            "两条曲线的图例应跟随峰值移动到卡片头部,并通过语言包键取文案");
+        CollectionAssert.IsSubsetOf(new[] { "写入", "读取" }, new[] { zh["Common.Write"], zh["Common.Read"] },
+            "图例中文文案应保持不变");
 
         var chart = overview.Descendants().Single(element => element.Name.LocalName == "MiniLineChart");
         Assert.IsNull(chart.Parent!.Attribute("Grid.Column"), "折线图不应偏移到侧列之后");
@@ -153,8 +159,11 @@ public sealed class Wp6ResponsiveLayoutTests
     {
         XNamespace wpf = "http://schemas.microsoft.com/winfx/2006/xaml/presentation";
         var window = XDocument.Load(FindProjectFile("MainWindow.xaml"));
+        var zh = L.LoadDictionaryForTesting(L.ZhCn);
         var volume = window.Descendants(wpf + "Expander")
-            .Single(element => ((string?)element.Attribute("Header"))?.StartsWith("逻辑卷明细", StringComparison.Ordinal) == true);
+            .Single(element => (string?)element.Attribute("Header") == "{loc:Tr Disk.LogicalVolumeDetails}");
+        Assert.IsTrue(zh["Disk.LogicalVolumeDetails"].StartsWith("逻辑卷明细", StringComparison.Ordinal),
+            "逻辑卷明细标题的中文文案应保持不变");
         var row = volume.Descendants(wpf + "DataTemplate").Single().Descendants(wpf + "Grid").First();
         var columns = row.Element(wpf + "Grid.ColumnDefinitions")!.Elements(wpf + "ColumnDefinition");
         Assert.IsTrue(((string?)columns.First().Attribute("Width"))?.EndsWith('*') == true,

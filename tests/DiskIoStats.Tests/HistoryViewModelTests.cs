@@ -3,6 +3,7 @@ using DiskIoStats.Controls;
 using DiskIoStats.Export;
 using DiskIoStats.History;
 using DiskIoStats.Helpers;
+using DiskIoStats.Models;
 using DiskIoStats.ViewModels;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using SQLitePCL;
@@ -107,7 +108,7 @@ public class HistoryViewModelTests
         vm.RefreshKnownApps();
         vm.SelectedApp = "chrome";
         vm.SelectedCompareApp = "notepad";
-        vm.SelectedApp = "全部应用";
+        vm.SelectedApp = HistoryFilterKeys.AllApps;
         Assert.AreEqual(0, vm.CompareApps.Count);
         Assert.IsFalse(vm.CanCompareApps);
         Assert.IsNull(vm.SelectedCompareApp);
@@ -290,7 +291,7 @@ public class HistoryViewModelTests
         WriteStat(_store!, "chrome", now, pr: 50, pw: 100);
         WriteStat(_store!, "notepad", now, pr: 150, pw: 200);
         vm.RefreshKnownApps();
-        vm.SelectedApp = "全部应用";
+        vm.SelectedApp = HistoryFilterKeys.AllApps;
         vm.TrendFrom = now.AddHours(-1);
         vm.TrendTo = now.AddHours(1);
         await vm.QueryTrendAsync(null, null, vm.TrendFrom, vm.TrendTo);
@@ -368,7 +369,7 @@ public class HistoryViewModelTests
         WriteStat(_store!, "chrome", now, pr: 50, pw: 100);
         WriteStat(_store!, "notepad", now, pr: 150, pw: 200);
         vm.RefreshKnownApps();
-        vm.SelectedApp = "全部应用";
+        vm.SelectedApp = HistoryFilterKeys.AllApps;
         vm.SelectedCompareApp = null;
         vm.TrendFrom = now.AddHours(-1);
         vm.TrendTo = now.AddHours(1);
@@ -476,6 +477,30 @@ public class HistoryViewModelTests
         Assert.IsTrue(cell.DetailText.Contains("读"));
         Assert.IsTrue(cell.DetailText.Contains("写"));
         Assert.IsTrue(cell.DetailText.Contains("合计"));
+    }
+
+    /// <summary>
+    /// 返工回归:「返回全部应用」按钮传哨兵键时,SelectApp 必须切回全部应用,
+    /// 而中文展示文案不是哨兵键,不得作为 CommandParameter 传入。
+    /// </summary>
+    [TestMethod]
+    public void SelectApp_AllAppsSentinel_SwitchesBackToAllApps()
+    {
+        var vm = CreateViewModel();
+        var now = DateTime.Now;
+        WriteStat(_store!, "chrome", now);
+        vm.RefreshKnownApps();
+
+        vm.SelectApp("chrome");
+        Assert.IsTrue(vm.HasPrimaryTrendApp, "选中具体应用后应处于单应用趋势");
+
+        vm.SelectApp(HistoryFilterKeys.AllApps);
+
+        Assert.AreEqual(HistoryFilterKeys.AllApps, vm.SelectedApp, "应写入哨兵键而不是展示文案");
+        Assert.IsFalse(vm.HasPrimaryTrendApp, "哨兵键下不应再视为单应用趋势");
+        Assert.AreEqual(HistoryFilterKeys.AllAppsLabel, vm.SelectedAppDisplay, "展示名仍应映射为全部应用文案");
+        Assert.IsFalse(HistoryFilterKeys.IsAllApps(HistoryFilterKeys.AllAppsLabel),
+            "中文展示文案不是哨兵键,XAML 不得把它作为 CommandParameter 传入");
     }
 
     private static void WriteStat(HistoryStore store, string app, DateTime ts,

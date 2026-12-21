@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using DiskIoStats.Localization;
 
 namespace DiskIoStats.Collector;
 
@@ -25,13 +26,13 @@ internal sealed class PerformanceCounterPhysicalDiskCounterSource : IPhysicalDis
         if (!PerformanceCounterCategory.Exists(CategoryName))
         {
             throw new InvalidOperationException(
-                "系统未找到 PhysicalDisk 性能计数器类别,无法采集物理磁盘读写。");
+                L.Get("PhysicalDisk.Counter.CategoryMissing"));
         }
         if (!PerformanceCounterCategory.CounterExists(ReadCounterName, CategoryName)
             || !PerformanceCounterCategory.CounterExists(WriteCounterName, CategoryName))
         {
             throw new InvalidOperationException(
-                "PhysicalDisk 类别缺少累计读写字节计数器,无法采集物理磁盘读写。");
+                L.Get("PhysicalDisk.Counter.CounterMissing"));
         }
 
         var instances = EnumerateInstances();
@@ -151,7 +152,7 @@ internal sealed class PerformanceCounterPhysicalDiskCounterSource : IPhysicalDis
         if (!accepted.Contains(pair.Read.CounterType) || !accepted.Contains(pair.Write.CounterType))
         {
             throw new InvalidOperationException(
-                $"PhysicalDisk 读写计数器类型不是累计字节({pair.Read.CounterType}/{pair.Write.CounterType})。");
+                L.Format("PhysicalDisk.Counter.TypeMismatch", pair.Read.CounterType, pair.Write.CounterType));
         }
         _counterTypeVerified = true;
     }

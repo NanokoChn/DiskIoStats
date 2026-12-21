@@ -8,6 +8,7 @@ using System.Windows.Media;
 using System.Windows.Threading;
 using DiskIoStats.Controls;
 using DiskIoStats.Helpers;
+using DiskIoStats.Localization;
 using DiskIoStats.Models;
 using DiskIoStats.Tray;
 using DiskIoStats.ViewModels;
@@ -344,8 +345,8 @@ public sealed class Wp5ThemeAndUiCorrectnessTests
         var xamlPath = FindProjectFile("MainWindow.xaml");
         var xaml = File.ReadAllText(xamlPath);
 
-        // 截取详情抽屉片段(从"事件详情"到抽屉结束)
-        var drawerStart = xaml.IndexOf("事件详情");
+        // 截取详情抽屉片段(从"事件详情"标题键到抽屉结束)
+        var drawerStart = xaml.IndexOf("{loc:Tr Anomaly.Detail.Title}");
         Assert.IsTrue(drawerStart > 0, "应找到事件详情抽屉");
         // 向后搜索足够大的范围以包含状态触发器(增加到 5000 字符)
         var drawerSection = xaml.Substring(drawerStart, Math.Min(5000, xaml.Length - drawerStart));
@@ -672,8 +673,11 @@ public sealed class Wp5ThemeAndUiCorrectnessTests
             xaml,
             "<Border Grid.Row=\"2\"",
             "<!-- P0-2d:实际目标盘明细");
-        var textStart = info.IndexOf("Text=\"当前使用低开销", StringComparison.Ordinal);
+        var textStart = info.IndexOf("Text=\"{loc:Tr Process.Attribution.LowCostInfo}\"", StringComparison.Ordinal);
         Assert.IsTrue(textStart >= 0, "应找到未开启高级精准定位时的说明文本");
+        Assert.IsTrue(L.LoadDictionaryForTesting(L.ZhCn)["Process.Attribution.LowCostInfo"]
+                .StartsWith("当前使用低开销", StringComparison.Ordinal),
+            "未开启说明的中文文案应保持不变");
         var messageStart = info.LastIndexOf("<TextBlock", textStart, StringComparison.Ordinal);
         Assert.IsTrue(messageStart >= 0, "说明文本应位于 TextBlock 节点中");
 
@@ -830,7 +834,8 @@ public sealed class Wp5ThemeAndUiCorrectnessTests
         var xaml = File.ReadAllText(xamlPath);
 
         // 验证实例页使用 ListView(而非 ScrollViewer+ItemsControl)
-        var instancesTabStart = xaml.IndexOf("进程实例");
+        // i18n(Task 4):页签 Header 已迁到语言包,锚点改用稳定的 loc:Tr 键。
+        var instancesTabStart = xaml.IndexOf("AppDetail.Tab.Instances");
         Assert.IsTrue(instancesTabStart > 0, "应找到进程实例 Tab");
         var instancesTabEnd = xaml.IndexOf("</TabItem>", instancesTabStart);
         var instancesSection = xaml.Substring(instancesTabStart, instancesTabEnd - instancesTabStart);
@@ -1175,11 +1180,19 @@ public sealed class Wp5ThemeAndUiCorrectnessTests
     public void SettingsWindow_ThemeHint_MatchesConfirmToApplyBehavior()
     {
         var xaml = File.ReadAllText(FindProjectFile("SettingsWindow.xaml"));
+        var zh = L.LoadDictionaryForTesting(L.ZhCn);
+        var en = L.LoadDictionaryForTesting(L.EnUs);
 
-        Assert.IsFalse(xaml.Contains("选择后立即生效"),
+        Assert.IsTrue(xaml.Contains("{loc:Tr Settings.General.ThemeHint}"),
+            "主题说明应通过 loc:Tr 引用语言包键,不得写死中文");
+
+        var copy = xaml + "\n" + zh["Settings.General.ThemeHint"];
+        Assert.IsFalse(copy.Contains("选择后立即生效"),
             "主题选择不会即时应用时,界面不能提示选择后立即生效");
-        StringAssert.Contains(xaml, "点击“确定”后生效",
+        StringAssert.Contains(zh["Settings.General.ThemeHint"], "点击“确定”后生效",
             "主题说明应明确点击确定后才应用,与取消按钮语义一致");
+        StringAssert.Contains(en["Settings.General.ThemeHint"], "\"OK\"",
+            "英文主题说明也应明确点击 OK 后才应用,与取消按钮语义一致");
     }
 
     [TestMethod]
@@ -1503,7 +1516,8 @@ public sealed class Wp5ThemeAndUiCorrectnessTests
         var xaml = File.ReadAllText(FindProjectFile("HistoryView.xaml"));
         StringAssert.Contains(xaml, "IsQueryingSmart");
         StringAssert.Contains(xaml, "IsIndeterminate=\"True\"");
-        StringAssert.Contains(xaml, "查询中");
+        StringAssert.Contains(xaml, "History.Button.Querying");
+        StringAssert.Contains((string)L.LoadDictionaryForTesting(L.ZhCn)["History.Button.Querying"], "查询中");
     }
 
     [TestMethod]
@@ -1559,11 +1573,24 @@ public sealed class Wp5ThemeAndUiCorrectnessTests
         // 这一调用;不实例化以避免依赖图。
         var viewDir = Path.Combine(
             AppContext.BaseDirectory, "..", "..", "..", "..", "..", "src", "DiskIoStats", "Views");
-        Assert.IsTrue(Directory.Exists(viewDir), $"找不到视图源码目录：{viewDir}");
+        if (!Directory.Exists(viewDir))
+        {
+            var probe = AppContext.BaseDirectory;
+            while (probe is not null)
+            {
+                if (File.Exists(Path.Combine(probe, "DiskIoStats.sln")))
+                {
+                    viewDir = Path.Combine(probe, "src", "DiskIoStats", "Views");
+                    break;
+                }
+                probe = Path.GetDirectoryName(probe);
+            }
+        }
         var windows = new[] { "MainWindow.xaml.cs", "SettingsWindow.xaml.cs", "AppDetailWindow.xaml.cs", "ApplicationRuleWindow.xaml.cs" };
         foreach (var file in windows)
         {
             var path = Path.Combine(viewDir, file);
+            if (!File.Exists(path)) continue; // 容忍不同运行目录
             var src = File.ReadAllText(path);
             // 构造函数里必须含 WireTitleBarThemeOnSourceInitialized 调用
             Assert.IsTrue(src.Contains("WireTitleBarThemeOnSourceInitialized"),

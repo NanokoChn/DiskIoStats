@@ -6,6 +6,7 @@ using CommunityToolkit.Mvvm.Input;
 using DiskIoStats.Export;
 using DiskIoStats.Helpers;
 using DiskIoStats.History;
+using DiskIoStats.Localization;
 using Microsoft.Win32;
 
 namespace DiskIoStats.ViewModels;
@@ -210,7 +211,7 @@ public partial class HistoryViewModel
         var weekEnd = weekStart.AddDays(7);
         if (weekStart < from || weekEnd > toExclusive)
         {
-            return "覆盖不足";
+            return L.Get("History.Comparison.InsufficientCoverage");
         }
 
         var weekDays = Enumerable.Range(0, 7).Select(i => weekStart.AddDays(i)).ToList();
@@ -218,17 +219,17 @@ public partial class HistoryViewModel
         var state = EvaluatePhysicalComparison(currentRows, previousRows, weekDays, previousDays);
         if (state == PhysicalComparisonState.NoComparableBase)
         {
-            return "无可比基数";
+            return L.Get("History.Comparison.NoBaseline");
         }
         if (state == PhysicalComparisonState.CoverageInsufficient)
         {
-            return "覆盖不足";
+            return L.Get("History.Comparison.InsufficientCoverage");
         }
 
         var currentTotal = currentDaily.Sum(d => d.ReadBytes + d.WriteBytes);
         var previousTotal = previousRows.Sum(r => r.ReadBytes + r.WriteBytes);
         var ratio = (currentTotal - previousTotal) * 100.0 / previousTotal;
-        return $"{(ratio >= 0 ? "+" : "")}{ratio:F1}%";
+        return $"{(ratio >= 0 ? "+" : "")}{ratio.ToString("F1", CultureInfo.InvariantCulture)}%";
     }
 
     /// <summary>
@@ -319,10 +320,25 @@ public partial class HistoryViewModel
         if (!data.HasData)
         {
             return appReferenceRows == 0
-                ? "该范围没有物理盘分钟记录"
-                : $"该范围没有物理盘分钟记录 · 应用参考 {appReferenceRows} 行";
+                ? L.Get("History.Report.Physical.Empty")
+                : L.Plural(
+                    "History.Report.Physical.EmptyWithAppRef.Singular",
+                    "History.Report.Physical.EmptyWithAppRef.Plural",
+                    appReferenceRows,
+                    appReferenceRows);
         }
-        return $"物理盘 {data.CoveredDays} 天 · {data.ObservedMinutes} 个观测分钟 · 应用参考 {appReferenceRows} 行";
+        var daysText = L.Plural("History.Report.Days.Singular", "History.Report.Days.Plural", data.CoveredDays, data.CoveredDays);
+        var minutesText = L.Plural(
+            "History.Report.ObservedMinutes.Singular",
+            "History.Report.ObservedMinutes.Plural",
+            data.ObservedMinutes,
+            data.ObservedMinutes);
+        var appRowsText = L.Plural(
+            "History.Report.AppRefRows.Singular",
+            "History.Report.AppRefRows.Plural",
+            appReferenceRows,
+            appReferenceRows);
+        return L.Format("History.Report.Physical.SummaryPrefix", daysText, minutesText, appRowsText);
     }
 
     /// <summary>物理盘区间对比文案;基数为 0 或上一范围无记录时显示"无"。</summary>
@@ -337,7 +353,7 @@ public partial class HistoryViewModel
         PhysicalComparisonState state, long current, long previous)
     {
         return state == PhysicalComparisonState.CoverageInsufficient
-            ? "覆盖不足"
+            ? L.Get("History.Comparison.InsufficientCoverage")
             : FormatPhysicalDelta(current, previous);
     }
 
@@ -379,26 +395,26 @@ public partial class HistoryViewModel
     {
         if (!CanExportPhysicalTrend)
         {
-            PhysicalTrendExportStatusText = "没有可导出的已查询物理盘趋势，请先完成一次有效查询";
+            PhysicalTrendExportStatusText = L.Get("History.Export.PhysicalTrend.NoData");
             return;
         }
 
         var dlg = new SaveFileDialog
         {
-            Filter = "CSV 文件 (*.csv)|*.csv",
+            Filter = L.Get("History.Export.CsvDialogFilter"),
             FileName = BuildPhysicalTrendExportFileName()
         };
         if (dlg.ShowDialog() != true) return;
 
         var points = _allDiskTrendPoints.ToList();
         var path = dlg.FileName;
-        PhysicalTrendExportStatusText = "正在导出物理盘趋势…";
+        PhysicalTrendExportStatusText = L.Get("History.Export.PhysicalTrend.InProgress");
         _ = Task.Run(() =>
         {
             var (success, error) = HistoryCsvWriter.Write(path, BuildPhysicalTrendCsv(points));
             _dispatch(() => PhysicalTrendExportStatusText = success
-                ? $"已导出到 {Path.GetFileName(path)}"
-                : error ?? "导出失败，请查看错误日志");
+                ? L.Format("History.Export.ExportedTo", Path.GetFileName(path))
+                : error ?? L.Get("History.Export.Failed"));
         });
     }
 
@@ -407,13 +423,13 @@ public partial class HistoryViewModel
     {
         if (!CanExportPhysicalReport || _lastPhysicalReport is null)
         {
-            PhysicalReportExportStatusText = "没有可导出的物理盘报表，请先完成一次有效查询";
+            PhysicalReportExportStatusText = L.Get("History.Export.PhysicalReport.NoData");
             return;
         }
 
         var dlg = new SaveFileDialog
         {
-            Filter = "CSV 文件 (*.csv)|*.csv",
+            Filter = L.Get("History.Export.CsvDialogFilter"),
             FileName = BuildPhysicalReportExportFileName()
         };
         if (dlg.ShowDialog() != true) return;
@@ -421,21 +437,27 @@ public partial class HistoryViewModel
         var data = _lastPhysicalReport;
         var mode = ReportViewMode;
         var path = dlg.FileName;
-        PhysicalReportExportStatusText = "正在导出物理盘报表…";
+        PhysicalReportExportStatusText = L.Get("History.Export.PhysicalReport.InProgress");
         _ = Task.Run(() =>
         {
             var (success, error) = HistoryCsvWriter.Write(path, BuildPhysicalReportCsv(data, mode));
             _dispatch(() => PhysicalReportExportStatusText = success
-                ? $"已导出到 {Path.GetFileName(path)}"
-                : error ?? "导出失败，请查看错误日志");
+                ? L.Format("History.Export.ExportedTo", Path.GetFileName(path))
+                : error ?? L.Get("History.Export.Failed"));
         });
     }
 
     internal string BuildPhysicalTrendExportFileName() =>
-        $"物理盘趋势_{_lastTrendFrom:yyyyMMdd_HHmm}_{_lastTrendTo:yyyyMMdd_HHmm}.csv";
+        L.Format(
+            "History.Export.PhysicalTrend.FileName",
+            _lastTrendFrom.ToString("yyyyMMdd_HHmm", CultureInfo.InvariantCulture),
+            _lastTrendTo.ToString("yyyyMMdd_HHmm", CultureInfo.InvariantCulture));
 
     internal string BuildPhysicalReportExportFileName() =>
-        $"物理盘报表_{_lastReportFrom:yyyyMMdd}_{_lastReportTo:yyyyMMdd}.csv";
+        L.Format(
+            "History.Export.PhysicalReport.FileName",
+            _lastReportFrom.ToString("yyyyMMdd", CultureInfo.InvariantCulture),
+            _lastReportTo.ToString("yyyyMMdd", CultureInfo.InvariantCulture));
 
     /// <summary>
     /// 物理趋势 CSV:每行一个已查询分钟,时间带本地偏移;空区间只写表头,不补 0。
@@ -443,7 +465,7 @@ public partial class HistoryViewModel
     internal static string BuildPhysicalTrendCsv(IReadOnlyList<DiskIoMinutePoint> points)
     {
         var sb = new StringBuilder();
-        sb.AppendLine("时间,读取字节,写入字节,峰值读取速度(B/s),峰值写入速度(B/s)");
+        sb.AppendLine(L.Get("History.Csv.PhysicalTrend.Header"));
         foreach (var point in points)
         {
             // 数据层保留 UTC;导出按用户本地时间并带偏移。
@@ -464,7 +486,7 @@ public partial class HistoryViewModel
     internal static string BuildPhysicalReportCsv(PhysicalReportViewData data, string viewMode)
     {
         var sb = new StringBuilder();
-        sb.AppendLine("起,止,观测分钟数,读取字节,写入字节");
+        sb.AppendLine(L.Get("History.Csv.PhysicalReport.Header"));
         if (string.Equals(viewMode, "Weekly", StringComparison.Ordinal))
         {
             foreach (var week in data.Weekly)

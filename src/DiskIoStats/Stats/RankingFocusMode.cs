@@ -1,3 +1,5 @@
+using DiskIoStats.Localization;
+
 namespace DiskIoStats.Stats;
 
 /// <summary>排行主数字列口径：速率 / 本次累计 / 近 1 小时。禁止第四套「当日累计」。</summary>
@@ -26,29 +28,29 @@ public static class RankingFocusMode
 
     public static string DisplayName(string mode) => Normalize(mode) switch
     {
-        SinceStart => "本次",
-        LastHour => "近 1h",
-        _ => "速率"
+        SinceStart => L.Get("Ranking.DisplayName.SinceStart"),
+        LastHour => L.Get("Ranking.DisplayName.LastHour"),
+        _ => L.Get("Ranking.DisplayName.Speed")
     };
 
     public static string TotalHeader(string mode) => Normalize(mode) switch
     {
-        SinceStart => "本次合计",
-        LastHour => "近1h合计",
-        _ => "总速度"
+        SinceStart => L.Get("Ranking.Header.Total.SinceStart"),
+        LastHour => L.Get("Ranking.Header.Total.LastHour"),
+        _ => L.Get("Ranking.Header.Total.Speed")
     };
 
     public static string WriteHeader(string mode) => Normalize(mode) switch
     {
-        SinceStart => "本次写",
-        LastHour => "近1h写入",
-        _ => "写入"
+        SinceStart => L.Get("Ranking.Header.Write.SinceStart"),
+        LastHour => L.Get("Ranking.Header.Write.LastHour"),
+        _ => L.Get("Ranking.Header.Write.Speed")
     };
 
     public static string ReadHeader(string mode) => Normalize(mode) switch
     {
-        SinceStart => "本次读",
-        LastHour => "近1h读取",
-        _ => "读取"
+        SinceStart => L.Get("Ranking.Header.Read.SinceStart"),
+        LastHour => L.Get("Ranking.Header.Read.LastHour"),
+        _ => L.Get("Ranking.Header.Read.Speed")
     };
 }
