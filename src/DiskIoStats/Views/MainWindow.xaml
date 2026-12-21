@@ -579,7 +579,8 @@
                                         <StackPanel Grid.Column="1">
                                             <TextBlock Text="{loc:Tr Overview.Card.CurrentState}" Style="{StaticResource MetricLabelStyle}"/>
                                             <TextBlock Text="{Binding OverviewCurrentStateText}" Style="{StaticResource CardTitleTextStyle}" Margin="0,4,0,0" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"/>
-                                            <TextBlock Text="{Binding OverviewCurrentStateSubtitle}" Margin="0,3,0,0" FontSize="12" Foreground="{DynamicResource HintForegroundBrush}"/>
+                                            <TextBlock Text="{Binding OverviewCurrentStateSubtitle}" Margin="0,3,0,0" FontSize="12" Foreground="{DynamicResource HintForegroundBrush}"
+                                                       TextTrimming="CharacterEllipsis" ToolTip="{Binding OverviewCurrentStateSubtitle}"/>
                                         </StackPanel>
                                     </Grid>
                                 </Border>

@@ -7,4 +7,7 @@ namespace DiskIoStats.Models;
 /// </summary>
 /// <param name="Key">稳定 ASCII 逻辑键,用于判断、筛选、排序与持久化。</param>
 /// <param name="Label">当前语言的展示文案。</param>
-public sealed record LocalizedOption(string Key, string Label);
+public sealed record LocalizedOption(string Key, string Label)
+{
+    public override string ToString() => Label;
+}

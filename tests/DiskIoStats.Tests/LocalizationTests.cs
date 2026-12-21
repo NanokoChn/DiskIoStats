@@ -727,6 +727,101 @@ public sealed class LocalizationTests
         throw new DirectoryNotFoundException("Cannot find src/DiskIoStats");
     }
 
+    [TestMethod]
+    public void LocalizedOption_ToString_ReturnsLabelOnly()
+    {
+        var option = new DiskIoStats.Models.LocalizedOption("All", "All Apps");
+        Assert.AreEqual("All Apps", option.ToString());
+        StringAssert.DoesNotMatch(option.ToString(), new Regex(@"Key\s*="));
+    }
+
+    [TestMethod]
+    public void ControlsXaml_ComboBoxContentSite_BindsItemTemplateSelector()
+    {
+        var controlsXaml = File.ReadAllText(FindProjectFile(Path.Combine("Themes", "Controls.xaml")));
+        var marker = controlsXaml.IndexOf("x:Name=\"ContentSite\"", StringComparison.Ordinal);
+        Assert.IsTrue(marker >= 0, "Controls.xaml 应包含 ComboBox 的 ContentSite ContentPresenter");
+
+        var end = controlsXaml.IndexOf("/>", marker, StringComparison.Ordinal);
+        Assert.IsTrue(end > marker, "应找到 ContentSite 结束标记");
+
+        var contentSite = controlsXaml.Substring(marker, end - marker);
+        Assert.IsTrue(
+            contentSite.Contains("ContentTemplateSelector=\"{TemplateBinding ItemTemplateSelector}\"", StringComparison.Ordinal),
+            "ContentSite 必须绑定 ItemTemplateSelector,否则 DisplayMemberPath 在自定义 ComboBox 模板收起态会退回 record.ToString()");
+    }
+
+    [TestMethod]
+    public void ComboBoxCustomTemplate_RendersDisplayMemberPathLabel_NotRecordSyntax()
+    {
+        Exception? threadError = null;
+        string? rendered = null;
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                const string xaml = """
+                    <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                            xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                            Width="280" Height="100" ShowInTaskbar="False" WindowStyle="None" Left="-10000" Top="-10000">
+                      <Window.Resources>
+                        <Style TargetType="ComboBox">
+                          <Setter Property="Template">
+                            <Setter.Value>
+                              <ControlTemplate TargetType="ComboBox">
+                                <ContentPresenter x:Name="ContentSite"
+                                                  Content="{TemplateBinding SelectionBoxItem}"
+                                                  ContentTemplate="{TemplateBinding SelectionBoxItemTemplate}"
+                                                  ContentTemplateSelector="{TemplateBinding ItemTemplateSelector}"
+                                                  ContentStringFormat="{TemplateBinding SelectionBoxItemStringFormat}"/>
+                              </ControlTemplate>
+                            </Setter.Value>
+                          </Setter>
+                        </Style>
+                      </Window.Resources>
+                      <ComboBox x:Name="CB" DisplayMemberPath="Label" SelectedValuePath="Key" Width="200" Height="32"/>
+                    </Window>
+                    """;
+                using var reader = System.Xml.XmlReader.Create(new StringReader(xaml));
+                var window = (System.Windows.Window)System.Windows.Markup.XamlReader.Load(reader);
+                var cb = (System.Windows.Controls.ComboBox)window.FindName("CB");
+                cb.ItemsSource = new[] { new DiskIoStats.Models.LocalizedOption("System", "Follow system") };
+                cb.SelectedValue = "System";
+                window.Show();
+                window.UpdateLayout();
+                rendered = FindFirstTextBlockText(cb);
+                window.Close();
+            }
+            catch (Exception ex)
+            {
+                threadError = ex;
+            }
+        });
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        thread.Join();
+
+        if (threadError is not null) Assert.Fail(threadError.ToString());
+        Assert.AreEqual("Follow system", rendered);
+    }
+
+    private static string? FindFirstTextBlockText(System.Windows.DependencyObject root)
+    {
+        var queue = new Queue<System.Windows.DependencyObject>();
+        queue.Enqueue(root);
+        while (queue.Count > 0)
+        {
+            var current = queue.Dequeue();
+            if (current is System.Windows.Controls.TextBlock tb) return tb.Text;
+            var count = System.Windows.Media.VisualTreeHelper.GetChildrenCount(current);
+            for (var i = 0; i < count; i++)
+            {
+                queue.Enqueue(System.Windows.Media.VisualTreeHelper.GetChild(current, i));
+            }
+        }
+        return null;
+    }
+
     private static string FindProjectFile(string relativePath)
     {
         var dir = AppContext.BaseDirectory;
