@@ -33,20 +33,35 @@ internal static class UpdateCheckPolicy
 
     public static bool ShouldSkipAutomatic(SupportState state, bool checkEnabled, DateTimeOffset now)
     {
+        return ShouldSkipAutomatic(
+            state.LastSuccessfulUpdateCheckUtc,
+            state.LastFailedUpdateCheckUtc,
+            state.FailedUpdateStreak,
+            checkEnabled,
+            now);
+    }
+
+    public static bool ShouldSkipAutomatic(
+        string? lastSuccessUtc,
+        string? lastFailedUtc,
+        int failedStreak,
+        bool checkEnabled,
+        DateTimeOffset now)
+    {
         if (!checkEnabled)
         {
             return true;
         }
 
-        if (!IsUnusableTimestamp(state.LastSuccessfulUpdateCheckUtc, now, out var success)
+        if (!IsUnusableTimestamp(lastSuccessUtc, now, out var success)
             && now - success < SuccessCooldown)
         {
             return true;
         }
 
-        if (state.FailedUpdateStreak > 0
-            && !IsUnusableTimestamp(state.LastFailedUpdateCheckUtc, now, out var failed)
-            && now - failed < FailureBackoff(state.FailedUpdateStreak))
+        if (failedStreak > 0
+            && !IsUnusableTimestamp(lastFailedUtc, now, out var failed)
+            && now - failed < FailureBackoff(failedStreak))
         {
             return true;
         }

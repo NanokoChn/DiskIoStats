@@ -31,16 +31,24 @@ public partial class SettingsWindow : Window
     /// <summary>P2-11c:抑制规则撤销回调(从 SettingsWindow 即时删除规则,不走 OK 提交)。返回 true=删除成功。</summary>
     private readonly Func<string, bool>? _onRemoveSuppressionRule;
     private readonly UpdateCoordinator? _updateCoordinator;
+    private readonly GitHubUpdateCoordinator? _gitHubUpdateCoordinator;
     private readonly CancellationToken _updateCancellation;
+    private readonly CancellationTokenSource _settingsUpdateCts;
+    private bool _windowClosed;
     private List<SuppressionRuleListItem> _suppressionRuleItems = new();
     private bool _checkingUpdates;
+    private GitHubReleaseInfo? _latestGitHubRelease;
+    private bool _checkingGitHubUpdates;
+    private bool _downloadingUpdate;
+    private string _activeReleasePageUrl = GitHubReleaseEndpoints.ReleasesPageUrl;
 
     /// <summary>字段显示 tab 绑定的有序列配置(从 _settings.ProcessColumnLayout 构建,OK 时写回)。</summary>
     public ObservableCollection<ColumnConfig> ColumnConfigs { get; } = new();
 
     internal SettingsWindow(AppSettings settings, IEnumerable<string>? diskIds = null, int selectedTabIndex = 0,
         IReadOnlyList<SuppressionRule>? suppressionRules = null, Func<string, bool>? onRemoveSuppressionRule = null,
-        UpdateCoordinator? updateCoordinator = null, CancellationToken updateCancellation = default)
+        UpdateCoordinator? updateCoordinator = null, CancellationToken updateCancellation = default,
+        GitHubUpdateCoordinator? gitHubUpdateCoordinator = null)
     {
         InitializeComponent();
         // WP5:窗口 handle 创建后按当前 resolved 主题切换标题栏(沉浸式暗色)。
@@ -48,7 +56,9 @@ public partial class SettingsWindow : Window
         _settings = settings.Clone();
         _onRemoveSuppressionRule = onRemoveSuppressionRule;
         _updateCoordinator = updateCoordinator;
+        _gitHubUpdateCoordinator = gitHubUpdateCoordinator;
         _updateCancellation = updateCancellation;
+        _settingsUpdateCts = CancellationTokenSource.CreateLinkedTokenSource(_updateCancellation);
         _settings.AnomalyRules ??= new AnomalyRuleSettings();
         _settings.AnomalyRules.DiskRules ??= new List<DiskAnomalyRuleSettings>();
         _settings.AnomalyRules.ApplicationRules ??= new List<ApplicationAnomalyRuleSettings>();
@@ -387,6 +397,7 @@ public partial class SettingsWindow : Window
         {
             _settings.CheckForUpdatesOnStartup = CheckForUpdatesOnStartupCheckBox.IsChecked != false;
         }
+        _settings.CheckGitHubUpdatesOnStartup = CheckGitHubUpdatesOnStartupCheckBox.IsChecked == true;
         // 字段显示:从有序集合写回 ProcessColumnLayout + 同步旧 ProcessColumns
         SaveColumnLayout();
 
@@ -461,6 +472,7 @@ public partial class SettingsWindow : Window
         settings.Theme = defaults.Theme;
         settings.Language = defaults.Language;
         settings.CheckForUpdatesOnStartup = defaults.CheckForUpdatesOnStartup;
+        settings.CheckGitHubUpdatesOnStartup = defaults.CheckGitHubUpdatesOnStartup;
         settings.RankingFocus = defaults.RankingFocus;
         settings.MinuteRetentionDays = defaults.MinuteRetentionDays;
     }
@@ -539,6 +551,7 @@ public partial class SettingsWindow : Window
         NotifyByWindowsToastCheckBox.IsChecked = _settings.NotifyByWindowsToast;
         NotificationCooldownTextBox.Text = Math.Max(0, _settings.NotificationCooldownSeconds).ToString(CultureInfo.CurrentCulture);
         CheckForUpdatesOnStartupCheckBox.IsChecked = _settings.CheckForUpdatesOnStartup;
+        CheckGitHubUpdatesOnStartupCheckBox.IsChecked = _settings.CheckGitHubUpdatesOnStartup;
 
         ReloadCautionThresholdControlsFromSettings();
         LoadRoadmapControlsFromSettings();
@@ -836,10 +849,16 @@ public partial class SettingsWindow : Window
         AboutVersionText.Text = L.Format("Settings.About.Version", AppVersionInfo.InformationalVersion);
         AboutBuildText.Text = L.Format("Settings.About.Build", AppVersionInfo.Build);
         CheckForUpdatesOnStartupCheckBox.IsChecked = _settings.CheckForUpdatesOnStartup;
+        CheckGitHubUpdatesOnStartupCheckBox.IsChecked = _settings.CheckGitHubUpdatesOnStartup;
         var hasOrigin = AppVersionInfo.HasNetworkOrigin;
         AboutNetworkPanel.Visibility = hasOrigin ? Visibility.Visible : Visibility.Collapsed;
-        AboutLocalActionsPanel.Visibility = hasOrigin ? Visibility.Collapsed : Visibility.Visible;
-        AboutNoOriginText.Visibility = hasOrigin ? Visibility.Collapsed : Visibility.Visible;
+        // GitHub 更新入口始终可用,不再依赖 Origin 配置;旧的无 Origin 提示与本地动作区保持隐藏。
+        AboutGitHubPanel.Visibility = Visibility.Visible;
+        AboutLocalActionsPanel.Visibility = Visibility.Collapsed;
+        AboutNoOriginText.Visibility = Visibility.Collapsed;
+        _activeReleasePageUrl = GitHubReleaseEndpoints.ReleasesPageUrl;
+        AboutUpdateResultPanel.Visibility = Visibility.Collapsed;
+        UpdateDownloadProgressBar.Visibility = Visibility.Collapsed;
     }
 
     private void OnOpenDataDirectoryClick(object sender, RoutedEventArgs e)
@@ -904,6 +923,263 @@ public partial class SettingsWindow : Window
         }
     }
 
+    private async void OnCheckGitHubUpdatesClick(object sender, RoutedEventArgs e)
+    {
+        if (_checkingGitHubUpdates || _downloadingUpdate)
+        {
+            AboutStatusText.Text = L.Get("Settings.About.CheckingAlready");
+            return;
+        }
+
+        _checkingGitHubUpdates = true;
+        CheckGitHubUpdatesButton.IsEnabled = false;
+        _latestGitHubRelease = null;
+        _activeReleasePageUrl = GitHubReleaseEndpoints.ReleasesPageUrl;
+        AboutUpdateSummaryText.Text = string.Empty;
+        AboutUpdateResultPanel.Visibility = Visibility.Collapsed;
+        UpdateDownloadProgressBar.Visibility = Visibility.Collapsed;
+        UpdateDownloadProgressBar.IsIndeterminate = false;
+        UpdateDownloadProgressBar.Value = 0;
+        AboutStatusText.Text = L.Get("Settings.About.Checking");
+
+        GitHubUpdateCoordinator? temporaryCoordinator = null;
+        var coordinator = _gitHubUpdateCoordinator;
+        if (coordinator is null)
+        {
+            temporaryCoordinator = new GitHubUpdateCoordinator(() => new GitHubUpdateClient(), _ => { });
+            coordinator = temporaryCoordinator;
+        }
+
+        try
+        {
+            var outcome = await coordinator.CheckAsync(
+                automatic: false,
+                startupCheckEnabled: _settings.CheckGitHubUpdatesOnStartup,
+                cancellationToken: _settingsUpdateCts.Token).ConfigureAwait(true);
+
+            if (outcome.Succeeded && outcome.HasUpdate && outcome.Release is not null)
+            {
+                var release = outcome.Release;
+                _latestGitHubRelease = release;
+                _activeReleasePageUrl = release.HtmlUrl;
+
+                var preview = GitHubReleaseParser.ExtractLocalizedNotesPreview(release.Body, L.IsEnglish);
+                var summary = L.Format("Support.GitHub.NewVersionFound", release.DisplayVersion);
+                AboutUpdateSummaryText.Text = string.IsNullOrWhiteSpace(preview)
+                    ? summary
+                    : summary + "\n" + preview;
+                AboutUpdateResultPanel.Visibility = Visibility.Visible;
+
+                if (!release.HasChecksumSource)
+                {
+                    DownloadAndInstallButton.IsEnabled = false;
+                    AboutStatusText.Text = L.Get("Support.GitHub.ChecksumMissing") + "\n"
+                                           + L.Get("Settings.About.FallbackManualDownload");
+                }
+                else
+                {
+                    DownloadAndInstallButton.IsEnabled = true;
+                    AboutStatusText.Text = string.Empty;
+                }
+            }
+            else
+            {
+                AboutStatusText.Text = outcome.StatusText;
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // 窗口随主程序退出
+        }
+        catch (Exception ex)
+        {
+            ErrorLogger.Log(ex, "SettingsWindow.OnCheckGitHubUpdatesClick");
+            AboutStatusText.Text = L.Get("Support.GitHub.CheckFailed");
+        }
+        finally
+        {
+            temporaryCoordinator?.Dispose();
+            _checkingGitHubUpdates = false;
+            CheckGitHubUpdatesButton.IsEnabled = true;
+        }
+    }
+
+    private void OnOpenReleasePageClick(object sender, RoutedEventArgs e)
+    {
+        var target = _activeReleasePageUrl;
+        if (!GitHubReleaseEndpoints.IsAllowedReleasePageUrl(target))
+        {
+            target = GitHubReleaseEndpoints.ReleasesPageUrl;
+        }
+
+        if (!SupportUrlOpener.TryOpen(target))
+        {
+            AboutStatusText.Text = L.Get("Settings.About.CannotOpenReleasePage");
+        }
+    }
+
+    private async void OnDownloadAndInstallClick(object sender, RoutedEventArgs e)
+    {
+        var release = _latestGitHubRelease;
+        if (release is null || _downloadingUpdate || _checkingGitHubUpdates)
+        {
+            return;
+        }
+
+        if (!release.HasChecksumSource)
+        {
+            AboutStatusText.Text = L.Get("Support.GitHub.ChecksumMissing") + "\n"
+                                   + L.Get("Settings.About.FallbackManualDownload");
+            return;
+        }
+
+        var exePath = Environment.ProcessPath;
+        var appDir = Path.GetDirectoryName(exePath);
+        if (!UpdateInstallEligibility.CanApplyInPlace(appDir, release.ZipSizeBytes, out _, out var eligMsg))
+        {
+            AboutStatusText.Text = eligMsg + "\n" + L.Get("Settings.About.FallbackManualDownload");
+            return;
+        }
+
+        var confirm = MessageBox.Show(
+            this,
+            L.Format("Settings.About.ConfirmInstallMessage", release.DisplayVersion),
+            L.Get("Settings.About.ConfirmInstallTitle"),
+            MessageBoxButton.YesNo,
+            MessageBoxImage.Question);
+        if (confirm != MessageBoxResult.Yes)
+        {
+            return;
+        }
+
+        _downloadingUpdate = true;
+        CheckGitHubUpdatesButton.IsEnabled = false;
+        DownloadAndInstallButton.IsEnabled = false;
+        UpdateDownloadProgressBar.IsIndeterminate = false;
+        UpdateDownloadProgressBar.Value = 0;
+        UpdateDownloadProgressBar.Visibility = Visibility.Visible;
+        AboutStatusText.Text = L.Format("Settings.About.Downloading", 0);
+
+        var stagingDir = Path.Combine(Path.GetTempPath(), $"DiskIoStats-update-{Guid.NewGuid():N}");
+        var downloadCompleted = false;
+        try
+        {
+            var progress = new Progress<UpdateDownloadProgress>(p =>
+            {
+                if (downloadCompleted || _windowClosed)
+                {
+                    return;
+                }
+
+                if (p.TotalBytes is > 0 && p.BytesReceived >= p.TotalBytes.Value)
+                {
+                    UpdateDownloadProgressBar.IsIndeterminate = true;
+                    AboutStatusText.Text = L.Get("Settings.About.Verifying");
+                }
+                else if (p.TotalBytes is > 0)
+                {
+                    var percent = Math.Clamp(p.BytesReceived * 100d / p.TotalBytes.Value, 0d, 100d);
+                    UpdateDownloadProgressBar.IsIndeterminate = false;
+                    UpdateDownloadProgressBar.Value = percent;
+                    AboutStatusText.Text = L.Format(
+                        "Settings.About.Downloading",
+                        Math.Round(percent).ToString("0", CultureInfo.CurrentCulture));
+                }
+                else
+                {
+                    UpdateDownloadProgressBar.IsIndeterminate = true;
+                    AboutStatusText.Text = L.Format(
+                        "Settings.About.DownloadingBytes",
+                        FormatHelper.FormatBytes(Math.Max(0L, p.BytesReceived)),
+                        FormatHelper.FormatBytes(Math.Max(0L, p.TotalBytes ?? release.ZipSizeBytes)));
+                }
+            });
+
+            GitHubDownloadOutcome outcome;
+            using (var client = new GitHubUpdateClient())
+            {
+                outcome = await client
+                    .DownloadAndVerifyAsync(release, stagingDir, progress, _settingsUpdateCts.Token)
+                    .ConfigureAwait(true);
+            }
+
+            downloadCompleted = true;
+            if (_windowClosed)
+            {
+                TryDeleteDirectory(stagingDir);
+                return;
+            }
+            if (!outcome.Succeeded)
+            {
+                TryDeleteDirectory(stagingDir);
+                AboutStatusText.Text = outcome.ErrorMessage + "\n" + L.Get("Settings.About.FallbackManualDownload");
+                RestoreDownloadControls();
+                return;
+            }
+
+            AboutStatusText.Text = L.Get("Settings.About.ReadyToRestart");
+            var plan = new UpdateApplyPlan(
+                Environment.ProcessId,
+                appDir!,
+                outcome.PayloadDir!,
+                Path.Combine(stagingDir, "backup"),
+                exePath!,
+                "DiskIoStats.exe",
+                Path.Combine(stagingDir, "update.log"),
+                stagingDir,
+                WaitTimeoutSeconds: 30);
+            var launched = App.RequestExitForUpdate(() => UpdateInstaller.PrepareAndLaunch(plan));
+            if (!launched)
+            {
+                TryDeleteDirectory(stagingDir);
+                AboutStatusText.Text = L.Get("Settings.About.CannotLaunchUpdater") + "\n"
+                                       + L.Get("Settings.About.FallbackManualDownload");
+                RestoreDownloadControls();
+                return;
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            downloadCompleted = true;
+            TryDeleteDirectory(stagingDir);
+            RestoreDownloadControls();
+        }
+        catch (Exception ex)
+        {
+            downloadCompleted = true;
+            ErrorLogger.Log(ex, "SettingsWindow.OnDownloadAndInstallClick");
+            TryDeleteDirectory(stagingDir);
+            AboutStatusText.Text = L.Get("Support.GitHub.DownloadFailed") + "\n"
+                                   + L.Get("Settings.About.FallbackManualDownload");
+            RestoreDownloadControls();
+        }
+    }
+
+    private void RestoreDownloadControls()
+    {
+        _downloadingUpdate = false;
+        CheckGitHubUpdatesButton.IsEnabled = true;
+        DownloadAndInstallButton.IsEnabled = _latestGitHubRelease is not null
+                                             && _latestGitHubRelease.HasChecksumSource;
+        UpdateDownloadProgressBar.Visibility = Visibility.Collapsed;
+        UpdateDownloadProgressBar.IsIndeterminate = false;
+    }
+
+    private static void TryDeleteDirectory(string path)
+    {
+        try
+        {
+            if (Directory.Exists(path))
+            {
+                Directory.Delete(path, recursive: true);
+            }
+        }
+        catch
+        {
+            // 清理失败不影响主流程
+        }
+    }
+
     private void OnFeedbackClick(object sender, RoutedEventArgs e)
     {
         var window = new FeedbackWindow(_settings.Clone(), cancellation: _updateCancellation)
@@ -914,6 +1190,20 @@ public partial class SettingsWindow : Window
         {
             AboutStatusText.Text = L.Get("Support.Feedback.Sent");
         }
+    }
+
+    protected override void OnClosed(EventArgs e)
+    {
+        _windowClosed = true;
+        try
+        {
+            _settingsUpdateCts.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+        _settingsUpdateCts.Dispose();
+        base.OnClosed(e);
     }
 
     private void OnVisitWebsiteClick(object sender, RoutedEventArgs e)

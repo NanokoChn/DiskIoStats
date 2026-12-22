@@ -92,7 +92,7 @@ dotnet publish src/DiskIoStats -c Release -r win-x64 --no-restore
 - 设置、SQLite 历史（`history.db`）和滚动日志均保存在本地 `%AppData%\DiskIoStats\`。
 - 实时 CSV 日志默认关闭，避免工具自身产生额外写盘。
 - 导出 CSV 的表头和建议文件名随界面语言切换，数值与 ISO 8601 时间始终使用 `CultureInfo.InvariantCulture`。
-- 源码默认未配置更新和反馈服务地址，默认零出站网络请求。
+- 可选通过 GitHub Releases 直连检查更新（手动点击，或开启默认关闭的 `CheckGitHubUpdatesOnStartup`），经 SHA-256 校验后整目录备份覆盖并自动重启；旧版发布服务器地址默认为空，不点击且未开启开关时零出站网络请求。
 - 分享截图或导出文件前，请检查其中的进程名、文件路径和设备标识。
 
 ## 常用配置（`%AppData%\DiskIoStats\settings.json`）
@@ -106,6 +106,7 @@ dotnet publish src/DiskIoStats -c Release -r win-x64 --no-restore
 | `CsvExportEnabled` | `false` | 是否开启逻辑卷实时 CSV 滚动日志。 |
 | `ActualDiskAttribution.Enabled` | `false` | 是否开启可选 ETW 归因（需 UAC）。 |
 | `Smart.Enabled` | `false` | 是否开启可选只读 SMART 佐证（需 UAC）。 |
+| `CheckGitHubUpdatesOnStartup` | `false` | 是否在启动时直连 GitHub Releases 检查更新（默认 `false`；手动检查始终在 **设置 → 常规 → 关于本软件** 可用）。 |
 | `MinuteRetentionDays` | `90` | 分钟明细保留天数（`14`–`365` 天）。 |
 
 ## 项目结构

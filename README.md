@@ -92,7 +92,7 @@ Output is generated in `src/DiskIoStats/bin/Release/net8.0-windows/win-x64/publi
 - Settings, SQLite history (`history.db`), and rolling logs are stored locally under `%AppData%\DiskIoStats\`.
 - Live CSV export is disabled by default to avoid extra disk writes.
 - Exported CSV headers and suggested filenames follow the active UI language; numeric values and ISO 8601 timestamps always use `CultureInfo.InvariantCulture`.
-- Update-check and feedback endpoints are empty in source builds by default, resulting in zero outbound network traffic.
+- Optional GitHub Releases update checking (manual click or opt-in `CheckGitHubUpdatesOnStartup`, default `false`) verifies SHA-256 checksums before full-folder overwrite and restart. Legacy publisher-server update/feedback endpoints remain empty in source builds by default, so there is zero outbound network traffic unless you check or opt in.
 - Before sharing screenshots or exported reports, review process names, file paths, and device identifiers.
 
 ## Key Configuration (`%AppData%\DiskIoStats\settings.json`)
@@ -106,6 +106,7 @@ Output is generated in `src/DiskIoStats/bin/Release/net8.0-windows/win-x64/publi
 | `CsvExportEnabled` | `false` | Enables rolling live CSV export for logical volumes. |
 | `ActualDiskAttribution.Enabled` | `false` | Enables optional ETW attribution (requires UAC). |
 | `Smart.Enabled` | `false` | Enables optional read-only SMART corroboration (requires UAC). |
+| `CheckGitHubUpdatesOnStartup` | `false` | Optional startup check against GitHub Releases (defaults to `false`; manual check is always available under **Settings → General → About**). |
 | `MinuteRetentionDays` | `90` | Retention for minute-level records (`14`–`365` days). |
 
 ## Project Structure

@@ -211,6 +211,62 @@ public partial class App : Application
         }
     }
 
+    /// <summary>
+    /// 更新器启动成功后安全退出当前进程:先拉起独立更新脚本,成功才关闭主窗口走正常清理流程;
+    /// 启动失败(或抛异常)不退出应用,返回 false 供调用方恢复 UI。
+    /// </summary>
+    internal static bool RequestExitForUpdate(Func<bool> launchUpdater, Action? exitActionForTesting = null)
+    {
+        if (launchUpdater is null)
+        {
+            return false;
+        }
+
+        bool launched;
+        try
+        {
+            launched = launchUpdater();
+        }
+        catch (Exception ex)
+        {
+            ErrorLogger.Log(ex, "App.RequestExitForUpdate.LaunchUpdater");
+            return false;
+        }
+
+        if (!launched)
+        {
+            return false;
+        }
+
+        if (Current is not App app)
+        {
+            if (exitActionForTesting is null)
+            {
+                return false;
+            }
+
+            exitActionForTesting();
+            return true;
+        }
+
+        // 更新器会自行拉起新版本,禁止 OnExit 再重复拉起旧 exe
+        app._restartRequested = false;
+
+        if (exitActionForTesting is not null)
+        {
+            exitActionForTesting();
+            return true;
+        }
+
+        app._mainWindow?.ForceExit();
+        if (!app.Dispatcher.HasShutdownStarted && !app.Dispatcher.HasShutdownFinished)
+        {
+            app.Shutdown();
+        }
+
+        return true;
+    }
+
     /// <summary>i18n(Task 3):拉起新实例。失败只记日志不崩溃(用户仍可手动重新启动)。</summary>
     private static bool LaunchRestartInstance(string? exePath)
     {
