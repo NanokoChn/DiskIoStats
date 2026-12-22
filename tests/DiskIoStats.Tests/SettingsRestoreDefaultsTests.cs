@@ -46,6 +46,7 @@ public sealed class SettingsRestoreDefaultsTests
             NotificationCooldownSeconds = 1,
             Theme = "Dark",
             CheckForUpdatesOnStartup = false,
+            CheckGitHubUpdatesOnStartup = true,
             RankingFocus = RankingFocusMode.LastHour,
             MinuteRetentionDays = 14,
             ActualDiskAttribution = new ActualDiskAttributionSettings
@@ -108,6 +109,7 @@ public sealed class SettingsRestoreDefaultsTests
         Assert.IsFalse(settings.AnomalyRules.CautionThresholdEnabled, "CautionThresholdEnabled 未恢复默认");
         Assert.AreEqual(expected.Theme, settings.Theme, "Theme 未恢复默认");
         Assert.IsTrue(settings.CheckForUpdatesOnStartup, "CheckForUpdatesOnStartup 未恢复默认");
+        Assert.IsFalse(settings.CheckGitHubUpdatesOnStartup, "CheckGitHubUpdatesOnStartup 未恢复默认(false)");
 
         // 归因子配置:Enabled/RetentionSeconds/TopProcessesPerDrive 全部恢复默认
         Assert.AreEqual(expected.ActualDiskAttribution.Enabled, settings.ActualDiskAttribution.Enabled, "Attribution.Enabled 未恢复默认");

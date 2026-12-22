@@ -60,6 +60,7 @@ public partial class MainWindow : Window
     private ThemeSettingsCoordinator? _themeCoordinator;
     private CancellationTokenSource? _updateCts;
     private UpdateCoordinator? _updateCoordinator;
+    private GitHubUpdateCoordinator? _gitHubUpdateCoordinator;
     public MainWindow()
     {
         InitializeComponent();
@@ -611,7 +612,8 @@ public partial class MainWindow : Window
             suppressionRules: _viewModel.GetSuppressionRulesSnapshot(),
             onRemoveSuppressionRule: id => _viewModel.TryRemoveSuppressionRule(id),
             updateCoordinator: EnsureUpdateCoordinator(),
-            updateCancellation: _updateCts?.Token ?? CancellationToken.None)
+            updateCancellation: _updateCts?.Token ?? CancellationToken.None,
+            gitHubUpdateCoordinator: EnsureGitHubUpdateCoordinator())
         {
             Owner = this
         };
@@ -1094,6 +1096,20 @@ public partial class MainWindow : Window
         }
 
         StartStartupUpdateCheck();
+        StartStartupGitHubUpdateCheck();
+    }
+
+    private GitHubUpdateCoordinator EnsureGitHubUpdateCoordinator()
+    {
+        _updateCts ??= new CancellationTokenSource();
+        _gitHubUpdateCoordinator ??= new GitHubUpdateCoordinator(
+            () => new GitHubUpdateClient(),
+            text => DispatchUpdateUi(() => _viewModel.ShowTransientNotice(text, TimeSpan.FromSeconds(8))),
+            (text, release) => DispatchUpdateUi(() =>
+            {
+                (Application.Current as App)?.GetTrayHost()?.ShowUpdateAvailable(text, release.HtmlUrl);
+            }));
+        return _gitHubUpdateCoordinator;
     }
 
     private UpdateCoordinator EnsureUpdateCoordinator()
@@ -1172,6 +1188,35 @@ public partial class MainWindow : Window
         }, ct);
     }
 
+    private void StartStartupGitHubUpdateCheck()
+    {
+        if (!_viewModel.CreateSettingsSnapshot().CheckGitHubUpdatesOnStartup)
+        {
+            return;
+        }
+
+        var coordinator = EnsureGitHubUpdateCoordinator();
+        var ct = _updateCts!.Token;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await coordinator.CheckAsync(
+                    automatic: true,
+                    startupCheckEnabled: true,
+                    cancellationToken: ct).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                // 退出时取消,不写 UI、不补 Save
+            }
+            catch (Exception ex)
+            {
+                ErrorLogger.Log(ex, "MainWindow.StartStartupGitHubUpdateCheck");
+            }
+        }, ct);
+    }
+
     private static bool IsSameApplicationRule(ApplicationAnomalyRuleSettings rule, ProcessItemViewModel process)
     {
         if (!string.IsNullOrWhiteSpace(rule.ExecutablePath) || !string.IsNullOrWhiteSpace(process.ExecutablePath))
@@ -1236,6 +1281,10 @@ public partial class MainWindow : Window
         }
 
         _updateCts?.Cancel();
+        _updateCoordinator?.Dispose();
+        _updateCoordinator = null;
+        _gitHubUpdateCoordinator?.Dispose();
+        _gitHubUpdateCoordinator = null;
 
         // 1. 停止所有定时器,防止新 Tick 触发
         _timer.Stop();

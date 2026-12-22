@@ -133,6 +133,12 @@ public sealed class AppSettings
     /// </summary>
     public bool CheckForUpdatesOnStartup { get; set; } = true;
 
+    /// <summary>
+    /// 启动时是否允许直连 GitHub Releases 检查更新。默认 false,确保零未授权出站请求。
+    /// 检查账本与通知去重不写在本文件,见 support-state.json。
+    /// </summary>
+    public bool CheckGitHubUpdatesOnStartup { get; set; } = false;
+
     // ===== 通知(阶段七启用)=====
 
     /// <summary>异常时在主界面状态条提示。默认 true。</summary>
@@ -201,6 +207,7 @@ public sealed class AppSettings
             CloseToTrayHintShown = CloseToTrayHintShown,
             OnboardingCompleted = OnboardingCompleted,
             CheckForUpdatesOnStartup = CheckForUpdatesOnStartup,
+            CheckGitHubUpdatesOnStartup = CheckGitHubUpdatesOnStartup,
             NotifyInStatusBar = NotifyInStatusBar,
             NotifyByTrayBalloon = NotifyByTrayBalloon,
             NotifyByWindowsToast = NotifyByWindowsToast,

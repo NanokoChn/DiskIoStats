@@ -237,12 +237,6 @@
                                               Content="{loc:Tr Settings.General.CheckUpdatesOnStartup}"
                                               Margin="0,0,0,10"/>
                                     <WrapPanel>
-                                        <Button x:Name="OpenDataDirectoryButton"
-                                                Content="{loc:Tr Settings.General.OpenDataDirectory}"
-                                                Padding="10,5"
-                                                Margin="0,0,8,8"
-                                                Style="{StaticResource ShellButtonStyle}"
-                                                Click="OnOpenDataDirectoryClick"/>
                                         <Button x:Name="CheckForUpdatesButton"
                                                 Content="{loc:Tr Settings.General.CheckForUpdates}"
                                                 Padding="10,5"
@@ -262,6 +256,50 @@
                                                 Style="{StaticResource ShellButtonStyle}"
                                                 Click="OnVisitWebsiteClick"/>
                                     </WrapPanel>
+                                </StackPanel>
+                                <StackPanel x:Name="AboutGitHubPanel" Margin="0,12,0,0">
+                                    <CheckBox x:Name="CheckGitHubUpdatesOnStartupCheckBox"
+                                              Content="{loc:Tr Settings.About.CheckGitHubUpdatesOnStartup}"
+                                              Margin="0,0,0,10"/>
+                                    <WrapPanel>
+                                        <Button x:Name="OpenDataDirectoryButton"
+                                                Content="{loc:Tr Settings.General.OpenDataDirectory}"
+                                                Padding="10,5"
+                                                Margin="0,0,8,8"
+                                                Style="{StaticResource ShellButtonStyle}"
+                                                Click="OnOpenDataDirectoryClick"/>
+                                        <Button x:Name="CheckGitHubUpdatesButton"
+                                                Content="{loc:Tr Settings.General.CheckForUpdates}"
+                                                Padding="10,5"
+                                                Margin="0,0,8,8"
+                                                Style="{StaticResource ShellButtonStyle}"
+                                                Click="OnCheckGitHubUpdatesClick"/>
+                                        <Button x:Name="OpenReleasePageButton"
+                                                Content="{loc:Tr Settings.About.OpenReleasePage}"
+                                                Padding="10,5"
+                                                Margin="0,0,8,8"
+                                                Style="{StaticResource ShellButtonStyle}"
+                                                Click="OnOpenReleasePageClick"/>
+                                    </WrapPanel>
+                                    <StackPanel x:Name="AboutUpdateResultPanel" Margin="0,4,0,0" Visibility="Collapsed">
+                                        <TextBlock x:Name="AboutUpdateSummaryText"
+                                                   Style="{StaticResource HintTextStyle}"
+                                                   TextWrapping="Wrap"/>
+                                        <WrapPanel Margin="0,8,0,0">
+                                            <Button x:Name="DownloadAndInstallButton"
+                                                    Content="{loc:Tr Settings.About.DownloadAndInstall}"
+                                                    Padding="10,5"
+                                                    Margin="0,0,8,8"
+                                                    Style="{StaticResource PrimaryButtonStyle}"
+                                                    Click="OnDownloadAndInstallClick"/>
+                                        </WrapPanel>
+                                        <ProgressBar x:Name="UpdateDownloadProgressBar"
+                                                     Height="6"
+                                                     Minimum="0"
+                                                     Maximum="100"
+                                                     Margin="0,6,0,0"
+                                                     Visibility="Collapsed"/>
+                                    </StackPanel>
                                 </StackPanel>
                                 <WrapPanel x:Name="AboutLocalActionsPanel" Margin="0,12,0,0" Visibility="Collapsed">
                                     <Button Content="{loc:Tr Settings.General.OpenDataDirectory}"

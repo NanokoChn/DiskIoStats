@@ -9,6 +9,10 @@ internal sealed class SupportState
     public int FailedUpdateStreak { get; set; }
     public int LastNotifiedBuild { get; set; }
     public string? LastFeedbackSubmitUtc { get; set; }
+    public string? LastGitHubUpdateCheckUtc { get; set; }
+    public string? LastGitHubFailedUpdateCheckUtc { get; set; }
+    public int GitHubFailedUpdateStreak { get; set; }
+    public string? LastGitHubNotifiedTag { get; set; }
 
     public SupportState Clone()
     {
@@ -19,7 +23,11 @@ internal sealed class SupportState
             LastFailedUpdateCheckUtc = LastFailedUpdateCheckUtc,
             FailedUpdateStreak = FailedUpdateStreak,
             LastNotifiedBuild = LastNotifiedBuild,
-            LastFeedbackSubmitUtc = LastFeedbackSubmitUtc
+            LastFeedbackSubmitUtc = LastFeedbackSubmitUtc,
+            LastGitHubUpdateCheckUtc = LastGitHubUpdateCheckUtc,
+            LastGitHubFailedUpdateCheckUtc = LastGitHubFailedUpdateCheckUtc,
+            GitHubFailedUpdateStreak = GitHubFailedUpdateStreak,
+            LastGitHubNotifiedTag = LastGitHubNotifiedTag
         };
     }
 }
