@@ -83,7 +83,15 @@ internal sealed class GitHubUpdateCoordinator : IDisposable
         }
         finally
         {
-            _gate.Release();
+            // M-16:仅成功 WaitAsync 后才走到这里;关窗期 Dispose 可能已释放信号量,
+            // 忽略 ObjectDisposedException,避免向错误日志写入无意义堆栈
+            try
+            {
+                _gate.Release();
+            }
+            catch (ObjectDisposedException)
+            {
+            }
         }
     }
 

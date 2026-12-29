@@ -61,9 +61,15 @@ public sealed partial class AnomalyDetector
         var newRules = settings.ApplicationRules ?? new List<ApplicationAnomalyRuleSettings>();
 
         // 新规则中仍启用且 ProcessName 非空的 key -> 规则映射(用于判断旧规则是否消失/停用,以及参数是否变化)
-        var newActiveRulesByKey = newRules
-            .Where(r => r.Enabled && !string.IsNullOrWhiteSpace(r.ProcessName))
-            .ToDictionary(GetApplicationStateKey, r => r, StringComparer.OrdinalIgnoreCase);
+        // H-17:手动循环构建(后覆前),避免重复规范键导致 ToDictionary 抛 ArgumentException 中断保存。
+        var newActiveRulesByKey = new Dictionary<string, ApplicationAnomalyRuleSettings>(StringComparer.OrdinalIgnoreCase);
+        foreach (var rule in newRules)
+        {
+            if (rule is not null && rule.Enabled && !string.IsNullOrWhiteSpace(rule.ProcessName))
+            {
+                newActiveRulesByKey[GetApplicationStateKey(rule)] = rule;
+            }
+        }
         var newActiveKeys = newActiveRulesByKey.Keys.ToHashSet(StringComparer.OrdinalIgnoreCase);
 
         foreach (var oldRule in oldRules)
@@ -140,28 +146,29 @@ public sealed partial class AnomalyDetector
     /// 检测器通过不限状态的 FindEvent 找到旧事件,认为"已有事件在追踪"而不再新建,
     /// 导致"暂停 1 小时"退化为"忽略到异常完全结束"。
     /// 磁盘类事件按 diskId|direction|type 清理;应用类按 APP|/DEFAULTAPP| 前缀的
-    /// 路径/名称候选键逐一清理两个方向(见方法体注释)。
+    /// 路径/名称候选键清理,且仅清理事件所属方向(M-1,避免孤儿化另一方向的活跃事件)。
     /// </summary>
     public void ClearActiveEventId(AnomalyEvent ev)
     {
         if (ev.Type == AnomalyType.ApplicationLimit)
         {
-            // 应用类状态键有四种可能(事件对象上无字段区分来源规则,全部清理;清理幂等,多清无副作用):
+            // 应用类状态键有四种可能(事件对象上无字段区分来源规则,按路径/名称候选键逐一清理):
             // - 自定义规则:APP|{rule.ExecutablePath} 或 APP|{rule.ProcessName}(规则未填路径时按名称)
             // - 默认规则:DEFAULTAPP|{suspect.ExecutablePath} 或 DEFAULTAPP|{suspect.ProcessName}
-            // 只清 APP|{嫌疑路径} 会漏掉默认规则与"仅按名称"自定义规则的状态,
-            // 导致 Snooze/Trust 后 ActiveEventId 残留、抑制到期不重建新事件(F-03 修复,M-01 的应用侧补全)。
+            // M-1:只清理事件自身方向的状态键,避免单方向 Snooze/Trust 把另一方向的活跃事件
+            // 变成无人引用的孤儿事件(误停止对另一方向的追踪)。
             var suspect = ev.SuspectedProcesses.FirstOrDefault();
             if (suspect is null) return;
             var candidates = new List<string>(2);
-            if (!string.IsNullOrWhiteSpace(suspect.ExecutablePath)) candidates.Add(suspect.ExecutablePath);
-            if (!string.IsNullOrWhiteSpace(suspect.ProcessName)) candidates.Add(suspect.ProcessName);
+            var executablePath = suspect.ExecutablePath?.Trim();
+            if (!string.IsNullOrWhiteSpace(executablePath)) candidates.Add(executablePath);
+            var processName = suspect.ProcessName?.Trim();
+            if (!string.IsNullOrWhiteSpace(processName)) candidates.Add(processName);
             foreach (var value in candidates)
             {
                 foreach (var prefix in new[] { "APP", "DEFAULTAPP" })
                 {
-                    ClearStateActiveEventId($"{prefix}|{value}|{AnomalyDirection.Write}|{AnomalyType.ApplicationLimit}");
-                    ClearStateActiveEventId($"{prefix}|{value}|{AnomalyDirection.Read}|{AnomalyType.ApplicationLimit}");
+                    ClearStateActiveEventId($"{prefix}|{value}|{ev.Direction}|{AnomalyType.ApplicationLimit}");
                 }
             }
         }
@@ -449,11 +456,15 @@ public sealed partial class AnomalyDetector
 
             // 同时累加读和写两个方向的字节,避免写异常时读取量永远为 0(B4 修复)。
             // bytes 是当前方向的增量,另一方向从 sample 计算。
-            // deltaSeconds 从当前方向反推:bytes = bytesPerSec * deltaSeconds
+            // 优先使用样本的区间精确字节(与 UpdateDirection 同源口径),仅在缺失时
+            // 才按当前方向反推的 Δt 估算;主方向速度降为 0 时 Δt 会退化为 0,不能用它估另一方向。
             var otherDirection = direction == AnomalyDirection.Write ? AnomalyDirection.Read : AnomalyDirection.Write;
             var otherBytesPerSec = direction == AnomalyDirection.Write ? sample.ReadBytesPerSec : sample.WriteBytesPerSec;
             var deltaSeconds = bytesPerSec > 0 ? bytes / (double)bytesPerSec : 0;
-            var otherBytes = ToBytes(otherBytesPerSec, deltaSeconds);
+            var exactOtherBytes = direction == AnomalyDirection.Write
+                ? sample.IntervalReadBytes
+                : sample.IntervalWriteBytes;
+            var otherBytes = exactOtherBytes ?? ToBytes(otherBytesPerSec, deltaSeconds);
             ApplyEventTotals(trackedEvent, direction, bytes, otherDirection, otherBytes, bytesPerSec, suspects);
             if (trackedEvent.Status == AnomalyStatus.Active)
             {
@@ -739,12 +750,14 @@ public sealed partial class AnomalyDetector
     {
         // H-04:规则含 ExecutablePath 时仅允许路径匹配,路径不等直接返回 false,
         // 避免路径限定失效导致误匹配其他目录下的同名进程。
-        if (!string.IsNullOrWhiteSpace(rule.ExecutablePath))
+        // R-M6:规则与嫌疑进程两侧统一 Trim 后比较,与状态键规范化口径一致。
+        var rulePath = rule.ExecutablePath?.Trim();
+        if (!string.IsNullOrWhiteSpace(rulePath))
         {
-            return string.Equals(suspect.ExecutablePath, rule.ExecutablePath, StringComparison.OrdinalIgnoreCase);
+            return string.Equals(suspect.ExecutablePath?.Trim(), rulePath, StringComparison.OrdinalIgnoreCase);
         }
 
-        return string.Equals(suspect.ProcessName, rule.ProcessName, StringComparison.OrdinalIgnoreCase);
+        return string.Equals(suspect.ProcessName?.Trim(), rule.ProcessName?.Trim(), StringComparison.OrdinalIgnoreCase);
     }
 
     private static bool HasApplicationRule(
@@ -755,16 +768,16 @@ public sealed partial class AnomalyDetector
             && MatchesApplicationRule(suspect, rule));
     }
 
-    private static string GetApplicationStateKey(ApplicationAnomalyRuleSettings rule)
+    internal static string GetApplicationStateKey(ApplicationAnomalyRuleSettings rule)
     {
         var value = string.IsNullOrWhiteSpace(rule.ExecutablePath) ? rule.ProcessName : rule.ExecutablePath;
-        return $"APP|{value}";
+        return $"APP|{value?.Trim() ?? string.Empty}";
     }
 
     private static string GetDefaultApplicationStateKey(AnomalySuspect suspect)
     {
         var value = string.IsNullOrWhiteSpace(suspect.ExecutablePath) ? suspect.ProcessName : suspect.ExecutablePath;
-        return $"DEFAULTAPP|{value}";
+        return $"DEFAULTAPP|{value?.Trim() ?? string.Empty}";
     }
 
     private double GetDeltaSeconds(DiskSample sample, AnomalyDirection direction, int fallbackSampleIntervalSeconds)
@@ -848,8 +861,24 @@ public sealed partial class AnomalyDetector
         /// </summary>
         public int BelowThresholdConsecutiveCount { get; private set; }
 
-        public void Add(DateTime timestamp, long bytesPerSec, long bytes, TimeSpan window, long speedThreshold, long recoverySpeedThreshold = 0)
+        public void Add(DateTime timestamp, long bytesPerSec, long bytes, TimeSpan window, long speedThreshold, long recoverySpeedThreshold = 0, TimeSpan? maxSampleGap = null)
         {
+            // H-18:样本间隔异常(系统睡眠/长时间挂起/进程间歇重启未走 OnResume)或系统时钟回拨时
+            // 先清空连续计时、滑窗与峰值,防止跨间隙的 _aboveThresholdSince 虚涨、负 AboveThresholdDuration
+            // 或旧尖峰/旧样本污染,导致首帧误报。
+            if (LastTimestamp is { } last
+                && (timestamp < last || (maxSampleGap is { } gap && timestamp - last > gap)))
+            {
+                Window.Clear();
+                WindowBytes = 0;
+                _aboveThresholdSince = null;
+                AboveThresholdBytes = 0;
+                AboveThresholdDuration = TimeSpan.Zero;
+                PeakBytesPerSec = 0;
+                BelowThresholdConsecutiveCount = 0;
+            }
+            LastTimestamp = timestamp;
+
             Window.Enqueue(new StateSample(timestamp, bytes, bytesPerSec));
             WindowBytes += bytes;
             PeakBytesPerSec = Math.Max(PeakBytesPerSec, bytesPerSec);
@@ -874,6 +903,11 @@ public sealed partial class AnomalyDetector
                 _aboveThresholdSince = null;
                 AboveThresholdBytes = 0;
                 AboveThresholdDuration = TimeSpan.Zero;
+                // H-18:无活跃事件时重置峰值,避免数小时前的瞬时尖峰永久污染后续事件峰值。
+                if (ActiveEventId is null)
+                {
+                    PeakBytesPerSec = bytesPerSec;
+                }
             }
 
             // Burst 快速恢复:连续低速计数

@@ -313,6 +313,30 @@ public sealed class ProcessIoRateTrackerTests
     }
 
     [TestMethod]
+    public void Update_ShortIntervalBelowMinRateDelta_ClampsDenominator()
+    {
+        var tracker = new ProcessIoRateTracker();
+        var now = new DateTime(2026, 7, 4, 12, 0, 0);
+        var startTime = new DateTime(2026, 7, 4, 10, 0, 0);
+        tracker.Update(new[]
+        {
+            new ProcessIoCounterSnapshot(10, "app", @"C:\Tools\app.exe", 100, 200, now, startTime)
+        });
+
+        // Δt = 0.05s < MinRateDeltaSeconds(0.2s):速率分母应钳制到 0.2s,避免 4 倍速率放大
+        var samples = tracker.Update(new[]
+        {
+            new ProcessIoCounterSnapshot(10, "app", @"C:\Tools\app.exe", 200, 400, now.AddMilliseconds(50), startTime)
+        });
+
+        Assert.AreEqual(1, samples.Count);
+        Assert.AreEqual(100, samples[0].ReadBytes);
+        Assert.AreEqual(200, samples[0].WriteBytes);
+        Assert.AreEqual(500, samples[0].ReadBytesPerSec, "100 字节 / 0.2s = 500 B/s");
+        Assert.AreEqual(1000, samples[0].WriteBytesPerSec, "200 字节 / 0.2s = 1000 B/s");
+    }
+
+    [TestMethod]
     public void Reset_DiscardsPauseWindowSoNextUpdateDoesNotIncludePausedIo()
     {
         var tracker = new ProcessIoRateTracker();

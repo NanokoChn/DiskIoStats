@@ -247,10 +247,10 @@ public class SmartReaderTests
     }
 
     /// <summary>
-    /// SRB_IO_CONTROL(ntddscsi.h)= Signature[8] + Timeout + Length + Control + ReturnCode +
-    /// AdapterStatus + Reserved[16] = 92 字节,载荷从 92 起。旧实现把头当成 28 字节、
-    /// 长度写在 offset 0(Signature 头 4 字节)、"SCSIDISK" 写在 offset 4(覆盖 Timeout),
-    /// 整个信封错位 4 字节。本机控制器不支持该 IOCTL(1306),故只按头定义锁定字节位置。
+    /// 锁定标准 WDK ntddscsi.h SRB_IO_CONTROL(28 字节)布局:
+    /// HeaderLength@0=28, Signature[8]@4="SCSIDISK", Timeout@12(秒), ControlCode@16,
+    /// ReturnCode@20, Length@24;随后是 SENDCMDINPARAMS(cBufferSize@28, irDriveRegs@32)。
+    /// 旧实现误按 92 字节并把字段整体错位 4 字节,本测试锁定标准布局。
     /// </summary>
     [TestMethod]
     public void BuildScsiMiniportSmartRequest_UsesScsiDiskEnvelope()
@@ -262,17 +262,42 @@ public class SmartReaderTests
 
         var buffer = (byte[])method!.Invoke(null, null)!;
 
-        Assert.AreEqual(636, buffer.Length, "92(SRB) + 32(SENDCMDINPARAMS-1) + 512");
+        Assert.AreEqual(572, buffer.Length, "28(SRB) + 32(SENDCMDINPARAMS-1) + 512");
+        Assert.AreEqual((uint)28, BitConverter.ToUInt32(buffer, 0), "HeaderLength = sizeof(SRB_IO_CONTROL)");
         CollectionAssert.AreEqual(
             System.Text.Encoding.ASCII.GetBytes("SCSIDISK"),
-            buffer[0..8].ToArray());
-        Assert.AreEqual((uint)60_000, BitConverter.ToUInt32(buffer, 8), "Timeout 单位为毫秒");
-        Assert.AreEqual((uint)544, BitConverter.ToUInt32(buffer, 12), "Length = 请求载荷字节数");
-        Assert.AreEqual((uint)0x001B0502, BitConverter.ToUInt32(buffer, 16), "Control = miniport SMART IOCTL");
+            buffer[4..12].ToArray());
+        Assert.AreEqual((uint)60, BitConverter.ToUInt32(buffer, 12), "Timeout 单位为秒(60s)");
+        Assert.AreEqual((uint)0x001B0502, BitConverter.ToUInt32(buffer, 16), "ControlCode = miniport SMART IOCTL");
         Assert.AreEqual((uint)0, BitConverter.ToUInt32(buffer, 20), "ReturnCode 由驱动回填");
-        Assert.AreEqual((uint)512, BitConverter.ToUInt32(buffer, 92), "cBufferSize");
-        Assert.AreEqual((byte)0xD0, buffer[96], "SMART_READ_DATA feature");
-        Assert.AreEqual((byte)0xB0, buffer[102], "SMART command");
+        Assert.AreEqual((uint)544, BitConverter.ToUInt32(buffer, 24), "Length = 紧随 SRB_IO_CONTROL 的数据区字节数");
+        Assert.AreEqual((uint)512, BitConverter.ToUInt32(buffer, 28), "SENDCMDINPARAMS.cBufferSize");
+        Assert.AreEqual((byte)0xD0, buffer[32], "SMART_READ_DATA feature");
+        Assert.AreEqual((byte)1, buffer[33], "SMART READ DATA sector count");
+        Assert.AreEqual((byte)0x4F, buffer[35], "SMART cylinder low signature");
+        Assert.AreEqual((byte)0xC2, buffer[36], "SMART cylinder high signature");
+        Assert.AreEqual((byte)0xA0, buffer[37], "ATA device/head");
+        Assert.AreEqual((byte)0xB0, buffer[38], "SMART command");
+    }
+
+    /// <summary>
+    /// 锁定 SENDCMDOUTPARAMS 布局:偏移 +0 为 cBufferSize(ULONG),+4 为 DriverStatus.bDriverError。
+    /// SRB_IO_CONTROL(28 字节)之后 bDriverError 位于 +32,而非 +28(cBufferSize 低字节)。
+    /// </summary>
+    [TestMethod]
+    public void ScsiMiniport_DriverErrorOffset_FollowsSendCmdOutParamsLayout()
+    {
+        Assert.AreEqual(28, SmartReader.SrbIoControlSize, "SRB_IO_CONTROL 固定 28 字节");
+        Assert.AreEqual(32, SmartReader.ScsiMiniportDriverErrorOffset,
+            "bDriverError 位于 SRB_IO_CONTROL + sizeof(cBufferSize)=4 处");
+
+        // 模拟驱动回填:offset 28 为 cBufferSize,offset 32 为 bDriverError,两者可独立取值
+        var buffer = new byte[64];
+        BitConverter.GetBytes((uint)512).CopyTo(buffer, SmartReader.SrbIoControlSize);
+        buffer[SmartReader.ScsiMiniportDriverErrorOffset] = 0x04;
+        Assert.AreEqual((byte)0, buffer[SmartReader.SrbIoControlSize],
+            "cBufferSize 低字节为 0,不能被误认为 bDriverError");
+        Assert.AreEqual((byte)0x04, buffer[SmartReader.ScsiMiniportDriverErrorOffset]);
     }
 
     [TestMethod]
@@ -289,6 +314,74 @@ public class SmartReaderTests
         var result = method!.Invoke(null, new object[] { buffer, 80u });
 
         Assert.AreEqual(48, (int?)result);
+    }
+
+    [TestMethod]
+    public void ResolveNvmePayloadOffset_RejectsOverflowingProtocolOffset()
+    {
+        var buffer = new byte[128];
+        // ProtocolDataOffset = 0x7FFFFFFF:旧实现 (int)raw + 8 会溢出为负数,必须拒绝
+        BitConverter.GetBytes(0x7FFFFFFFu).CopyTo(buffer, 8 + 16);
+
+        var result = SmartReader.ResolveNvmePayloadOffset(buffer, 80u);
+
+        Assert.IsNull(result, "溢出 ProtocolDataOffset 不得返回有效偏移");
+    }
+
+    [TestMethod]
+    public void ParseNvmeHealthLog_WearPercentAbove100_IsPreserved()
+    {
+        // NVMe spec:Percentage Used 0..255,101..255 表示已超额定寿命,不得丢弃
+        var disk = NvmeDisk();
+        var buf = BuildNvmeHealthLog(percentageUsed: 125, powerOnHours: 3000);
+
+        var reading = SmartReader.ParseNvmeHealthLog(disk, buf, 0, buf.Length, 0x11);
+
+        Assert.AreEqual(125, reading.WearPercent, "Percentage Used=125 应正常解析,不被 <=100 限制丢弃");
+        Assert.AreEqual(3000, reading.PowerOnHours);
+    }
+
+    [TestMethod]
+    public void ParseNvmeHealthLog_HugePowerOnHoursAndDataUnits_DoNotWrapNegative()
+    {
+        var disk = NvmeDisk();
+        var buf = BuildNvmeHealthLog(
+            dataUnitsRead: ulong.MaxValue,
+            dataUnitsWritten: ulong.MaxValue,
+            powerOnHours: ulong.MaxValue);
+
+        var reading = SmartReader.ParseNvmeHealthLog(disk, buf, 0, buf.Length, 0x11);
+
+        Assert.IsNotNull(reading.PowerOnHours);
+        Assert.IsTrue(reading.PowerOnHours!.Value >= 0, "超 int.MaxValue 的 PowerOnHours 不得截断成负数");
+        Assert.AreEqual(int.MaxValue, reading.PowerOnHours.Value);
+        Assert.AreEqual(long.MaxValue, reading.TotalLbaRead, "Data Units Read 超 long.MaxValue 应钳位而非回绕为负");
+        Assert.AreEqual(long.MaxValue, reading.TotalLbaWritten, "Data Units Written 超 long.MaxValue 应钳位而非回绕为负");
+    }
+
+    [TestMethod]
+    public void ParseSataSmart_PowerOnHoursOverflow_ReturnsNullInsteadOfNegative()
+    {
+        var buf = new byte[512];
+        // ID 9 raw = 0x0001_0000_0000(超过 int.MaxValue)
+        SetSmartAttribute(buf, 0, 9, 0x1_0000_0000L);
+
+        var reading = SmartReader.ParseSataSmartAttributes(SataDisk(), buf, 0, 512);
+
+        Assert.IsNull(reading.PowerOnHours, "超出 int 范围的 ID 9 不得强转为负数或荒谬值");
+    }
+
+    [TestMethod]
+    public void SmartCollector_ComputeTotalBytes_NormalAndOverflow()
+    {
+        Assert.AreEqual(512000L, SmartCollector.ComputeTotalBytes(1, 512000));
+        Assert.AreEqual(4096000L, SmartCollector.ComputeTotalBytes(1000, 4096));
+        Assert.IsNull(SmartCollector.ComputeTotalBytes(0xFFFF_FFFF_FFFFL, 512000),
+            "LBA × SectorSize 溢出应返回 null 而非回绕为负数");
+        Assert.IsNull(SmartCollector.ComputeTotalBytes(long.MaxValue, 512));
+        Assert.IsNull(SmartCollector.ComputeTotalBytes(-1, 512), "负 LBA 非法输入应返回 null");
+        Assert.IsNull(SmartCollector.ComputeTotalBytes(1, 0), "非法扇区大小应返回 null");
+        Assert.IsNull(SmartCollector.ComputeTotalBytes(null, 512));
     }
 
     [TestMethod]

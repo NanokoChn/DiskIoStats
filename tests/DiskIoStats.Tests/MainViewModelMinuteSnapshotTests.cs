@@ -6,6 +6,7 @@ using DiskIoStats.ViewModels;
 using DiskIoStats.Views;
 using Microsoft.Data.Sqlite;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Reflection;
 using System.Threading;
 
@@ -702,7 +703,9 @@ public sealed class MainViewModelMinuteSnapshotTests
             using var vm = new MainViewModel(historyBaseDirectory: directory);
             vm.ApplySettings(new AppSettings { CsvExportEnabled = false, ProcessCollectionEnabled = false });
 
-            var anchor = new DateTime(2026, 9, 20, 22, 37, 0);
+            // P2R-H5:锚点必须落在分钟保留期内(默认 90 天),避免 Date.Today 推进到硬编码日期之后
+            // 被 PurgeOldData(90) 清掉导致行数断言随日历过期失败;保留 22:37 相位以维持原断言语义。
+            var anchor = DateTime.Today.AddDays(-1).AddHours(22).AddMinutes(37);
             SetMinuteWindowCursor(vm, anchor);
 
             // (tick 时刻, 该窗口写入字节)
@@ -730,11 +733,9 @@ public sealed class MainViewModelMinuteSnapshotTests
                 vm.RecordMinuteSnapshot(force: false, now: at);
             }
 
-            var expectedLabels = new[]
-            {
-                "2026-09-20T22:37:00", "2026-09-20T22:38:00", "2026-09-20T22:39:00",
-                "2026-09-20T22:40:00", "2026-09-20T22:41:00",
-            };
+            var expectedLabels = Enumerable.Range(0, 5)
+                .Select(i => anchor.AddMinutes(i).ToString("yyyy-MM-ddTHH:mm:ss", CultureInfo.InvariantCulture))
+                .ToArray();
             List<(string Minute, long Read, long Write, int Samples)> rows = new();
             var timeout = DateTime.UtcNow.AddSeconds(5);
             while (DateTime.UtcNow < timeout)
@@ -745,7 +746,7 @@ public sealed class MainViewModelMinuteSnapshotTests
             }
 
             Assert.AreEqual(expectedLabels.Length, rows.Count,
-                $"每分钟恰好一行,早触发补出的亚秒级窗口不得成行: {string.Join(",", rows.Select(r => r.Minute))}");
+                $"每分钟恰好一行,早触发补出的亚秒级窗口不得成行: {string.Join(",", rows.Select(r => r.Minute))} | writes={string.Join(",", rows.Select(r => r.Write))} | warn={vm.HistoryStore.LastWriteWarning}");
             CollectionAssert.AreEquivalent(expectedLabels, rows.Select(r => r.Minute).ToArray(),
                 "行标签必须逐分钟连续,既不合并也不前移");
             Assert.AreEqual(15_000_000L, rows.Sum(r => r.Write), "全部字节都要落库");
@@ -829,5 +830,404 @@ public sealed class MainViewModelMinuteSnapshotTests
         public IReadOnlyList<DiskSample> GetSamples() => _samples;
 
         public void Dispose() { }
+    }
+
+    [TestMethod]
+    public void Dispose_PersistsTailAppMinuteStats()
+    {
+        // H-15:Dispose 关闭路径必须同步补写最后一段 app_minute_stats 尾段。
+        var directory = Path.Combine(Path.GetTempPath(), "DiskIoStats.Tests", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            var now = DateTime.Now;
+            var viewModel = new MainViewModel(historyBaseDirectory: directory);
+            try
+            {
+                viewModel.ApplySettings(new AppSettings { CsvExportEnabled = false });
+                viewModel.ProcessList.UpdateProcesses(new[]
+                {
+                    new ProcessIoSample("worker", 10, @"C:\Tools\worker.exe", 100, 200, 10, 20, now)
+                });
+
+                // 未经过任何分钟 tick 直接关闭:尾段应用增量应同步落盘。
+                viewModel.Dispose();
+            }
+            finally
+            {
+                viewModel.Dispose();
+            }
+
+            using var store = new HistoryStore(directory);
+            var points = store.QueryTrend(new HistoryTrendQuery
+            {
+                AppName = "worker",
+                From = now.Date,
+                To = now.Date.AddDays(1).AddTicks(-1)
+            });
+            Assert.AreEqual(100L, points.Sum(point => point.ReadBytes), "Dispose 应补写尾段应用读取字节");
+            Assert.AreEqual(200L, points.Sum(point => point.WriteBytes), "Dispose 应补写尾段应用写入字节");
+        }
+        finally
+        {
+            try { Directory.Delete(directory, recursive: true); } catch { }
+        }
+    }
+
+    [TestMethod]
+    public void PauseThenDispose_PersistsTailAppMinuteStats()
+    {
+        // H-15:暂停后再关闭,仍应通过 Dispose 的同步尾段刷盘提交最后一段应用分钟增量。
+        var directory = Path.Combine(Path.GetTempPath(), "DiskIoStats.Tests", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            var now = DateTime.Now;
+            var viewModel = new MainViewModel(historyBaseDirectory: directory);
+            try
+            {
+                viewModel.ApplySettings(new AppSettings { CsvExportEnabled = false });
+                viewModel.ProcessList.UpdateProcesses(new[]
+                {
+                    new ProcessIoSample("worker", 10, @"C:\Tools\worker.exe", 150, 250, 15, 25, now)
+                });
+
+                viewModel.Pause();
+                viewModel.Dispose();
+            }
+            finally
+            {
+                viewModel.Dispose();
+            }
+
+            using var store = new HistoryStore(directory);
+            var points = store.QueryTrend(new HistoryTrendQuery
+            {
+                AppName = "worker",
+                From = now.Date,
+                To = now.Date.AddDays(1).AddTicks(-1)
+            });
+            Assert.AreEqual(150L, points.Sum(point => point.ReadBytes), "Pause+Dispose 应补写尾段应用读取字节");
+            Assert.AreEqual(250L, points.Sum(point => point.WriteBytes), "Pause+Dispose 应补写尾段应用写入字节");
+        }
+        finally
+        {
+            try { Directory.Delete(directory, recursive: true); } catch { }
+        }
+    }
+
+    [TestMethod]
+    public async Task RecordMinuteSnapshot_AllZeroIdleAppRow_IsNotPersisted()
+    {
+        // H-14:应用仍保留但本分钟无新增字节且无活动速度(全 0 空闲行)时不得写入 app_minute_stats。
+        var directory = Path.Combine(Path.GetTempPath(), "DiskIoStats.Tests", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            using var viewModel = new MainViewModel(historyBaseDirectory: directory);
+            viewModel.ApplySettings(new AppSettings { CsvExportEnabled = false });
+            var now = DateTime.Now;
+
+            viewModel.ProcessList.UpdateProcesses(new[]
+            {
+                new ProcessIoSample("worker", 10, @"C:\Tools\worker.exe", 100, 200, 10, 20, now)
+            });
+            viewModel.MinuteTickForTesting();
+            await WaitForTotalsAsync(viewModel.HistoryStore, now, expectedRead: 100, expectedWrite: 200);
+
+            // 下一分钟同一应用仍在采样但速率为 0、无新增字节:全 0 空闲分钟行应被跳过。
+            viewModel.ProcessList.UpdateProcesses(new[]
+            {
+                new ProcessIoSample("worker", 10, @"C:\Tools\worker.exe", 0, 0, 0, 0, now.AddSeconds(5))
+            });
+            viewModel.MinuteTickForTesting();
+            await viewModel.WaitForPendingWritesForTesting().WaitAsync(TimeSpan.FromSeconds(5));
+
+            Assert.AreEqual(1L, CountAppMinuteRows(directory, "worker"),
+                "全 0 空闲应用分钟行不得写入 app_minute_stats");
+        }
+        finally
+        {
+            try { Directory.Delete(directory, recursive: true); } catch { }
+        }
+    }
+
+    [TestMethod]
+    public void RecordDiskMinuteSnapshot_ResetsMinuteAggregatorSynchronouslyBeforeReturning()
+    {
+        // H-13:RecordDiskMinuteSnapshot 必须在 UI 线程调用返回前同步重置 minAgg,
+        // 不得把 Reset 留给后台持久化任务(否则与下一秒采样并发撕裂字段)。
+        var directory = Path.Combine(Path.GetTempPath(), "DiskIoStats.Tests", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            using var vm = new MainViewModel(historyBaseDirectory: directory);
+            vm.ApplySettings(new AppSettings { CsvExportEnabled = false });
+            var now = DateTime.Now;
+            vm.AttachCollector(new FixedSamplesCollector(new[]
+            {
+                new DiskSample("C:", 1_000, 2_000, now)
+                {
+                    IntervalReadBytes = 5_000_000,
+                    IntervalWriteBytes = 9_000_000
+                }
+            }));
+            vm.Refresh();
+
+            var before = GetDiskMinuteAggregatorState(vm, "C:");
+            Assert.IsTrue(before.HasValue, "采样后应存在按盘分钟速度聚合器");
+            Assert.IsTrue(before!.Value.sampleCount > 0 && before.Value.peakRead > 0,
+                "采样后聚合器应累积峰值与样本数");
+
+            vm.MinuteTickForTesting();
+
+            // 调用返回即检查:此时后台写盘可能尚未完成,但 minAgg 必须已在调用线程同步归零。
+            var after = GetDiskMinuteAggregatorState(vm, "C:");
+            Assert.IsTrue(after.HasValue);
+            Assert.AreEqual(0L, after!.Value.peakRead, "minAgg 峰值应在 UI 返回前同步重置");
+            Assert.AreEqual(0L, after.Value.peakWrite, "minAgg 峰值应在 UI 返回前同步重置");
+            Assert.AreEqual(0, after.Value.sampleCount, "minAgg 样本数应在 UI 返回前同步重置");
+        }
+        finally
+        {
+            try { Directory.Delete(directory, recursive: true); } catch { }
+        }
+    }
+
+    [TestMethod]
+    public async Task RecordDiskMinuteSnapshot_WriteFailure_MergesPeakAndSampleCountBackIntoAggregator()
+    {
+        // R-M10:写失败后 minAgg 已在 UI 线程同步 Reset,必须从失败快照回并峰值/均值/样本数;
+        // 下一 tick 无新样本时仍应按原峰值与样本数重试落盘。
+        var directory = Path.Combine(Path.GetTempPath(), "DiskIoStats.Tests", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            using var vm = new MainViewModel(historyBaseDirectory: directory);
+            vm.ApplySettings(new AppSettings { CsvExportEnabled = false, ProcessCollectionEnabled = false });
+            var now = DateTime.Now;
+            vm.AttachCollector(new FixedSamplesCollector(new[]
+            {
+                new DiskSample("C:", 1_000, 2_000, now)
+                {
+                    IntervalReadBytes = 5_000_000,
+                    IntervalWriteBytes = 9_000_000
+                }
+            }));
+            vm.Refresh();
+
+            var before = GetDiskMinuteAggregatorState(vm, "C:");
+            Assert.IsTrue(before.HasValue);
+            Assert.IsTrue(before!.Value.peakRead == 1_000 && before.Value.peakWrite == 2_000
+                          && before.Value.sampleCount == 1,
+                $"前置条件:采样后 minAgg 应为 peak=1000/2000,sampleCount=1, actual={before}");
+
+            vm.HistoryStore.FailMinuteWrites = true;
+            vm.MinuteTickForTesting();
+            await vm.WaitForPendingWritesForTesting().WaitAsync(TimeSpan.FromSeconds(5));
+
+            var afterFailure = GetDiskMinuteAggregatorState(vm, "C:");
+            Assert.IsTrue(afterFailure.HasValue);
+            Assert.AreEqual(1_000L, afterFailure!.Value.peakRead, "写失败回滚应回并读峰值");
+            Assert.AreEqual(2_000L, afterFailure.Value.peakWrite, "写失败回滚应回并写峰值");
+            Assert.AreEqual(1, afterFailure.Value.sampleCount, "写失败回滚应回并样本数");
+
+            var baselineAfterFailure = GetDiskMinuteBaseline(vm, "C:");
+            Assert.IsTrue(baselineAfterFailure is null or { read: 0, write: 0 },
+                $"写失败后基线应回退到写入前值, actual={baselineAfterFailure}");
+
+            // 无新样本重试:应使用回并后的峰值/样本数写出完整行。
+            vm.HistoryStore.FailMinuteWrites = false;
+            vm.MinuteTickForTesting();
+            await vm.WaitForPendingWritesForTesting().WaitAsync(TimeSpan.FromSeconds(5));
+
+            var rows = ReadDiskMinuteRows(Path.Combine(directory, "history.db"));
+            Assert.AreEqual(1, rows.Count, "重试后应写入一行磁盘分钟记录");
+            Assert.AreEqual(5_000_000L, rows[0].Read, "重试应使用未推进的基线写入同一批增量");
+            Assert.AreEqual(1, rows[0].Samples, "重试行应保留失败批次的样本数");
+            var (peakRead, peakWrite) = QueryDiskMinutePeaks(Path.Combine(directory, "history.db"));
+            Assert.AreEqual(1_000L, peakRead, "重试行应保留失败批次的读峰值");
+            Assert.AreEqual(2_000L, peakWrite, "重试行应保留失败批次的写峰值");
+        }
+        finally
+        {
+            try { Directory.Delete(directory, recursive: true); } catch { }
+        }
+    }
+
+    [TestMethod]
+    public async Task RecordDiskMinuteSnapshot_OutOfOrderWriteFailure_DoesNotRollbackNewerBaseline()
+    {
+        // R-H4:第 1 分钟写入挂起期间,第 2 分钟 tick 已把基线推进到 250/500;
+        // 第 1 分钟随后写失败时不得无条件把基线覆写回第 1 分钟旧值,否则下一 tick 会重复计入前段增量。
+        var directory = Path.Combine(Path.GetTempPath(), "DiskIoStats.Tests", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        MainViewModel? viewModel = null;
+        ManualResetEventSlim? firstWriteEntered = null;
+        ManualResetEventSlim? releaseFirstWrite = null;
+        try
+        {
+            viewModel = new MainViewModel(historyBaseDirectory: directory);
+            viewModel.ApplySettings(new AppSettings { CsvExportEnabled = false, ProcessCollectionEnabled = false });
+            var t0 = DateTime.Now;
+            viewModel.AggregatorForTesting!.AddSample(new DiskSample("C:", 100, 200, t0)
+            {
+                IntervalReadBytes = 100,
+                IntervalWriteBytes = 200
+            });
+
+            var store = viewModel.HistoryStore;
+            firstWriteEntered = new ManualResetEventSlim(false);
+            releaseFirstWrite = new ManualResetEventSlim(false);
+            var callCount = 0;
+            store.BeforeHistoryStoreLockForTesting = () =>
+            {
+                // 仅拦截第 1 次按盘分钟写入(W1),忽略并发初始化查询等其他 store 访问。
+                if (!Environment.StackTrace.Contains("UpsertDiskMinuteStats", StringComparison.Ordinal))
+                {
+                    return;
+                }
+                if (Interlocked.Increment(ref callCount) != 1)
+                {
+                    return;
+                }
+                firstWriteEntered.Set();
+                releaseFirstWrite.Wait(TimeSpan.FromSeconds(5));
+                // 第 2 分钟已成功提交后,关闭连接令第 1 分钟写入失败。
+                store.Dispose();
+            };
+
+            // 第 1 分钟 tick:排队 W1;W1 在 store hook 处挂起。
+            viewModel.MinuteTickForTesting();
+            Assert.IsTrue(firstWriteEntered.Wait(TimeSpan.FromSeconds(2)),
+                "第 1 分钟持久化任务应进入 store hook");
+
+            // 第 2 分钟 tick:推进基线到 250/500 并排队 W2(W2 不被 hook 阻塞)。
+            viewModel.AggregatorForTesting.AddSample(new DiskSample("C:", 250, 500, t0.AddSeconds(60))
+            {
+                IntervalReadBytes = 150,
+                IntervalWriteBytes = 300
+            });
+            viewModel.MinuteTickForTesting();
+
+            var sid = viewModel.CurrentSessionIdForTesting;
+            var timeout = DateTime.UtcNow.AddSeconds(3);
+            while (DateTime.UtcNow < timeout)
+            {
+                var summaries = store.QueryDiskSessionSummaries(sid);
+                if (summaries.Any(s => s.DiskId == "C:" && s.TotalRead == 150))
+                {
+                    break;
+                }
+                await Task.Delay(10);
+            }
+            var finalSummaries = store.QueryDiskSessionSummaries(sid);
+            Assert.IsTrue(finalSummaries.Any(s => s.DiskId == "C:" && s.TotalRead == 150),
+                $"第 2 分钟批次应已成功提交, sid={sid}, callCount={Volatile.Read(ref callCount)}, actual=[{string.Join(", ", finalSummaries.Select(s => $"{s.DiskId}:{s.TotalRead}/{s.TotalWrite}"))}]");
+
+            releaseFirstWrite.Set();
+            await viewModel.WaitForPendingWritesForTesting().WaitAsync(TimeSpan.FromSeconds(5));
+
+            var baseline = GetDiskMinuteBaseline(viewModel, "C:");
+            Assert.IsTrue(baseline is { read: 250, write: 500 },
+                $"第 1 分钟乱序失败不得把已推进到第 2 分钟的基线覆写回旧值, actual={baseline}");
+        }
+        finally
+        {
+            releaseFirstWrite?.Set();
+            firstWriteEntered?.Dispose();
+            releaseFirstWrite?.Dispose();
+            viewModel?.Dispose();
+            try { Directory.Delete(directory, recursive: true); } catch { }
+        }
+    }
+
+    [TestMethod]
+    public async Task RecordMinuteSnapshot_EmptySnapshot_CleansResidualAppState()
+    {
+        // R-M11:最后一个应用被淘汰(snapshot.Count == 0)时不得提前返回跳过残留清理,
+        // _lastMinuteAccumulators/_appMinuteSpeedAggregators 必须清空,避免同名应用重现时基线/峰值污染。
+        var directory = Path.Combine(Path.GetTempPath(), "DiskIoStats.Tests", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            using var viewModel = new MainViewModel(historyBaseDirectory: directory);
+            viewModel.ApplySettings(new AppSettings { CsvExportEnabled = false });
+            var now = DateTime.Now;
+            viewModel.AttachProcessCollector(new SequenceProcessCollector(new[]
+            {
+                new ProcessIoSample("worker", 10, @"C:\Tools\worker.exe", 100, 200, 10, 20, now)
+            }));
+            await viewModel.RefreshProcessesAsync();
+            viewModel.MinuteTickForTesting();
+            await viewModel.WaitForPendingWritesForTesting().WaitAsync(TimeSpan.FromSeconds(5));
+
+            Assert.IsTrue(CountDictionaryEntries(viewModel, "_lastMinuteAccumulators") > 0,
+                "前置条件:首轮 tick 后应有应用分钟基线");
+            Assert.IsTrue(CountDictionaryEntries(viewModel, "_appMinuteSpeedAggregators") > 0,
+                "前置条件:首轮 tick 后应有应用分钟速度聚合器");
+
+            // 模拟应用被淘汰:清空 ProcessList 累计器,使 GetAccumulatorSnapshot 返回空集合。
+            viewModel.ProcessList.SetDisabled();
+            viewModel.MinuteTickForTesting();
+            await viewModel.WaitForPendingWritesForTesting().WaitAsync(TimeSpan.FromSeconds(5));
+
+            Assert.AreEqual(0, CountDictionaryEntries(viewModel, "_lastMinuteAccumulators"),
+                "snapshot 为空时仍应清理残留应用分钟基线");
+            Assert.AreEqual(0, CountDictionaryEntries(viewModel, "_appMinuteSpeedAggregators"),
+                "snapshot 为空时仍应清理残留应用分钟速度聚合器");
+        }
+        finally
+        {
+            try { Directory.Delete(directory, recursive: true); } catch { }
+        }
+    }
+
+    private static int CountDictionaryEntries(MainViewModel viewModel, string fieldName)
+    {
+        var field = typeof(MainViewModel).GetField(fieldName,
+            BindingFlags.NonPublic | BindingFlags.Instance);
+        Assert.IsNotNull(field);
+        return ((System.Collections.ICollection)field!.GetValue(viewModel)!).Count;
+    }
+
+    private static (long peakRead, long peakWrite) QueryDiskMinutePeaks(string dbPath)
+    {
+        using var connection = new SqliteConnection($"Data Source={dbPath};Mode=ReadOnly");
+        connection.Open();
+        using var cmd = connection.CreateCommand();
+        cmd.CommandText = "SELECT peak_read_bps, peak_write_bps FROM disk_minute_stats LIMIT 1";
+        using var reader = cmd.ExecuteReader();
+        Assert.IsTrue(reader.Read(), "应存在 disk_minute 行");
+        return (reader.GetInt64(0), reader.GetInt64(1));
+    }
+
+    private static long CountAppMinuteRows(string directory, string appName)
+    {
+        using var connection = new SqliteConnection($"Data Source={Path.Combine(directory, "history.db")};Mode=ReadOnly");
+        connection.Open();
+        using var cmd = connection.CreateCommand();
+        cmd.CommandText = "SELECT COUNT(*) FROM app_minute_stats WHERE app_name = @app";
+        cmd.Parameters.AddWithValue("@app", appName);
+        return Convert.ToInt64(cmd.ExecuteScalar());
+    }
+
+    private static (long peakRead, long peakWrite, int sampleCount)? GetDiskMinuteAggregatorState(
+        MainViewModel viewModel, string diskId)
+    {
+        var field = typeof(MainViewModel).GetField("_diskMinuteAggregators",
+            BindingFlags.NonPublic | BindingFlags.Instance);
+        Assert.IsNotNull(field);
+        var dict = (System.Collections.IDictionary)field!.GetValue(viewModel)!;
+        if (!dict.Contains(diskId))
+        {
+            return null;
+        }
+        var agg = dict[diskId]!;
+        var aggType = agg.GetType();
+        var peakRead = (long)aggType.GetField("PeakReadBps")!.GetValue(agg)!;
+        var peakWrite = (long)aggType.GetField("PeakWriteBps")!.GetValue(agg)!;
+        var sampleCount = (int)aggType.GetField("SampleCount")!.GetValue(agg)!;
+        return (peakRead, peakWrite, sampleCount);
     }
 }

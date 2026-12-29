@@ -364,6 +364,15 @@ public partial class MainWindow : Window
         {
             await _viewModel.RefreshAsync();
         }
+        catch (OperationCanceledException)
+        {
+            // 关闭窗口或暂停监控时取消当前磁盘刷新。
+        }
+        catch (Exception ex)
+        {
+            // H-16:async void 事件处理器异常不得逃逸到 Dispatcher 引发进程崩溃。
+            ErrorLogger.Log(ex, "MainWindow.OnTimerTick");
+        }
         finally
         {
             _diskRefreshing = false;
@@ -385,6 +394,15 @@ public partial class MainWindow : Window
             // 更新历史页应用搜索的路径映射,使搜索列表能显示运行中应用的图标
             UpdateHistoryAppPathMap();
         }
+        catch (OperationCanceledException)
+        {
+            // 关闭窗口或暂停监控时取消当前进程采样。
+        }
+        catch (Exception ex)
+        {
+            // H-16:async void 事件处理器异常不得逃逸到 Dispatcher 引发进程崩溃。
+            ErrorLogger.Log(ex, "MainWindow.OnProcessTimerTick");
+        }
         finally
         {
             _refreshCoordinator.EndProcessRefresh();
@@ -402,6 +420,15 @@ public partial class MainWindow : Window
             var task = _viewModel.RefreshActualDiskAttributionAsync(_refreshCoordinator.Token);
             _refreshCoordinator.TrackAttributionRefresh(task);
             await task;
+        }
+        catch (OperationCanceledException)
+        {
+            // 关闭窗口或暂停监控时取消当前归因刷新。
+        }
+        catch (Exception ex)
+        {
+            // H-16:async void 事件处理器异常不得逃逸到 Dispatcher 引发进程崩溃。
+            ErrorLogger.Log(ex, "MainWindow.OnAttributionTimerTick");
         }
         finally
         {
@@ -603,6 +630,23 @@ public partial class MainWindow : Window
 
     private async void OpenSettingsTab(int selectedTabIndex)
     {
+        try
+        {
+            await OpenSettingsTabCoreAsync(selectedTabIndex);
+        }
+        catch (OperationCanceledException)
+        {
+            // 关闭窗口/退出程序时取消设置提交或更新检查。
+        }
+        catch (Exception ex)
+        {
+            // H-16:async void 入口异常不得逃逸到 Dispatcher 引发进程崩溃。
+            ErrorLogger.Log(ex, "MainWindow.OpenSettingsTab");
+        }
+    }
+
+    private async Task OpenSettingsTabCoreAsync(int selectedTabIndex)
+    {
         // i18n(Task 3):进入设置前记下旧语言设置,保存成功后用于判定是否需要提示重启。
         var previousLanguage = _viewModel.CreateSettingsSnapshot().Language;
         var window = new SettingsWindow(
@@ -785,7 +829,13 @@ public partial class MainWindow : Window
     {
         MainPages.SelectedIndex = 4;
         UpdateNavigationSelection();
-        try { HistoryPage.SelectSmartTab(); }
+        try
+        {
+            HistoryPage.SelectSmartTab();
+            // H-22:托盘入口首次打开历史页时 OnPageSelectionChanged 可能已错过,
+            // 主动触发页面激活,使 SMART 佐证 Tab 首次即可加载数据。
+            _ = HistoryPage.OnPageActivatedAsync();
+        }
         catch (Exception ex) { ErrorLogger.Log(ex, "MainWindow.NavigateToSmartHistory"); }
     }
 
@@ -1060,31 +1110,55 @@ public partial class MainWindow : Window
 
     private async void OnApplicationRuleRequested(object? sender, ProcessItemViewModel process)
     {
-        var settings = _viewModel.CreateSettingsSnapshot();
-        var existingRule = settings.AnomalyRules.ApplicationRules.FirstOrDefault(rule =>
-            IsSameApplicationRule(rule, process));
-        var window = new ApplicationRuleWindow(process, existingRule)
+        try
         {
-            Owner = this
-        };
+            var settings = _viewModel.CreateSettingsSnapshot();
+            var existingRule = settings.AnomalyRules.ApplicationRules.FirstOrDefault(rule =>
+                IsSameApplicationRule(rule, process));
+            var window = new ApplicationRuleWindow(process, existingRule)
+            {
+                Owner = this
+            };
 
-        if (window.ShowDialog() == true && window.Rule is not null)
+            if (window.ShowDialog() == true && window.Rule is not null)
+            {
+                await _viewModel.AddOrUpdateApplicationRuleAsync(window.Rule);
+            }
+        }
+        catch (OperationCanceledException)
         {
-            await _viewModel.AddOrUpdateApplicationRuleAsync(window.Rule);
+            // 关闭窗口/退出程序时取消规则保存。
+        }
+        catch (Exception ex)
+        {
+            // H-16:async void 事件处理器异常不得逃逸到 Dispatcher 引发进程崩溃。
+            ErrorLogger.Log(ex, "MainWindow.OnApplicationRuleRequested");
         }
     }
 
     private async void OnMainWindowLoaded(object sender, RoutedEventArgs e)
     {
-        if (_actualDiskAttributionInitialized) return;
-        _actualDiskAttributionInitialized = true;
-        await _viewModel.InitializeActualDiskAttributionAsync();
-        // P1-3: 首启后若全局监控已运行(OnStartRequested 已调 _timer.Start)且 SMART 启用,启动 SMART timer。
-        // OnMainWindowLoaded 在 Loaded 事件触发,此时 _timer 可能已由构造函数中的 _timer.Start() 启动。
-        if (_timer.IsEnabled && _viewModel.IsSmartEnabled)
+        try
         {
-            _smartTimer.Start();
-            TriggerImmediateSmartRefresh();
+            if (_actualDiskAttributionInitialized) return;
+            _actualDiskAttributionInitialized = true;
+            await _viewModel.InitializeActualDiskAttributionAsync();
+            // P1-3: 首启后若全局监控已运行(OnStartRequested 已调 _timer.Start)且 SMART 启用,启动 SMART timer。
+            // OnMainWindowLoaded 在 Loaded 事件触发,此时 _timer 可能已由构造函数中的 _timer.Start() 启动。
+            if (_timer.IsEnabled && _viewModel.IsSmartEnabled)
+            {
+                _smartTimer.Start();
+                TriggerImmediateSmartRefresh();
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // 关闭窗口/退出程序时取消初始化。
+        }
+        catch (Exception ex)
+        {
+            // H-16:async void 事件处理器异常不得逃逸到 Dispatcher 引发进程崩溃。
+            ErrorLogger.Log(ex, "MainWindow.OnMainWindowLoaded");
         }
     }
 
@@ -1219,12 +1293,15 @@ public partial class MainWindow : Window
 
     private static bool IsSameApplicationRule(ApplicationAnomalyRuleSettings rule, ProcessItemViewModel process)
     {
-        if (!string.IsNullOrWhiteSpace(rule.ExecutablePath) || !string.IsNullOrWhiteSpace(process.ExecutablePath))
+        // Low:与 P2 的 GetApplicationStateKey/MatchesApplicationRule 统一 Trim 口径。
+        var rulePath = rule.ExecutablePath?.Trim();
+        var processPath = process.ExecutablePath?.Trim();
+        if (!string.IsNullOrWhiteSpace(rulePath) || !string.IsNullOrWhiteSpace(processPath))
         {
-            return string.Equals(rule.ExecutablePath, process.ExecutablePath, StringComparison.OrdinalIgnoreCase);
+            return string.Equals(rulePath, processPath, StringComparison.OrdinalIgnoreCase);
         }
 
-        return string.Equals(rule.ProcessName, process.ProcessName, StringComparison.OrdinalIgnoreCase);
+        return string.Equals(rule.ProcessName?.Trim(), process.ProcessName?.Trim(), StringComparison.OrdinalIgnoreCase);
     }
 
     private void OnProcessCollectionSettingsChanged(object? sender, EventArgs e)
@@ -1320,11 +1397,79 @@ public partial class MainWindow : Window
         };
 
         // 3. 协调器:取消 + 有界等待在途任务(3s)。Shutdown 根据结果立即或延迟调用 cleanupResources。
-        _refreshCoordinator.Shutdown(TimeSpan.FromSeconds(3), cleanupResources);
+        // H-5:在 UI 线程使用 DispatcherFrame 非阻塞等待,让被取消但延续需回投
+        // DispatcherSynchronizationContext 的 async 任务毫秒级完成,避免 Task.WaitAll 卡死整个超时窗口。
+        Func<Task[], TimeSpan, bool> waitAll;
+        if (SynchronizationContext.Current is DispatcherSynchronizationContext
+            && !Dispatcher.HasShutdownStarted)
+        {
+            waitAll = WaitTasksOnUiThread;
+        }
+        else
+        {
+            // 非 UI 上下文(或 Dispatcher 已关闭)回退阻塞等待。
+            waitAll = static (tasks, timeout) =>
+                Task.WaitAll(tasks, (int)timeout.TotalMilliseconds);
+        }
+        _refreshCoordinator.Shutdown(TimeSpan.FromSeconds(3), cleanupResources, waitAll);
 
         // 4. 释放协调器自身(幂等;TimedOut 路径不阻塞,仅观察已完成的延迟清理异常)
         _refreshCoordinator.Dispose();
         base.OnClosed(e);
+    }
+
+    /// <summary>
+    /// H-5:在 UI 线程用有界 <see cref="DispatcherFrame"/> 等待在途任务完成。
+    /// 所有任务完成时通过 continuation 投递到 Dispatcher 立即结束等待帧;
+    /// 超时由 DispatcherTimer 截止。仅应在 UI 线程且 Dispatcher 未关闭时调用。
+    /// </summary>
+    private bool WaitTasksOnUiThread(Task[] tasks, TimeSpan timeout)
+    {
+        // Low:任务已全部完成时直接返回,避免无谓进入 PushFrame 与创建定时器。
+        if (tasks.All(t => t.IsCompleted))
+        {
+            return true;
+        }
+
+        var dispatcher = Dispatcher;
+        var frame = new DispatcherFrame();
+        var timer = new DispatcherTimer(DispatcherPriority.Send, dispatcher)
+        {
+            Interval = timeout
+        };
+        timer.Tick += (_, _) =>
+        {
+            timer.Stop();
+            frame.Continue = false;
+        };
+        timer.Start();
+        try
+        {
+            _ = Task.WhenAll(tasks).ContinueWith(
+                _ =>
+                {
+                    try
+                    {
+                        dispatcher.BeginInvoke(
+                            DispatcherPriority.Send,
+                            new Action(() => frame.Continue = false));
+                    }
+                    catch
+                    {
+                        // Dispatcher 已关闭/不可用时直接结束等待帧。
+                        frame.Continue = false;
+                    }
+                },
+                CancellationToken.None,
+                TaskContinuationOptions.ExecuteSynchronously,
+                TaskScheduler.Default);
+            Dispatcher.PushFrame(frame);
+        }
+        finally
+        {
+            timer.Stop();
+        }
+        return tasks.All(t => t.IsCompleted);
     }
 
     /// <summary>释放 ViewModel 与 HistoryViewModel 资源(由 cleanupResources 同步/延迟调用)。</summary>

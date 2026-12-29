@@ -27,10 +27,10 @@ public sealed partial class HistoryStore
         // BH-009:拒绝 BeginSession 失败哨兵 session_id(<0),避免污染历史关联。
         // session_id=0 保留兼容(崩溃补全测试/旧路径);生产写入由 VM 保证使用正数会话 id。
         if (stats.Any(s => s.SessionId < 0)) return true;
+        BeforeHistoryStoreLockForTesting?.Invoke();
         lock (_gate)
         {
-            using var tx = _connection.BeginTransaction();
-            try
+            var ok = TryExecuteInTransaction(tx =>
             {
                 using var cmd = _connection.CreateCommand();
                 cmd.Transaction = tx;
@@ -45,8 +45,12 @@ public sealed partial class HistoryStore
                         write_bytes    = write_bytes    + excluded.write_bytes,
                         peak_read_bps  = MAX(peak_read_bps,  excluded.peak_read_bps),
                         peak_write_bps = MAX(peak_write_bps, excluded.peak_write_bps),
-                        avg_read_bps   = CAST((avg_read_bps * sample_count + excluded.avg_read_bps * excluded.sample_count) AS REAL) / (sample_count + excluded.sample_count),
-                        avg_write_bps  = CAST((avg_write_bps * sample_count + excluded.avg_write_bps * excluded.sample_count) AS REAL) / (sample_count + excluded.sample_count),
+                        avg_read_bps   = CASE WHEN (sample_count + excluded.sample_count) > 0
+                                               THEN CAST((avg_read_bps * sample_count + excluded.avg_read_bps * excluded.sample_count) AS REAL) / (sample_count + excluded.sample_count)
+                                               ELSE 0 END,
+                        avg_write_bps  = CASE WHEN (sample_count + excluded.sample_count) > 0
+                                               THEN CAST((avg_write_bps * sample_count + excluded.avg_write_bps * excluded.sample_count) AS REAL) / (sample_count + excluded.sample_count)
+                                               ELSE 0 END,
                         sample_count   = sample_count + excluded.sample_count;
                     """;
                 var pSid = cmd.Parameters.AddWithValue("@sid", 0L);
@@ -63,27 +67,25 @@ public sealed partial class HistoryStore
                 foreach (var stat in stats)
                 {
                     pSid.Value = stat.SessionId;
-                    pDisk.Value = stat.DiskId;
+                    // M-12:写入前统一规范化盘符(去空白/去尾部斜杠/转大写),
+                    // 让新行只存 "C:" 形态;非盘符值(如 "应用")规范化后保持原样。
+                    pDisk.Value = NormalizeDiskId(stat.DiskId);
                     pMin.Value = FormatDateTime(stat.MinuteStart);
                     pRb.Value = stat.ReadBytes;
                     pWb.Value = stat.WriteBytes;
                     pPr.Value = stat.PeakReadBps;
                     pPw.Value = stat.PeakWriteBps;
-                    pAr.Value = stat.AvgReadBps;
-                    pAw.Value = stat.AvgWriteBps;
+                    // R-H4:SampleCount<=0 的行没有有效样本均值,写侧同步兜底为 0,
+                    // 避免冲突更新除零返回 NULL 触发 NOT NULL 回滚。
+                    pAr.Value = stat.SampleCount > 0 ? stat.AvgReadBps : 0L;
+                    pAw.Value = stat.SampleCount > 0 ? stat.AvgWriteBps : 0L;
                     pSc.Value = stat.SampleCount;
                     cmd.ExecuteNonQuery();
                 }
-                tx.Commit();
-                ClearWriteWarning();
-                return true;
-            }
-            catch (Exception ex)
-            {
-                tx.Rollback();
-                LogWriteFailure(ex, "HistoryStore.UpsertDiskMinuteStats");
-                return false;
-            }
+            }, ex => LogWriteFailure(ex, "HistoryStore.UpsertDiskMinuteStats"));
+            if (!ok) return false;
+            ClearWriteWarning();
+            return true;
         }
     }
 
@@ -144,29 +146,33 @@ public sealed partial class HistoryStore
     public List<DiskMinuteStat> QueryDiskMinuteTrend(long sessionId, string diskId)
     {
         var result = new List<DiskMinuteStat>();
-        if (string.IsNullOrWhiteSpace(diskId)) return result;
+        var normalizedDiskId = NormalizeDiskId(diskId);
+        if (string.IsNullOrEmpty(normalizedDiskId)) return result;
         lock (_gate)
         {
             if (IsDbUnavailable()) return result;
             try
             {
                 using var cmd = _connection.CreateCommand();
-                cmd.CommandText = """
+                // M-12:查询侧与写侧同规则归一后再匹配,兼容历史 "C:\" / "c:" 行;
+                // 归一表达式无法命中盘符前缀索引(只靠 session_id 过滤后在会话内行上求值),
+                // 单会话行数有限,暂以兼容为先;待历史数据全量归一化后可改回裸列 disk_id = @disk。
+                var inSql = BuildDiskIdInClause(cmd, "disk_id", new[] { normalizedDiskId });
+                cmd.CommandText = $"""
                     SELECT minute_start, read_bytes, write_bytes,
                            peak_read_bps, peak_write_bps, avg_read_bps, avg_write_bps, sample_count
                     FROM disk_minute_stats
-                    WHERE session_id = @sid AND disk_id = @disk
+                    WHERE session_id = @sid AND {inSql}
                     ORDER BY minute_start ASC;
                     """;
                 cmd.Parameters.AddWithValue("@sid", sessionId);
-                cmd.Parameters.AddWithValue("@disk", diskId);
                 using var reader = cmd.ExecuteReader();
                 while (reader.Read())
                 {
                     result.Add(new DiskMinuteStat
                     {
                         SessionId = sessionId,
-                        DiskId = diskId,
+                        DiskId = normalizedDiskId,
                         MinuteStart = ParseDateTime(reader.GetString(0)),
                         ReadBytes = reader.GetInt64(1),
                         WriteBytes = reader.GetInt64(2),
@@ -216,7 +222,7 @@ public sealed partial class HistoryStore
     /// <summary>
     /// Phase 2:查询多个逻辑盘在 [from, to] 内的小时级读写聚合(OS 侧对照)。
     /// 盘 ID 先规范化(去尾部反斜杠、转大写、去重;C:\ 与 C: 视为同一盘),
-    /// SQL 使用参数化 IN 列表,按 strftime 小时桶 SUM(read_bytes)/SUM(write_bytes)。
+    /// SQL 使用参数化 IN 列表(匹配列同样先归一,历史 "C:\" / "c:" 行也能命中),按 strftime 小时桶 SUM(read_bytes)/SUM(write_bytes)。
     /// EarliestDataAt/LatestDataAt 为范围内该组盘的实际最早/最晚数据时刻,
     /// 供 UI 推导真实 OS 覆盖范围(不写死 90 天);无数据时两者为 null。
     /// </summary>
@@ -353,13 +359,15 @@ public sealed partial class HistoryStore
     }
 
     /// <summary>
-    /// 构建参数化 IN 子句(如 disk_id IN (@d0, @d1)),避免字符串拼接注入风险。
+    /// 构建参数化 IN 子句(如 UPPER(RTRIM(TRIM(disk_id), '\/')) IN (@d0, @d1)),避免字符串拼接注入风险。
+    /// M-12:历史行可能存有未规范化的 "C:\" / "c:" 写法,SQL 侧按与 <see cref="NormalizeDiskId"/>
+    /// 同款的归一规则(去首尾空白 → 去尾部 \ 与 / → 转大写)后再比较,保证旧行也能命中求和。
     /// 参数名以 @d 前缀 + 序号命名,保证唯一。
     /// </summary>
     private static string BuildDiskIdInClause(SqliteCommand cmd, string column, IReadOnlyList<string> ids)
     {
         var sb = new System.Text.StringBuilder();
-        sb.Append(column).Append(" IN (");
+        sb.Append("UPPER(RTRIM(TRIM(").Append(column).Append("), '\\/')) IN (");
         for (int i = 0; i < ids.Count; i++)
         {
             if (i > 0) sb.Append(", ");

@@ -331,11 +331,18 @@ public partial class ProcessListViewModel
                 // 超过保留窗口:移除
                 UnsubscribeItem(existing);
                 Processes.RemoveAt(i);
-                _lastSeenTime.Remove(existing.ProcessName);
+                // H-14:仍在 _accumulators 中的应用由 GetAccumulatorSnapshot 淘汰时一并清理 _lastSeenTime;
+                // 若在此提前删除,GetAccumulatorSnapshot 会把"不在 _lastSeenTime"误判或永远无法完成 L-02 淘汰。
+                if (!_accumulators.ContainsKey(existing.ProcessName))
+                {
+                    _lastSeenTime.Remove(existing.ProcessName);
+                }
             }
         }
 
-        // 清理过期的 lastSeen 条目(应用已退出且超过保留窗口,且不在当前列表中),避免字典无限增长
+        // 清理过期的 lastSeen 条目(应用已退出且超过保留窗口,且不在当前列表中),避免字典无限增长。
+        // H-14:仍在 _accumulators 中的键交给 GetAccumulatorSnapshot 读取最后可见时间后再统一清理,
+        // 否则 5 秒周期的本清理会让 60 秒周期的退出应用淘汰(L-02)永久失效并导致内存泄漏与全 0 行写入。
         if (samples.Count > 0)
         {
             var staleKeys = _lastSeenTime
@@ -344,6 +351,10 @@ public partial class ProcessListViewModel
                 .ToList();
             foreach (var key in staleKeys)
             {
+                if (_accumulators.ContainsKey(key))
+                {
+                    continue;
+                }
                 _lastSeenTime.Remove(key);
             }
         }

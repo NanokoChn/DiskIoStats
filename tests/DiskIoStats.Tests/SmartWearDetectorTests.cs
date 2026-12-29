@@ -87,6 +87,54 @@ public sealed class SmartWearDetectorTests
         Assert.AreEqual((int)AnomalySeverity.Critical, changes[0].Alert.Severity, "96 >= 95 应为 Critical(2)");
     }
 
+    [TestMethod]
+    public void Detect_NvmeWear101To255_CreatesCriticalAndPreservesValue()
+    {
+        var detector = new SmartWearDetector();
+        var changes = detector.Detect(
+            new[]
+            {
+                Snap("SN-NVME-125", 125, T0),
+                Snap("SN-NVME-255", 255, T0)
+            },
+            Array.Empty<SuppressionRule>(),
+            wearThresholdPercent: 80,
+            wearCriticalPercent: 95);
+
+        Assert.AreEqual(2, changes.Count, "NVMe Percentage Used 101..255 合法,应正常触发告警");
+        var at125 = changes.Single(c => c.Alert.PhysicalSerial == "SN-NVME-125");
+        var at255 = changes.Single(c => c.Alert.PhysicalSerial == "SN-NVME-255");
+        Assert.AreEqual(SmartAlertAction.Created, at125.Action);
+        Assert.AreEqual((int)AnomalySeverity.Critical, at125.Alert.Severity, "125 >= 95 应判 Critical");
+        Assert.AreEqual(125, at125.Alert.WearPercent, "应保留真实磨损值 125");
+        Assert.AreEqual(SmartAlertAction.Created, at255.Action);
+        Assert.AreEqual((int)AnomalySeverity.Critical, at255.Alert.Severity, "255 >= 95 应判 Critical");
+        Assert.AreEqual(255, at255.Alert.WearPercent, "应保留真实磨损值 255");
+    }
+
+    [TestMethod]
+    public void Detect_WarningThenWear125_UpgradesToCriticalAndPreservesValue()
+    {
+        var detector = new SmartWearDetector();
+        var created = detector.Detect(
+            new[] { Snap("SN-NVME-UPGRADE", 82, T0) },
+            Array.Empty<SuppressionRule>(),
+            80, 95);
+        Assert.AreEqual(1, created.Count);
+        detector.Commit(created);
+
+        var upgraded = detector.Detect(
+            new[] { Snap("SN-NVME-UPGRADE", 125, T0.AddHours(1)) },
+            Array.Empty<SuppressionRule>(),
+            80, 95);
+
+        Assert.AreEqual(1, upgraded.Count, "82 → 125 应触发 Warning → Critical 升级");
+        Assert.AreEqual(SmartAlertAction.Upgraded, upgraded[0].Action);
+        Assert.AreEqual(created[0].Alert.Id, upgraded[0].Alert.Id, "升级必须复用原 id");
+        Assert.AreEqual((int)AnomalySeverity.Critical, upgraded[0].Alert.Severity);
+        Assert.AreEqual(125, upgraded[0].Alert.WearPercent, "升级后应保留真实磨损值 125");
+    }
+
     // ===== 升级 =====
 
     [TestMethod]
@@ -188,7 +236,7 @@ public sealed class SmartWearDetectorTests
             Snap("   ", 90, T0.AddMinutes(1)),   // 空白序列号
             Snap("SN-HDD", null, T0.AddMinutes(2)), // HDD 无磨损属性
             Snap("SN-ERR", 90, T0.AddMinutes(3), error: "SMART read failed"), // 读取失败
-            Snap("SN-901", 101, T0.AddMinutes(4)), // 超出 0-100
+            Snap("SN-901", 256, T0.AddMinutes(4)), // 超出 0-255(NVMe Percentage Used 上限 255)
             Snap("SN-NEG", -1, T0.AddMinutes(5))   // 负值
         };
 
@@ -238,6 +286,79 @@ public sealed class SmartWearDetectorTests
         Assert.AreEqual(1, again.Count, "撤销抑制后重新越阈应新建告警");
         Assert.AreEqual(SmartAlertAction.Created, again[0].Action);
         Assert.AreNotEqual(oldId, again[0].Alert.Id, "忽略后的新告警必须使用新 id");
+    }
+
+    /// <summary>
+    /// M-2 回归:序列号与抑制规则目标值带首尾空白时,Trim 后按 OrdinalIgnoreCase 匹配仍应命中抑制。
+    /// </summary>
+    [TestMethod]
+    public void Detect_SuppressionRuleWithWhitespaceSerial_TrimsBothSides()
+    {
+        var detector = new SmartWearDetector();
+        var changes = detector.Detect(
+            new[] { Snap("  SN-WS  ", 96, T0) },
+            new[] { DiskRule(" SN-WS ") },
+            80, 95);
+
+        Assert.AreEqual(0, changes.Count, "序列号与规则目标值应 Trim 后匹配,命中抑制不新建告警");
+    }
+
+    /// <summary>
+    /// M-2 回归:已过期的 SuppressionRule 不得继续抑制新 SMART 告警(按快照 CapturedAt 判定)。
+    /// </summary>
+    [TestMethod]
+    public void Detect_ExpiredSuppressionRule_DoesNotSuppress()
+    {
+        var detector = new SmartWearDetector();
+        var rule = DiskRule("SN-EXP");
+        rule.ExpiresAt = T0.AddMinutes(-1);
+
+        var changes = detector.Detect(
+            new[] { Snap("SN-EXP", 96, T0) },
+            new[] { rule },
+            80, 95);
+
+        Assert.AreEqual(1, changes.Count, "已过期抑制规则不得继续抑制 SMART 告警");
+        Assert.AreEqual(SmartAlertAction.Created, changes[0].Action);
+    }
+
+    /// <summary>
+    /// M-2 回归:带 AnomalyType 的事件抑制规则不适用于 SMART 磨损告警(仅 Type 为 null 的 Disk 规则生效)。
+    /// </summary>
+    [TestMethod]
+    public void Detect_SuppressionRuleWithEventType_DoesNotSuppressSmartAlert()
+    {
+        var detector = new SmartWearDetector();
+        var rule = DiskRule("SN-TYPE");
+        rule.Type = AnomalyType.Burst;
+
+        var changes = detector.Detect(
+            new[] { Snap("SN-TYPE", 96, T0) },
+            new[] { rule },
+            80, 95);
+
+        Assert.AreEqual(1, changes.Count, "带 AnomalyType 的事件抑制规则不得抑制 SMART 磨损告警");
+        Assert.AreEqual(SmartAlertAction.Created, changes[0].Action);
+    }
+
+    /// <summary>
+    /// Low 回归:带 Direction 的抑制规则属于方向性事件规则,不得抑制 SMART 磨损告警
+    /// (仅 Type 与 Direction 均为 null 的 Disk 级规则生效)。
+    /// </summary>
+    [TestMethod]
+    public void Detect_SuppressionRuleWithDirection_DoesNotSuppressSmartAlert()
+    {
+        var detector = new SmartWearDetector();
+        var rule = DiskRule("SN-DIR");
+        rule.Direction = AnomalyDirection.Write;
+
+        var changes = detector.Detect(
+            new[] { Snap("SN-DIR", 96, T0) },
+            new[] { rule },
+            80, 95);
+
+        Assert.AreEqual(1, changes.Count, "带 Direction 的抑制规则不得抑制 SMART 磨损告警");
+        Assert.AreEqual(SmartAlertAction.Created, changes[0].Action);
     }
 
     // ===== 阈值即时生效 =====

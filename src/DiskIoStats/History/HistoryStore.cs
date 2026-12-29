@@ -140,6 +140,102 @@ public sealed partial class HistoryStore : IDisposable
         LastWriteWarning = null;
     }
 
+    /// <summary>
+    /// H-10:写/维护事务统一守卫。调用方必须已持有 <see cref="_gate"/>。
+    /// 1) 锁内先复检 <see cref="IsDbUnavailable"/>,避免 Dispose 并发关闭连接后
+    ///    _connection.BeginTransaction() 抛出未捕获的 InvalidOperationException;
+    /// 2) 事务对象在 try 内创建、finally 中确定性 Dispose,无论 BeginTransaction /
+    ///    ExecuteNonQuery / Commit 哪一步抛错都不会泄漏 SqliteTransaction;
+    /// 3) 失败时经 <see cref="SafeRollback"/> 回滚(SQLite 在 SQLITE_FULL/SQLITE_IOERR
+    ///    等错误下可能已自动回滚,不得让二次回滚异常逃逸),再由 onFailure 记录日志,
+    ///    调用方据返回值保持原有返回值/提示语义。
+    /// </summary>
+    private bool TryExecuteInTransaction(Action<SqliteTransaction> body, Action<Exception>? onFailure)
+    {
+        if (IsDbUnavailable())
+        {
+            // 与原先 BeginTransaction 抛异常后进入 catch 的日志/警告语义保持一致。
+            onFailure?.Invoke(new InvalidOperationException("HistoryStore 数据库不可用"));
+            return false;
+        }
+
+        SqliteTransaction? tx = null;
+        try
+        {
+            tx = _connection.BeginTransaction();
+            body(tx);
+            tx.Commit();
+            return true;
+        }
+        catch (Exception ex)
+        {
+            SafeRollback(tx);
+            onFailure?.Invoke(ex);
+            return false;
+        }
+        finally
+        {
+            tx?.Dispose();
+        }
+    }
+
+    /// <summary>
+    /// H-10:安全回滚。SQLite 在 SQLITE_FULL/SQLITE_IOERR 等错误下可能已自动回滚事务,
+    /// 此时 tx.Rollback() 会抛二次异常逃出 catch 并跳过日志/警告;此处吞掉回滚异常,
+    /// 保证原始写入失败的处理路径完整执行。
+    /// </summary>
+    private static void SafeRollback(SqliteTransaction? tx)
+    {
+        try
+        {
+            tx?.Rollback();
+        }
+        catch
+        {
+            // 事务可能已由 SQLite 自动回滚,忽略二次异常
+        }
+    }
+
+    /// <summary>在指定事务内读取单个标量字符串;NULL 或 DBNull 返回 null。</summary>
+    private string? ReadScalarString(SqliteTransaction tx, string sql)
+    {
+        using var cmd = _connection.CreateCommand();
+        cmd.Transaction = tx;
+        cmd.CommandText = sql;
+        var value = cmd.ExecuteScalar();
+        return value is null || value == DBNull.Value
+            ? null
+            : Convert.ToString(value, System.Globalization.CultureInfo.InvariantCulture);
+    }
+
+    /// <summary>在指定事务内按单个命名参数读取标量字符串;NULL 或 DBNull 返回 null。</summary>
+    private string? ReadScalarString(SqliteTransaction tx, string sql, string parameterName, object? parameterValue)
+    {
+        using var cmd = _connection.CreateCommand();
+        cmd.Transaction = tx;
+        cmd.CommandText = sql;
+        cmd.Parameters.AddWithValue(parameterName, parameterValue ?? DBNull.Value);
+        var value = cmd.ExecuteScalar();
+        return value is null || value == DBNull.Value
+            ? null
+            : Convert.ToString(value, System.Globalization.CultureInfo.InvariantCulture);
+    }
+
+    /// <summary>取多个 ISO8601 字符串(可空)中的非空最大值;全部为空返回 null。</summary>
+    private static string? MaxIsoString(params string?[] values)
+    {
+        string? max = null;
+        foreach (var value in values)
+        {
+            if (string.IsNullOrEmpty(value)) continue;
+            if (max is null || string.CompareOrdinal(value, max) > 0)
+            {
+                max = value;
+            }
+        }
+        return max;
+    }
+
     // ============== Schema ==============
 
     private void EnsureSchema()
@@ -586,63 +682,120 @@ public sealed partial class HistoryStore : IDisposable
         }
         catch (Exception ex)
         {
-            System.Diagnostics.Debug.WriteLine($"[HistoryStore] 恢复 disk_minute_stats_old 残留失败: {ex.Message}");
+            // 恢复失败仍吞异常不阻断启动,但记录错误便于排查 _old 残留数据未恢复。
+            _logError(ex, "HistoryStore.RecoverOldDiskMinuteTableIfNeeded");
         }
     }
 
     // ============== sessions ==============
 
     /// <summary>
-    /// 开启一次新的运行会话:补全最近一个未结束(ended_at IS NULL)的会话 ended_at=now,
+    /// 开启一次新的运行会话:补全所有未结束(ended_at IS NULL)的会话 ended_at,
     /// 再插入新会话 started_at=now。返回新会话的 id。
+    /// 最新一条遗留开放会话沿用三张分钟表的最大分钟时间;更早的遗留开放会话只按
+    /// 自身 session_id 的分钟记录(并受下一条会话 started_at 上界截断)补全,
+    /// 避免旧崩溃会话被全局最新分钟拉长成幽灵长区间。
     /// 在 App 启动时调用一次。
     /// </summary>
     public long BeginSession()
     {
+        BeforeHistoryStoreLockForTesting?.Invoke();
         lock (_gate)
         {
-            if (_dbFailed) return -1;
-            using var tx = _connection.BeginTransaction();
-            try
+            if (IsDbUnavailable())
             {
-                // 补全上次未正常关闭的会话(ended_at 仍为 NULL)
-                // Fix-5:ended_at 取 app_minute_stats 和 disk_minute_stats 中最新 minute_start 的较大值。
-                // 原实现只读 app_minute_stats:当进程采集关闭但磁盘统计正常时,
-                // 会话退化成零时长,导致上次运行回顾查不到真实按盘数据。
-                // 注:两表均无 session_id 列(此处指 app_minute_stats),取全局最新 minute_start 反映上次运行的最后采样时刻;
-                // 若均无数据记录,回退到 started_at(极短会话)。
-                // Fix-D:用 MAX(COALESCE(subquery, started_at), started_at) 确保 ended_at >= started_at 且非 NULL。
-                // 根因:全局 MAX(minute_start) 可能取自更早会话的记录(当前短会话无落盘时),
-                // 导致 ended_at < started_at(负时长)。MAX 标量函数取两者较大值。
-                // 第四轮复审 P1-1:SQLite 标量 MAX(a,b) 在任一参数为 NULL 时返回 NULL(与聚合 MAX 不同,
-                // 聚合 MAX 忽略 NULL)。崩溃会话完全没有统计行时 subquery 为 NULL,旧实现 MAX(NULL, started_at)
-                // 返回 NULL,ended_at 保持 NULL,会话无法被恢复。改用 COALESCE 兜底:subquery 为 NULL 时
-                // 取 started_at,再与 started_at 取 MAX,确保非 NULL 且 >= started_at。
-                using (var closeCmd = _connection.CreateCommand())
+                _logError(new InvalidOperationException("HistoryStore 数据库不可用"), "HistoryStore.BeginSession");
+                return -1;
+            }
+            long newId = -1;
+            var ok = TryExecuteInTransaction(tx =>
+            {
+                // R-H1:先查出全部未闭合会话(id 升序)。仅对最新一条沿用全局最大分钟时间,
+                // 更早的遗留开放会话逐个按自身统计闭合并受下一条会话 started_at 上界截断,
+                // 防止 1 个月前崩溃的旧会话被全局 maxMinute 拉长到今天并与后续会话重叠。
+                var openSessions = new List<(long Id, string StartedAt)>();
+                using (var openCmd = _connection.CreateCommand())
                 {
-                    closeCmd.Transaction = tx;
-                    closeCmd.CommandText = """
-                        UPDATE sessions SET ended_at = MAX(
-                            COALESCE(
-                                (SELECT MAX(minute_start) FROM (
-                                    SELECT minute_start FROM app_minute_stats
-                                    UNION ALL
-                                    SELECT minute_start FROM disk_minute_stats
-                                    UNION ALL
-                                    SELECT strftime('%Y-%m-%dT%H:%M:%S', minute_start_utc, 'unixepoch', 'localtime')
-                                    FROM physical_disk_minute_stats
-                                )),
-                                started_at
-                            ),
-                            started_at
-                        )
-                        WHERE id = (SELECT id FROM sessions WHERE ended_at IS NULL ORDER BY id DESC LIMIT 1);
-                        """;
-                    closeCmd.ExecuteNonQuery();
+                    openCmd.Transaction = tx;
+                    openCmd.CommandText = "SELECT id, started_at FROM sessions WHERE ended_at IS NULL ORDER BY id ASC;";
+                    using var openReader = openCmd.ExecuteReader();
+                    while (openReader.Read())
+                    {
+                        openSessions.Add((openReader.GetInt64(0), openReader.GetString(1)));
+                    }
+                }
+
+                if (openSessions.Count > 0)
+                {
+                    var latestOpen = openSessions[^1];
+                    // 补全最近一个未正常关闭的会话(ended_at 仍为 NULL)。
+                    // Fix-5:ended_at 取 app_minute_stats / disk_minute_stats /
+                    // physical_disk_minute_stats 中最新分钟时间的较大值,避免进程采集关闭但
+                    // 磁盘统计正常时会话退化成零时长;均无数据时回退到 started_at(极短会话)。
+                    // H-12:三张表的最大时间拆为 3 个可分别命中索引的独立聚合查询
+                    // (idx_app_minute_time / idx_disk_minute_time / idx_physical_disk_minute_time),
+                    // 避免原先 UNION ALL 复合子查询与 strftime 包裹索引列导致每次启动全表扫描 90 天大表。
+                    // SQLite 标量 MAX(a,b) 任一参数为 NULL 会返回 NULL,故在 C# 中先取非空最大值,
+                    // SQL 中再用 MAX(COALESCE(@maxMinute, started_at), started_at) 保证
+                    // ended_at 非 NULL 且 >= started_at。
+                    var appMax = ReadScalarString(tx, "SELECT MAX(minute_start) FROM app_minute_stats;");
+                    var diskMax = ReadScalarString(tx, "SELECT MAX(minute_start) FROM disk_minute_stats;");
+                    var physicalMax = ReadScalarString(tx, """
+                        SELECT strftime('%Y-%m-%dT%H:%M:%S', MAX(minute_start_utc), 'unixepoch', 'localtime')
+                        FROM physical_disk_minute_stats;
+                        """);
+                    var maxMinute = MaxIsoString(appMax, diskMax, physicalMax);
+
+                    using (var closeCmd = _connection.CreateCommand())
+                    {
+                        closeCmd.Transaction = tx;
+                        closeCmd.CommandText = """
+                            UPDATE sessions SET ended_at = MAX(COALESCE(@maxMinute, started_at), started_at)
+                            WHERE id = @id;
+                            """;
+                        closeCmd.Parameters.AddWithValue("@maxMinute", (object?)maxMinute ?? DBNull.Value);
+                        closeCmd.Parameters.AddWithValue("@id", latestOpen.Id);
+                        closeCmd.ExecuteNonQuery();
+                    }
+
+                    // R-H1:更早的遗留开放会话按自身 session_id 的分钟记录闭合(均走主键前缀),
+                    // 并受下一条会话 started_at 作上界截断;无自身统计时回退为自身 started_at。
+                    for (var i = 0; i < openSessions.Count - 1; i++)
+                    {
+                        var (sessionId, startedAt) = openSessions[i];
+                        var ownDiskMax = ReadScalarString(tx,
+                            "SELECT MAX(minute_start) FROM disk_minute_stats WHERE session_id = @sid;",
+                            "@sid", sessionId);
+                        var ownPhysicalMax = ReadScalarString(tx, """
+                            SELECT strftime('%Y-%m-%dT%H:%M:%S', MAX(minute_start_utc), 'unixepoch', 'localtime')
+                            FROM physical_disk_minute_stats WHERE session_id = @sid;
+                            """, "@sid", sessionId);
+                        var ownMax = MaxIsoString(ownDiskMax, ownPhysicalMax);
+                        var nextStartedAt = ReadScalarString(tx,
+                            "SELECT MIN(started_at) FROM sessions WHERE id > @id;",
+                            "@id", sessionId);
+
+                        var endedAt = ownMax ?? startedAt;
+                        if (!string.IsNullOrEmpty(nextStartedAt)
+                            && string.CompareOrdinal(endedAt, nextStartedAt) > 0)
+                        {
+                            endedAt = nextStartedAt;
+                        }
+                        if (string.CompareOrdinal(endedAt, startedAt) < 0)
+                        {
+                            endedAt = startedAt;
+                        }
+
+                        using var oldCloseCmd = _connection.CreateCommand();
+                        oldCloseCmd.Transaction = tx;
+                        oldCloseCmd.CommandText = "UPDATE sessions SET ended_at = @endedAt WHERE id = @id;";
+                        oldCloseCmd.Parameters.AddWithValue("@endedAt", endedAt);
+                        oldCloseCmd.Parameters.AddWithValue("@id", sessionId);
+                        oldCloseCmd.ExecuteNonQuery();
+                    }
                 }
 
                 // 插入新会话
-                long newId;
                 using (var insertCmd = _connection.CreateCommand())
                 {
                     insertCmd.Transaction = tx;
@@ -653,16 +806,8 @@ public sealed partial class HistoryStore : IDisposable
                     insertCmd.Parameters.AddWithValue("@now", FormatDateTime(DateTime.Now));
                     newId = (long)insertCmd.ExecuteScalar()!;
                 }
-
-                tx.Commit();
-                return newId;
-            }
-            catch (Exception ex)
-            {
-                tx.Rollback();
-                _logError(ex, "HistoryStore.BeginSession");
-                return -1;
-            }
+            }, ex => _logError(ex, "HistoryStore.BeginSession"));
+            return ok ? newId : -1;
         }
     }
 
@@ -673,9 +818,10 @@ public sealed partial class HistoryStore : IDisposable
     /// </summary>
     public void EndSession()
     {
-        if (_dbFailed) return;
+        BeforeHistoryStoreLockForTesting?.Invoke();
         lock (_gate)
         {
+            if (IsDbUnavailable()) return;
             try
             {
                 using var cmd = _connection.CreateCommand();
@@ -747,16 +893,11 @@ public sealed partial class HistoryStore : IDisposable
 
     private int UpsertAnomalyEventInternal(Action<SqliteCommand> prepareCommand)
     {
-        try
-        {
-            using var cmd = _connection.CreateCommand();
-            prepareCommand(cmd);
-            return cmd.ExecuteNonQuery();
-        }
-        catch
-        {
-            return 0;
-        }
+        // H-11:不再静默吞掉单条 SQL 失败;异常交由外层事务块 SafeRollback 并记录日志,
+        // 避免批量事务在部分失败后仍正常 Commit 造成半截提交。
+        using var cmd = _connection.CreateCommand();
+        prepareCommand(cmd);
+        return cmd.ExecuteNonQuery();
     }
 
     private void CreateEventInsertCommand(SqliteCommand cmd, AnomalyEvent ev, SqliteTransaction tx)

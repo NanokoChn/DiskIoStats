@@ -40,7 +40,7 @@ public sealed class DailySummaryRow
         TotalWriteText = FormatHelper.FormatBytes(s.TotalWrite);
         AnomalyCountText = s.AnomalyCount > 0
             ? L.Plural("History.Report.AnomalyCount.Singular", "History.Report.AnomalyCount.Plural", s.AnomalyCount, s.AnomalyCount)
-            : "-";
+            : "—";
         PeakHourText = s.PeakHour.HasValue ? $"{s.PeakHour.Value:00}:00" : "-";
         PeakReadSpeedText = FormatHelper.FormatBytesPerSecond(s.PeakReadBps);
         PeakWriteSpeedText = FormatHelper.FormatBytesPerSecond(s.PeakWriteBps);

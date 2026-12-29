@@ -412,7 +412,7 @@ public partial class HistoryViewModel
         _ = Task.Run(() =>
         {
             var (success, error) = HistoryCsvWriter.Write(path, BuildPhysicalTrendCsv(points));
-            _dispatch(() => PhysicalTrendExportStatusText = success
+            SafeDispatch(() => PhysicalTrendExportStatusText = success
                 ? L.Format("History.Export.ExportedTo", Path.GetFileName(path))
                 : error ?? L.Get("History.Export.Failed"));
         });
@@ -441,7 +441,7 @@ public partial class HistoryViewModel
         _ = Task.Run(() =>
         {
             var (success, error) = HistoryCsvWriter.Write(path, BuildPhysicalReportCsv(data, mode));
-            _dispatch(() => PhysicalReportExportStatusText = success
+            SafeDispatch(() => PhysicalReportExportStatusText = success
                 ? L.Format("History.Export.ExportedTo", Path.GetFileName(path))
                 : error ?? L.Get("History.Export.Failed"));
         });
@@ -453,11 +453,16 @@ public partial class HistoryViewModel
             _lastTrendFrom.ToString("yyyyMMdd_HHmm", CultureInfo.InvariantCulture),
             _lastTrendTo.ToString("yyyyMMdd_HHmm", CultureInfo.InvariantCulture));
 
-    internal string BuildPhysicalReportExportFileName() =>
-        L.Format(
+    internal string BuildPhysicalReportExportFileName()
+    {
+        // 优先使用上次成功查询的范围快照;尚未查询成功时回退当前表单属性。
+        var from = _lastReportFrom != default ? _lastReportFrom : ReportFrom;
+        var to = _lastReportTo != default ? _lastReportTo : ReportTo;
+        return L.Format(
             "History.Export.PhysicalReport.FileName",
-            _lastReportFrom.ToString("yyyyMMdd", CultureInfo.InvariantCulture),
-            _lastReportTo.ToString("yyyyMMdd", CultureInfo.InvariantCulture));
+            from.ToString("yyyyMMdd", CultureInfo.InvariantCulture),
+            to.ToString("yyyyMMdd", CultureInfo.InvariantCulture));
+    }
 
     /// <summary>
     /// 物理趋势 CSV:每行一个已查询分钟,时间带本地偏移;空区间只写表头,不补 0。

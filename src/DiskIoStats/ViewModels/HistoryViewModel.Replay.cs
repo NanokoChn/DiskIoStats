@@ -1,4 +1,4 @@
-﻿using System.Collections.ObjectModel;
+using System.Collections.ObjectModel;
 using System.Globalization;
 using System.IO;
 using System.Windows;
@@ -138,22 +138,17 @@ public partial class HistoryViewModel
             return;
         }
 
-        var next = ReplayMinuteOfDay + n;
-        if (next < 0)
-        {
-            ReplayDate = ReplayDate.Date.AddDays(-1);
-            ReplayMinuteOfDay = 1439;
-            return;
-        }
-
-        if (next > 1439)
-        {
-            ReplayDate = ReplayDate.Date.AddDays(1);
-            ReplayMinuteOfDay = 0;
-            return;
-        }
-
-        ReplayMinuteOfDay = next;
+        // 边界保护:ReplayMinuteStart ± n 可能越出 DateTime 可表示范围(如 MinValue 负步进、
+        // DateTime.MaxValue.Date 23:59 正步进),直接 AddMinutes 会抛 ArgumentOutOfRangeException;
+        // 先按合法分钟区间 [DateTime.MinValue, 9999-12-31 23:59] 钳制实际步进量。
+        var origin = ReplayMinuteStart;
+        var maxTarget = new DateTime(9999, 12, 31, 23, 59, 0);
+        var maxForwardMinutes = (long)(maxTarget - origin).TotalMinutes;
+        var maxBackwardMinutes = (long)(origin - DateTime.MinValue).TotalMinutes;
+        var clamped = Math.Clamp((long)n, -maxBackwardMinutes, maxForwardMinutes);
+        var target = origin.AddMinutes(clamped);
+        ReplayDate = target.Date;
+        ReplayMinuteOfDay = target.Hour * 60 + target.Minute;
     }
 
     [RelayCommand]
@@ -252,7 +247,7 @@ public partial class HistoryViewModel
                                 ? $"{ev.StartedAt:HH:mm}–{ended:HH:mm}"
                                 : L.Format("History.Replay.AnchorOngoing", ev.StartedAt.ToString("HH:mm", CultureInfo.InvariantCulture)),
                             Summary = ev.RuleSummary,
-                            StatusText = ev.Status.ToString(),
+                            StatusText = MapReplayStatusText(ev.Status),
                             IsDimmed = dimmed
                         });
                     }
@@ -294,6 +289,19 @@ public partial class HistoryViewModel
             }
         });
     }
+
+    /// <summary>
+    /// 异常状态展示文案映射:复用现有 Anomaly.Status.* 本地化键(与 AnomalyEventItemViewModel 同款口径)。
+    /// </summary>
+    internal static string MapReplayStatusText(AnomalyStatus status) => status switch
+    {
+        AnomalyStatus.Active => L.Get("Anomaly.Status.Active"),
+        AnomalyStatus.Recovered => L.Get("Anomaly.Status.Recovered"),
+        AnomalyStatus.Acknowledged => L.Get("Anomaly.Status.Acknowledged"),
+        AnomalyStatus.Ignored => L.Get("Anomaly.Status.Ignored"),
+        AnomalyStatus.Trusted => L.Get("Anomaly.Status.Trusted"),
+        _ => status.ToString()
+    };
 
     private static List<ReplayDiskRow> BuildPhysicalReplayRows(
         IReadOnlyList<PhysicalDiskMinuteStat> rows)
@@ -378,12 +386,12 @@ public partial class HistoryViewModel
                 var events = _store.QueryAnomalyEvents(from, to);
                 using var stream = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.Read);
                 JsonHistoryExporter.Write(stream, from, to, daily, events);
-                _dispatch(() => ReplayExportStatusText = L.Format("History.Export.ExportedTo", Path.GetFileName(path)));
+                SafeDispatch(() => ReplayExportStatusText = L.Format("History.Export.ExportedTo", Path.GetFileName(path)));
             }
             catch (Exception ex)
             {
                 ErrorLogger.Log(ex, "HistoryViewModel.ExportHistoryJson");
-                _dispatch(() => ReplayExportStatusText = L.Get("History.Export.Failed"));
+                SafeDispatch(() => ReplayExportStatusText = L.Get("History.Export.Failed"));
             }
         });
     }

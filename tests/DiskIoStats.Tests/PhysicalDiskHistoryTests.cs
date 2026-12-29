@@ -135,6 +135,36 @@ public sealed class PhysicalDiskHistoryTests
     }
 
     [TestMethod]
+    public void QueryPhysicalDiskHistory_DedupesSameMinuteAcrossSessions_AndPrefersHigherSessionLabel()
+    {
+        var directory = Directory.CreateTempSubdirectory("DiskIoStats-physical-test-");
+        try
+        {
+            using var store = new HistoryStore(directory.FullName);
+            // M-14:同分钟跨会话重启会落两行(主键含 session_id),观测分钟数必须按不同分钟去重为 1;
+            // 同一分钟多会话时标签固定取 session_id 较大的那条,结果不随查询计划漂移。
+            Assert.IsTrue(store.TryUpsertPhysicalDiskMinutes(new[]
+            {
+                new PhysicalDiskMinuteStat(1, "uid:3:abc", "旧标签", Start, 10, 10, 1, 1, 1),
+                new PhysicalDiskMinuteStat(2, "uid:3:abc", "新标签", Start, 20, 20, 2, 2, 1)
+            }));
+
+            var range = store.QueryPhysicalDiskHistory(new PhysicalDiskHistoryFilter(
+                FromUtc: Start, ToUtcExclusive: Start.AddMinutes(1)));
+
+            var disk = range.Disks.Single();
+            Assert.AreEqual(1, disk.ObservedMinutes, "同分钟跨会话只计 1 分钟,与日报口径一致");
+            Assert.AreEqual("新标签", disk.Label, "同分钟多会话时标签取 session_id 较大的那条");
+            Assert.AreEqual(30L, disk.ReadBytes);
+            Assert.AreEqual(30L, disk.WriteBytes);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [TestMethod]
     public void QueryPhysicalDiskHistory_UsesLatestLabelButGroupsByStableKey()
     {
         var directory = Directory.CreateTempSubdirectory("DiskIoStats-physical-test-");

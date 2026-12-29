@@ -1,4 +1,5 @@
 using DiskIoStats.Collector;
+using DiskIoStats.Config;
 using DiskIoStats.History;
 using DiskIoStats.Localization;
 using DiskIoStats.Models;
@@ -164,6 +165,76 @@ public sealed class PhysicalDiskOverviewTests
             Assert.AreEqual(1, vm.PhysicalDisks.Count, "清单未知时不得移除设备");
             Assert.IsFalse(vm.PhysicalDiskTopologyKnown);
             Assert.AreEqual("清单暂不可用", vm.PhysicalDiskStatusText);
+        }
+        finally
+        {
+            try { directory.Delete(recursive: true); } catch { }
+        }
+    }
+
+    /// <summary>
+    /// M-Low 回归:清单已知时移除已拔出物理盘,物理聚合器不得残留该设备累积器/采样基线。
+    /// </summary>
+    [TestMethod]
+    public void ApplyBatch_TopologyKnownRemovalPurgesPhysicalAggregator()
+    {
+        var directory = Directory.CreateTempSubdirectory("DiskIoStats-physical-overview-");
+        try
+        {
+            using var vm = new MainViewModel(historyBaseDirectory: directory.FullName);
+            vm.AttachPhysicalDiskCollector(new NoopPhysicalCollector());
+            var now = DateTime.Today.AddHours(10);
+
+            vm.ApplyPhysicalBatch(new PhysicalDiskBatch(new[]
+            {
+                Reading(now, "uid:3:ssd", "SSD", 0, 100, 20, 50, 10),
+                Reading(now, "uid:3:hdd", "HDD", 1, 200, 30, 60, 15)
+            }, TopologyKnown: true, StatusText: null));
+            Assert.IsTrue(vm.PhysicalAggregatorForTesting!.GetAccumulators().ContainsKey("uid:3:hdd"),
+                "前置条件:已接入的物理盘应有累积器");
+
+            vm.ApplyPhysicalBatch(new PhysicalDiskBatch(new[]
+            {
+                Reading(now.AddSeconds(5), "uid:3:ssd", "SSD", 0, 150, 25, 50, 10)
+            }, TopologyKnown: true, StatusText: null));
+
+            Assert.AreEqual(1, vm.PhysicalDisks.Count, "已拔出的物理盘卡应移除");
+            var accumulators = vm.PhysicalAggregatorForTesting!.GetAccumulators();
+            Assert.IsFalse(accumulators.ContainsKey("uid:3:hdd"),
+                "已拔出物理盘在聚合器中的残留累积器应清除");
+            Assert.IsTrue(accumulators.ContainsKey("uid:3:ssd"), "仍在位物理盘累积器应保留");
+        }
+        finally
+        {
+            try { directory.Delete(recursive: true); } catch { }
+        }
+    }
+
+    /// <summary>
+    /// M-24 回归:物理盘正常但逻辑卷尚未收到有效样本时,状态灯不得停留在未就绪灰态。
+    /// </summary>
+    [TestMethod]
+    public void PhysicalDiskReadyWithoutLogicalVolumeSample_StatusLightStateIsNotUnready()
+    {
+        var directory = Directory.CreateTempSubdirectory("DiskIoStats-physical-overview-");
+        try
+        {
+            using var vm = new MainViewModel(historyBaseDirectory: directory.FullName);
+            vm.AttachPhysicalDiskCollector(new NoopPhysicalCollector());
+            vm.ApplySettings(new AppSettings { CsvExportEnabled = false });
+            Assert.AreEqual(MonitoringStatusLightState.Unready, vm.StatusLightState, "前置条件:未收到任何样本前为未就绪");
+
+            vm.ApplyPhysicalBatch(new PhysicalDiskBatch(new[]
+            {
+                Reading(DateTime.Today.AddHours(10), "uid:3:ssd", "SSD", 0, 100, 20, 50, 10)
+            }, TopologyKnown: true, StatusText: null));
+
+            Assert.AreEqual(1, vm.PhysicalDisks.Count);
+            Assert.IsFalse(vm.HasReceivedValidDiskSample, "逻辑卷路径尚无有效样本");
+            Assert.AreEqual(MonitoringStatusLightState.Normal, vm.StatusLightState,
+                "物理盘已就绪时状态灯不应停在未就绪灰态");
+            Assert.AreNotEqual(L.Get("Status.Global.Detecting"), vm.GlobalStatusSummaryText,
+                "物理盘已就绪时摘要不应仍显示正在检测");
         }
         finally
         {

@@ -80,6 +80,14 @@ public partial class MainViewModel : ObservableObject, IDisposable
     /// </summary>
     private readonly SemaphoreSlim _anomalyPersistGate = new(1, 1);
     /// <summary>
+    /// P2R-H4:异常历史持久化专用取消令牌与任务跟踪集合,独立于 _cts。
+    /// Dispose 时 _cts.Cancel() 取消采集任务,但已排队的用户操作写盘(确认/忽略/延后/信任)
+    /// 不得被取消;Dispose 会在 _historyStore.Dispose() 之前有界 drain 这些任务。
+    /// </summary>
+    private readonly CancellationTokenSource _anomalyPersistCts = new();
+    private readonly object _anomalyPersistTasksGate = new();
+    private readonly HashSet<Task> _anomalyPersistTasks = new();
+    /// <summary>
     /// SQLite 历史存储。迁移自 anomaly-events.json,现作为异常事件 + app_minute_stats + daily_summary 的统一持久层。
     /// 事件运行期仅写 SQLite；旧 JSON 仅保留启动迁移读取，抑制规则继续使用独立 JSON。
     /// 通过构造函数注入 baseDirectory,便于单元测试用临时目录隔离(避免 testhost 进程无法访问真实 %AppData%\DiskIoStats\history.db)。
@@ -184,12 +192,39 @@ public partial class MainViewModel : ObservableObject, IDisposable
     /// <summary>测试辅助:暴露当前会话 ID,供测试查询 disk_minute_stats。</summary>
     internal long CurrentSessionIdForTesting => _currentSessionId;
 
+    /// <summary>测试辅助:等待当前已排队的磁盘分钟持久化任务(含失败回滚)全部完成。</summary>
+    internal Task WaitForPendingWritesForTesting()
+    {
+        Task[] tasks;
+        lock (_diskPersistGate)
+        {
+            tasks = _diskMinutePersistTasks.ToArray();
+        }
+        return tasks.Length == 0 ? Task.CompletedTask : Task.WhenAll(tasks);
+    }
+
+    /// <summary>
+    /// R-M10:磁盘分钟写失败回滚时,把失败批次的峰值/样本数合并回 UI 线程聚合器的调度入口。
+    /// WPF 运行时投递到应用 Dispatcher(已在 UI 线程则直接执行);
+    /// 无 Application/Dispatcher 的单元测试环境回退内联执行,保证回滚合并仍生效。
+    /// </summary>
+    private readonly Action<Action> _dispatch;
+
     /// <summary>
     /// 按盘分钟落盘基线:记录每磁盘上次落盘时的 SinceStart 累计字节。
     /// 与 _lastMinuteAccumulators 对称,供 disk_minute_stats 计算 per-minute 增量。
     /// 重置后清空,首分钟 delta = 当前累计。
     /// </summary>
     private readonly Dictionary<string, (long read, long write)> _lastDiskMinuteAccumulators = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// H-13:按盘分钟基线与世代计数的并发保护门。
+    /// UI 线程(RecordDiskMinuteSnapshot/Reset/FlushDiskMinuteStatsSync)与后台
+    /// RunDiskMinutePersist 写入失败回滚路径都会访问 _lastDiskMinuteAccumulators 和世代计数,
+    /// 统一在锁内读写,避免非线程安全字典的并发撕裂/枚举异常与非原子回滚。
+    /// 仅保护内存状态,不跨任何 IO 调用持有。
+    /// </summary>
+    private readonly object _diskMinuteBaselineGate = new();
 
     /// <summary>
     /// Fix-6:按盘分钟内速度聚合器。在每次磁盘采样时更新(峰值取 MAX、均值累加),
@@ -218,6 +253,22 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
         public long AvgReadBps => SampleCount > 0 ? SumReadBps / SampleCount : 0;
         public long AvgWriteBps => SampleCount > 0 ? SumWriteBps / SampleCount : 0;
+
+        /// <summary>
+        /// R-M10:写失败回滚时把已落盘失败批次的峰值/均值/样本数并回聚合器,
+        /// 避免 UI 线程已同步 Reset 后在重试前无新样本时峰值/样本数永久丢失。
+        /// 仅供 UI 线程调用(后台线程不得直接触碰 minAgg)。
+        /// </summary>
+        public void MergeFromSnapshot(
+            long peakReadBps, long peakWriteBps, long avgReadBps, long avgWriteBps, int sampleCount)
+        {
+            if (sampleCount <= 0) return;
+            if (peakReadBps > PeakReadBps) PeakReadBps = peakReadBps;
+            if (peakWriteBps > PeakWriteBps) PeakWriteBps = peakWriteBps;
+            SumReadBps += avgReadBps * sampleCount;
+            SumWriteBps += avgWriteBps * sampleCount;
+            SampleCount += sampleCount;
+        }
 
         public void Reset()
         {
@@ -253,6 +304,12 @@ public partial class MainViewModel : ObservableObject, IDisposable
     // 锁序:_actualDiskAttributionSettingsGate -> _ipcGate(设置门持有后才向内取 IPC 门)。
     private readonly SemaphoreSlim _ipcGate = new(1, 1);
 
+    /// <summary>
+    /// M-24:SMART 刷新后处理串行门。IPC 门只覆盖拉取快照;落库/告警检测/对账在门外后台执行,
+    /// 用此门保持"后一轮不会与前一轮 DB/检测/游标处理交叉"的既有串行语义。
+    /// </summary>
+    private readonly SemaphoreSlim _smartPersistenceGate = new(1, 1);
+
     // SMART 只读采集:独立于 ETW 的物理盘健康数据(磨损%/读写量/通电时长)。
     // 与 ETW 共用同一 TraceHost 进程 + 同一 IPC 连接,故需串行门防止并发管道访问。
     private long _smartLastSequenceNumber;
@@ -271,6 +328,19 @@ public partial class MainViewModel : ObservableObject, IDisposable
     /// 恢复失败则本轮跳过告警检测并显示降级文案,下一轮重试(不能把失败误当空表,否则重复告警)。
     /// </summary>
     private bool _smartAlertHydrated;
+
+    /// <summary>
+    /// P2R-H3:SMART 检测器互斥门。保护非线程安全的 SmartWearDetector._states 与
+    /// _smartAlertHydrated 读写(UI 忽略操作 vs 后台 Task.Run 检测)。
+    /// 锁内严禁执行 SQLite IO 或 _dispatch,只做纯内存状态操作。
+    /// </summary>
+    private readonly object _smartWearGate = new();
+
+    /// <summary>
+    /// P2R-H3:SMART 检测代次。SMART 禁用(Enabled true→false)时在锁内递增,
+    /// 使禁用前启动的在途后台检测(含 hydration/落库/Commit)全部作废,绝不复活旧内存状态。
+    /// </summary>
+    private int _smartWearGeneration;
 
     /// <summary>
     /// 测试辅助:注入 IPC 客户端替身和伪启动器,供 #9 等回归测试模拟快照失败/状态成功竞态。
@@ -421,6 +491,32 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
     public MainViewModel(string? historyBaseDirectory = null)
     {
+        _dispatch = action =>
+        {
+            var dispatcher = System.Windows.Application.Current?.Dispatcher;
+            if (dispatcher is null)
+            {
+                action();
+                return;
+            }
+            if (dispatcher.HasShutdownStarted || dispatcher.HasShutdownFinished)
+            {
+                // Dispatcher 已关闭:丢弃无意义的 UI 合并,避免访问已停止的调度队列。
+                return;
+            }
+            if (dispatcher.CheckAccess())
+            {
+                action();
+                return;
+            }
+            try
+            {
+                dispatcher.BeginInvoke(action);
+            }
+            catch (InvalidOperationException) { /* Dispatcher 已关闭/不可用,丢弃 UI 合并 */ }
+            catch (TaskCanceledException) { /* Dispatcher 关闭中取消 */ }
+        };
+
         // historyBaseDirectory 为空时退回 %AppData%\DiskIoStats(生产默认);测试传入临时目录隔离 SQLite 文件。
         _historyStore = new HistoryStore(historyBaseDirectory);
         HistoryWriteErrorText = _historyStore.LastWriteWarning;
@@ -703,7 +799,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
                 return L.Get("Status.Global.Paused");
             }
 
-            if (!_hasReceivedValidDiskSample && PhysicalDisks.Count == 0)
+            if (!IsMonitoringReady)
             {
                 return L.Get("Status.Global.Detecting");
             }
@@ -789,9 +885,15 @@ public partial class MainViewModel : ObservableObject, IDisposable
         _transientNoticeTimer.Start();
     }
 
+    /// <summary>
+    /// M-24:监控就绪判定——逻辑卷有效样本或物理盘清单任一就绪即视为已就绪,
+    /// 避免逻辑卷采集失败但物理盘正常时状态灯与摘要长期停留在未就绪灰态。
+    /// </summary>
+    private bool IsMonitoringReady => _hasReceivedValidDiskSample || PhysicalDisks.Count > 0;
+
     /// <summary>顶部状态灯语义状态:暂停/未就绪灰色、正常绿、有风险黄、异常红。XAML DataTrigger 通过 x:Static 映射主题 Brush。
     /// F-05:暂停时不得显示绿灯"监控正常",与 GlobalStatusSummaryText 的暂停分支保持一致。</summary>
-    public MonitoringStatusLightState StatusLightState => IsPaused || !_hasReceivedValidDiskSample
+    public MonitoringStatusLightState StatusLightState => IsPaused || !IsMonitoringReady
         ? MonitoringStatusLightState.Unready
         : HasActiveAnomalies
         ? MonitoringStatusLightState.Alert
@@ -1623,11 +1725,16 @@ public partial class MainViewModel : ObservableObject, IDisposable
             PersistAppDiskMinuteStats(appDiskStats);
         }
 
-        if (!ProcessCollectionEnabled) return;
+        if (!ProcessCollectionEnabled)
+        {
+            // M-22:进程采集关闭时仍按既有 60 分钟节流刷新时段基线,保证 7×24 长跑自动更新。
+            ApplyTimeSlotBaselineSetting();
+            return;
+        }
 
         var snapshot = ProcessList.GetAccumulatorSnapshot();
-        if (snapshot.Count == 0) return;
-
+        // R-M11:snapshot 为空(最后一个应用被淘汰)时不得提前返回跳过残留清理与 6 小时 purge;
+        // 后续 stats 构建/写入在空集合下自然跳过,仅清理与维护仍必须执行。
         var stats = new List<AppMinuteStat>(snapshot.Count);
 
         foreach (var (appName, sinceStartRead, sinceStartWrite, readBps, writeBps) in snapshot)
@@ -1642,25 +1749,42 @@ public partial class MainViewModel : ObservableObject, IDisposable
             // 真实分钟内峰值/均值来自每个进程采样 tick 的累加器;
             // 启动初期尚无 tick 时回落到当前速率,避免写 0。
             _appMinuteSpeedAggregators.TryGetValue(appName, out var speedAgg);
+            var peakRead = speedAgg?.PeakReadBps ?? readBps;
+            var peakWrite = speedAgg?.PeakWriteBps ?? writeBps;
+            var avgRead = speedAgg?.AvgReadBps ?? readBps;
+            var avgWrite = speedAgg?.AvgWriteBps ?? writeBps;
+
+            _lastMinuteAccumulators[appName] = (sinceStartRead, sinceStartWrite);
+
+            // H-14:全零空闲分钟行不写入 app_minute_stats(与按盘分钟 #23 修复对齐),
+            // 仍推进基线并重置速度聚合器,避免残留峰值/样本数污染下一活跃分钟。
+            if (deltaRead == 0 && deltaWrite == 0 && peakRead == 0 && peakWrite == 0)
+            {
+                speedAgg?.Reset();
+                continue;
+            }
+
             stats.Add(new AppMinuteStat
             {
                 AppName = appName,
                 MinuteStart = minuteStart,
                 ReadBytes = deltaRead,
                 WriteBytes = deltaWrite,
-                PeakReadBps = speedAgg?.PeakReadBps ?? readBps,
-                PeakWriteBps = speedAgg?.PeakWriteBps ?? writeBps,
-                AvgReadBps = speedAgg?.AvgReadBps ?? readBps,
-                AvgWriteBps = speedAgg?.AvgWriteBps ?? writeBps
+                PeakReadBps = peakRead,
+                PeakWriteBps = peakWrite,
+                AvgReadBps = avgRead,
+                AvgWriteBps = avgWrite
             });
-
-            _lastMinuteAccumulators[appName] = (sinceStartRead, sinceStartWrite);
         }
 
-        // SQLite 写入移至后台线程,避免每分钟一次的 IO 阻塞 UI 线程。
+        // SQLite 写入移至后台专用持久化队列(独立 token + Dispose drain),避免每分钟一次的 IO 阻塞 UI 线程。
         // HistoryStore 内部有 lock(_gate) 保护并发安全。
-        var statsCopy = stats;
-        _ = RunTrackedBackground(() => _historyStore.UpsertMinuteStats(statsCopy));
+        // H-15:与其余 3 张分钟表一致,使用 RunDiskMinutePersist,避免被 Dispose 的 _cts.Cancel 取消。
+        if (stats.Count > 0)
+        {
+            var statsCopy = stats;
+            _ = RunDiskMinutePersist(() => _historyStore.UpsertMinuteStats(statsCopy));
+        }
 
         // 分钟行已消费本轮峰值/均值,重置聚合器,避免下一分钟重复携带旧峰值。
         foreach (var stat in stats)
@@ -1701,6 +1825,9 @@ public partial class MainViewModel : ObservableObject, IDisposable
                 catch { /* 维护性操作失败不阻断 */ }
             });
         }
+
+        // M-22:分钟 tick 顺带按既有 60 分钟节流刷新时段异常基线,确保 7×24 长跑自动更新。
+        ApplyTimeSlotBaselineSetting();
     }
 
     /// <summary>
@@ -1721,7 +1848,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
         if (accs.Count == 0) return;
 
         var stats = new List<DiskMinuteStat>(accs.Count);
-        var pendingBaselines = new List<(string diskId, long prevRead, long prevWrite, long nextRead, long nextWrite, DiskMinuteSpeedAggregator? agg)>();
+        var pendingBaselines = new List<(string diskId, long prevRead, long prevWrite, long nextRead, long nextWrite, long peakRead, long peakWrite, long avgRead, long avgWrite, int sampleCount)>();
         foreach (var (diskId, acc) in accs)
         {
             // Fix-6:从分钟内速度聚合器读取真实的峰值/均值/样本数
@@ -1732,7 +1859,12 @@ public partial class MainViewModel : ObservableObject, IDisposable
             long avgWrite = minAgg?.AvgWriteBps ?? 0;
             int sampleCount = minAgg?.SampleCount ?? 0;
 
-            var hasLast = _lastDiskMinuteAccumulators.TryGetValue(diskId, out var last);
+            bool hasLast;
+            (long read, long write) last;
+            lock (_diskMinuteBaselineGate)
+            {
+                hasLast = _lastDiskMinuteAccumulators.TryGetValue(diskId, out last);
+            }
             var lastRead = hasLast ? last.read : 0;
             var lastWrite = hasLast ? last.write : 0;
             // 增量 = 当前累计 - 上次累计;重置后累计归零会导致负数,夹到 0
@@ -1749,7 +1881,10 @@ public partial class MainViewModel : ObservableObject, IDisposable
             if (isIdle || hasStalePeakOnly)
             {
                 // 空闲盘无需落盘,可立即推进 baseline,避免下一活跃分钟被旧基线污染。
-                _lastDiskMinuteAccumulators[diskId] = (acc.SinceStartReadBytes, acc.SinceStartWriteBytes);
+                lock (_diskMinuteBaselineGate)
+                {
+                    _lastDiskMinuteAccumulators[diskId] = (acc.SinceStartReadBytes, acc.SinceStartWriteBytes);
+                }
                 minAgg?.Reset();
                 continue;
             }
@@ -1767,50 +1902,101 @@ public partial class MainViewModel : ObservableObject, IDisposable
                 AvgWriteBps = avgWrite,
                 SampleCount = sampleCount
             });
-            pendingBaselines.Add((diskId, lastRead, lastWrite, acc.SinceStartReadBytes, acc.SinceStartWriteBytes, minAgg));
+            // H-13:在 UI 线程读完峰值/均值/样本数并构造行后立即同步重置分钟内聚合器,
+            // 与 RecordMinuteSnapshot 处理 _appMinuteSpeedAggregators 的方式一致。
+            // 后台持久化绝不再触碰 minAgg,避免与下一秒 UI 采样并发撕裂字段,
+            // 以及写成功后误清空已落入下一分钟的峰值与样本数。
+            minAgg?.Reset();
+            pendingBaselines.Add((diskId, lastRead, lastWrite, acc.SinceStartReadBytes, acc.SinceStartWriteBytes,
+                peakRead, peakWrite, avgRead, avgWrite, sampleCount));
             // 先暂推进基线,避免在途 persist 期间下一 tick 用旧游标把同一 delta 再加一遍。
             // 写入失败且世代未变时回滚,供下一分钟重试。
-            _lastDiskMinuteAccumulators[diskId] = (acc.SinceStartReadBytes, acc.SinceStartWriteBytes);
+            lock (_diskMinuteBaselineGate)
+            {
+                _lastDiskMinuteAccumulators[diskId] = (acc.SinceStartReadBytes, acc.SinceStartWriteBytes);
+            }
         }
 
         if (stats.Count > 0)
         {
             var statsCopy = stats;
             var baselinesCopy = pendingBaselines;
-            var persistGeneration = _diskMinuteBaselineGeneration;
+            int persistGeneration;
+            lock (_diskMinuteBaselineGate)
+            {
+                persistGeneration = _diskMinuteBaselineGeneration;
+            }
             _ = RunDiskMinutePersist(() =>
             {
                 var written = _historyStore.UpsertDiskMinuteStats(statsCopy);
-                if (persistGeneration != Volatile.Read(ref _diskMinuteBaselineGeneration))
-                {
-                    return;
-                }
                 if (written)
                 {
-                    foreach (var (_, _, _, _, _, agg) in baselinesCopy)
-                    {
-                        agg?.Reset();
-                    }
                     return;
                 }
-                foreach (var (diskId, prevRead, prevWrite, _, _, _) in baselinesCopy)
+                // H-13 + R-H4:世代检查、CAS 校验与写失败基线回滚在锁内原子完成,
+                // 避免与 UI 线程 Reset/下一次快照并发修改字典或读到过期世代。
+                // CAS 仅当当前基线仍等于本批次推进的 nextRead/nextWrite 时才回退到 prev:
+                // 防止第 1 分钟乱序失败覆盖第 2 分钟已推进的基线(双计),也防止复活已移除磁盘。
+                List<(string diskId, long peakRead, long peakWrite, long avgRead, long avgWrite, int sampleCount)>? restoreSamples = null;
+                lock (_diskMinuteBaselineGate)
                 {
-                    _lastDiskMinuteAccumulators[diskId] = (prevRead, prevWrite);
+                    if (persistGeneration != _diskMinuteBaselineGeneration)
+                    {
+                        return;
+                    }
+                    foreach (var (diskId, prevRead, prevWrite, nextRead, nextWrite, peakRead, peakWrite, avgRead, avgWrite, sampleCount) in baselinesCopy)
+                    {
+                        if (!_lastDiskMinuteAccumulators.TryGetValue(diskId, out var current)
+                            || current.read != nextRead
+                            || current.write != nextWrite)
+                        {
+                            continue;
+                        }
+                        _lastDiskMinuteAccumulators[diskId] = (prevRead, prevWrite);
+                        restoreSamples ??= new();
+                        restoreSamples.Add((diskId, peakRead, peakWrite, avgRead, avgWrite, sampleCount));
+                    }
                 }
+                if (restoreSamples is null)
+                {
+                    return;
+                }
+                // R-M10:回到 UI 线程把失败批次峰值/均值/样本数合并回 minAgg(绝不在后台线程碰 minAgg)。
+                var restoreCopy = restoreSamples;
+                _dispatch(() =>
+                {
+                    lock (_diskMinuteBaselineGate)
+                    {
+                        if (persistGeneration != _diskMinuteBaselineGeneration)
+                        {
+                            return;
+                        }
+                    }
+                    foreach (var (diskId, peakRead, peakWrite, avgRead, avgWrite, sampleCount) in restoreCopy)
+                    {
+                        if (_diskMinuteAggregators.TryGetValue(diskId, out var agg))
+                        {
+                            agg.MergeFromSnapshot(peakRead, peakWrite, avgRead, avgWrite, sampleCount);
+                        }
+                    }
+                });
             });
         }
 
         // 清理已移除磁盘的基线条目,避免盘符复用时残留旧数据
-        if (_lastDiskMinuteAccumulators.Count > accs.Count)
+        lock (_diskMinuteBaselineGate)
         {
-            var activeDisks = accs.Keys.ToHashSet(StringComparer.OrdinalIgnoreCase);
-            var staleKeys = _lastDiskMinuteAccumulators.Keys
-                .Where(k => !activeDisks.Contains(k))
-                .ToList();
-            foreach (var key in staleKeys)
+            if (_lastDiskMinuteAccumulators.Count > accs.Count)
             {
-                _lastDiskMinuteAccumulators.Remove(key);
-                _diskMinuteAggregators.Remove(key);
+                var activeDisks = accs.Keys.ToHashSet(StringComparer.OrdinalIgnoreCase);
+                var staleKeys = _lastDiskMinuteAccumulators.Keys
+                    .Where(k => !activeDisks.Contains(k))
+                    .ToList();
+                foreach (var key in staleKeys)
+                {
+                    _lastDiskMinuteAccumulators.Remove(key);
+                    _diskMinuteAggregators.Remove(key);
+                }
             }
         }
     }
@@ -1821,7 +2007,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
     /// 行标签与 <see cref="RecordMinuteSnapshot"/> 同源(同一窗口中点规则),避免同一窗口
     /// 在两条路径下被记到不同分钟。
     /// </summary>
-    private void FlushDiskMinuteStatsSync()
+    private void FlushDiskMinuteStatsSync(DateTime? explicitMinuteStart = null)
     {
         if (_currentSessionId <= 0) return;
 
@@ -1831,8 +2017,11 @@ public partial class MainViewModel : ObservableObject, IDisposable
         var now = DateTime.Now;
         var windowStartedAt = _lastMinuteSnapshotAt ?? now;
         // 关闭尾段没有下一次落盘,不受短窗口延后约束;标签与定时路径同源(窗口中点所在分钟)。
-        var minuteStart = ResolveRowMinuteStart(windowStartedAt, now);
-        _lastMinuteSnapshotAt = now;
+        var minuteStart = explicitMinuteStart ?? ResolveRowMinuteStart(windowStartedAt, now);
+        if (!explicitMinuteStart.HasValue)
+        {
+            _lastMinuteSnapshotAt = now;
+        }
         var accs = aggregator.GetAccumulators();
         if (accs.Count == 0) return;
 
@@ -1847,7 +2036,12 @@ public partial class MainViewModel : ObservableObject, IDisposable
             long avgWrite = minAgg?.AvgWriteBps ?? 0;
             int sampleCount = minAgg?.SampleCount ?? 0;
 
-            var hasLast = _lastDiskMinuteAccumulators.TryGetValue(diskId, out var last);
+            bool hasLast;
+            (long read, long write) last;
+            lock (_diskMinuteBaselineGate)
+            {
+                hasLast = _lastDiskMinuteAccumulators.TryGetValue(diskId, out last);
+            }
             var lastRead = hasLast ? last.read : 0;
             var lastWrite = hasLast ? last.write : 0;
             var deltaRead = Math.Max(0, acc.SinceStartReadBytes - lastRead);
@@ -1859,7 +2053,10 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
             if (isIdle || hasStalePeakOnly)
             {
-                _lastDiskMinuteAccumulators[diskId] = (acc.SinceStartReadBytes, acc.SinceStartWriteBytes);
+                lock (_diskMinuteBaselineGate)
+                {
+                    _lastDiskMinuteAccumulators[diskId] = (acc.SinceStartReadBytes, acc.SinceStartWriteBytes);
+                }
                 minAgg?.Reset();
                 continue;
             }
@@ -1882,11 +2079,83 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
         if (stats.Count > 0 && _historyStore.UpsertDiskMinuteStats(stats))
         {
-            foreach (var (diskId, read, write, agg) in pendingBaselines)
+            // H-13:与后台持久化路径共用同一把锁保护基线字典。
+            lock (_diskMinuteBaselineGate)
             {
-                _lastDiskMinuteAccumulators[diskId] = (read, write);
+                foreach (var (diskId, read, write, _) in pendingBaselines)
+                {
+                    _lastDiskMinuteAccumulators[diskId] = (read, write);
+                }
+            }
+            foreach (var (_, _, _, agg) in pendingBaselines)
+            {
                 agg?.Reset();
             }
+        }
+    }
+
+    /// <summary>
+    /// H-15:应用分钟统计同步尾段落盘,供 Dispose 关闭路径使用。
+    /// 与 FlushDiskMinuteStatsSync 对称:从 ProcessList.GetAccumulatorSnapshot() 计算
+    /// 最后一段应用增量(过滤全 0 空闲行),同步写入 app_minute_stats,
+    /// 避免短会话丢失最后一分钟数据或排队任务被取消丢失。
+    /// </summary>
+    private void FlushAppMinuteStatsSync(DateTime? explicitMinuteStart = null)
+    {
+        if (!ProcessCollectionEnabled) return;
+
+        var snapshot = ProcessList.GetAccumulatorSnapshot();
+        if (snapshot.Count == 0) return;
+
+        var now = DateTime.Now;
+        var windowStartedAt = _lastMinuteSnapshotAt ?? now;
+        var minuteStart = explicitMinuteStart ?? ResolveRowMinuteStart(windowStartedAt, now);
+        if (!explicitMinuteStart.HasValue)
+        {
+            _lastMinuteSnapshotAt = now;
+        }
+
+        var stats = new List<AppMinuteStat>(snapshot.Count);
+        foreach (var (appName, sinceStartRead, sinceStartWrite, readBps, writeBps) in snapshot)
+        {
+            var hasLast = _lastMinuteAccumulators.TryGetValue(appName, out var last);
+            var lastRead = hasLast ? last.read : 0;
+            var lastWrite = hasLast ? last.write : 0;
+            var deltaRead = Math.Max(0, sinceStartRead - lastRead);
+            var deltaWrite = Math.Max(0, sinceStartWrite - lastWrite);
+
+            _appMinuteSpeedAggregators.TryGetValue(appName, out var speedAgg);
+            var peakRead = speedAgg?.PeakReadBps ?? readBps;
+            var peakWrite = speedAgg?.PeakWriteBps ?? writeBps;
+            var avgRead = speedAgg?.AvgReadBps ?? readBps;
+            var avgWrite = speedAgg?.AvgWriteBps ?? writeBps;
+
+            _lastMinuteAccumulators[appName] = (sinceStartRead, sinceStartWrite);
+
+            // 全 0 空闲行不落盘,仍推进基线并重置速度聚合器(与 RecordMinuteSnapshot 对齐)。
+            if (deltaRead == 0 && deltaWrite == 0 && peakRead == 0 && peakWrite == 0)
+            {
+                speedAgg?.Reset();
+                continue;
+            }
+
+            stats.Add(new AppMinuteStat
+            {
+                AppName = appName,
+                MinuteStart = minuteStart,
+                ReadBytes = deltaRead,
+                WriteBytes = deltaWrite,
+                PeakReadBps = peakRead,
+                PeakWriteBps = peakWrite,
+                AvgReadBps = avgRead,
+                AvgWriteBps = avgWrite
+            });
+            speedAgg?.Reset();
+        }
+
+        if (stats.Count > 0)
+        {
+            _historyStore.UpsertMinuteStats(stats);
         }
     }
 
@@ -2330,30 +2599,80 @@ public partial class MainViewModel : ObservableObject, IDisposable
         int delayMs,
         CancellationToken cancellationToken = default)
     {
-        if (_launcher == null || _ipcClient == null) return false;
+        // H-16:入口捕获局部引用,全程使用局部变量并检查是否已脱离,
+        // 彻底消除与 StopTraceHost/DetachTraceHost 的 TOCTOU NRE。
+        var launcher = _launcher;
+        var ipcClient = _ipcClient;
+        if (launcher == null || ipcClient == null) return false;
+
+        bool IsDetached() =>
+            cancellationToken.IsCancellationRequested
+            || !ReferenceEquals(launcher, _launcher)
+            || !ReferenceEquals(ipcClient, _ipcClient);
 
         // P0-1/R3:连接/重连与在途请求互斥——ConnectAsync 内部 Disconnect 旧流,
         // 若与在途刷新并发会导致旧请求读到半截响应;闸门 5s 超时则跳过本轮重连。
-        if (!await _ipcGate.WaitAsync(TimeSpan.FromSeconds(5), cancellationToken))
+        bool gateAcquired;
+        try
         {
-            _ipcClient.LastError = L.Get("Ipc.GateTimeoutSkipReconnect");
+            gateAcquired = await _ipcGate.WaitAsync(TimeSpan.FromSeconds(5), cancellationToken);
+        }
+        catch (OperationCanceledException)
+        {
+            return false;
+        }
+        if (!gateAcquired)
+        {
+            // R-M5:已脱离/取消时不再向可能已释放的旧客户端写错误。
+            if (!IsDetached())
+            {
+                ipcClient.LastError = L.Get("Ipc.GateTimeoutSkipReconnect");
+            }
             return false;
         }
 
         try
         {
+            if (IsDetached()) return false;
+
             for (var i = 0; i < retryCount; i++)
             {
+                if (IsDetached()) return false;
+
                 // 检查 TraceHost 是否仍在运行(UAC 拒绝后可能已退出)
-                if (!_launcher.IsHostRunning)
+                if (!launcher.IsHostRunning)
                 {
-                    _ipcClient.LastError = L.Get("Ipc.TraceHostExited");
+                    ipcClient.LastError = L.Get("Ipc.TraceHostExited");
                     return false;
                 }
 
+                // C-1:连接前强绑定服务端 PID,防止命名管道被同机其他进程抢先冒充。
+                // 仅具体 IpcClient 支持该属性,测试注入的 IIpcClient 替身不受影响。
+                if (ipcClient is IpcClient concreteClient)
+                {
+                    // R-M5:局部捕获宿主进程并防御进程退出/释放竞态;拿不到有效服务端 PID 时
+                    // 不跳过校验,直接返回 false。
+                    var hostProc = launcher.HostProcess;
+                    try
+                    {
+                        concreteClient.ExpectedServerPid = hostProc is { HasExited: false } ? hostProc.Id : null;
+                    }
+                    catch (Exception ex) when (ex is InvalidOperationException
+                        or ObjectDisposedException
+                        or System.ComponentModel.Win32Exception)
+                    {
+                        return false;
+                    }
+                    if (concreteClient.ExpectedServerPid is null)
+                    {
+                        return false;
+                    }
+                }
+
                 // 真正的 async 调用,不阻塞 UI 线程
-                var connected = await _ipcClient.ConnectAsync(
-                    _launcher.PipeName, _launcher.Nonce, timeoutMs: 2000);
+                var connected = await ipcClient.ConnectAsync(
+                    launcher.PipeName, launcher.Nonce, timeoutMs: 2000);
+                if (IsDetached()) return false;
 
                 if (connected) return true;
 
@@ -2361,8 +2680,13 @@ public partial class MainViewModel : ObservableObject, IDisposable
                 if (delayMs > 0 && i < retryCount - 1)
                 {
                     await Task.Delay(delayMs, cancellationToken);
+                    if (IsDetached()) return false;
                 }
             }
+            return false;
+        }
+        catch (OperationCanceledException)
+        {
             return false;
         }
         finally
@@ -2440,12 +2764,23 @@ public partial class MainViewModel : ObservableObject, IDisposable
                     "Attribution.Status.Reconnecting", _ipcReconnect.FailureCount + 1);
                 ShowAttributionStatus = true;
 
-                // 执行重连(单次尝试,异步不阻塞 UI)
-                var reconnected = await TryConnectIpcAsync(retryCount: 1, delayMs: 0);
+                // 执行重连(单次尝试,异步不阻塞 UI);H-16:透传取消令牌,取消时不再计为一次重连失败。
+                var reconnected = await TryConnectIpcAsync(retryCount: 1, delayMs: 0, ct);
+                if (ct.IsCancellationRequested) return;
                 if (!reconnected)
                 {
                     // 真正连接失败:递增计数器并设置下次重连时间(指数退避)
                     _ipcReconnect.RecordFailure(DateTime.UtcNow);
+                    return;
+                }
+
+                // R-M8:重连返回后先重读局部引用并校验,通过后才记录成功/改运行状态与列可见性,
+                // 避免取消、脱离、断开或功能已关闭时误报运行中。
+                ipcClient = _ipcClient;
+                launcher = _launcher;
+                if (ipcClient == null || !ipcClient.IsConnected || launcher == null
+                    || !_etwAttributorLastEnabled || ct.IsCancellationRequested)
+                {
                     return;
                 }
 
@@ -2482,7 +2817,16 @@ public partial class MainViewModel : ObservableObject, IDisposable
         // GetSnapshotsAsync 失败时返回空列表并设置 LastError,与"成功但无新数据"(空列表 + LastError=null)
         // 不可区分,仅靠 snapshots.Count==0 会把失败误判为"无新数据"。
         // P0-1: IPC 串行门覆盖 ETW 刷新的 IPC 往返,防止与 SMART 刷新交叉读写同一管道。
-        if (!await _ipcGate.WaitAsync(TimeSpan.FromSeconds(15), ct))
+        bool gateAcquired;
+        try
+        {
+            gateAcquired = await _ipcGate.WaitAsync(TimeSpan.FromSeconds(15), ct);
+        }
+        catch (OperationCanceledException)
+        {
+            return; // 窗口关闭/暂停取消等待,按取消处理
+        }
+        if (!gateAcquired)
         {
             return; // 闸门超时,跳过本轮
         }
@@ -2491,6 +2835,12 @@ public partial class MainViewModel : ObservableObject, IDisposable
         TraceHostStatus? status = null;
         try
         {
+            // R-M8:等门期间客户端可能已脱离/断开或取消,复检后再发请求,
+            // 避免对已释放的旧客户端读写管道。
+            if (!ReferenceEquals(ipcClient, _ipcClient) || !ipcClient.IsConnected || ct.IsCancellationRequested)
+            {
+                return;
+            }
             ipcClient.LastError = null;
 
             // P0-2:取消令牌已传到底层 IpcClient(linked CTS),取消时底层请求真正中止,
@@ -2603,7 +2953,11 @@ public partial class MainViewModel : ObservableObject, IDisposable
             .GroupBy(s => (s.Pid, s.TargetDrive))
             .Select(g =>
             {
-                var first = g.First();
+                var first = g
+                    // M-Low:优先用 High 置信度且带进程名的样本作为合并基准,避免盲取首条
+                    // 让低置信度/无进程名样本覆盖真实归因字段。
+                    .OrderByDescending(s => (s.Confidence == AttributionConfidence.High, !string.IsNullOrEmpty(s.ProcessName)))
+                    .First();
                 // P1:合并多个快照的 TopFiles(按 FilePath 聚合读写量,再取 Top 10)
                 // null 防御:旧版 TraceHost(无 P1)序列化的 JSON 不含 TopFiles 字段,
                 // 反序列化后为 null。用 ?? 空集合保证 IPC 向前兼容,避免 NRE。
@@ -2666,6 +3020,9 @@ public partial class MainViewModel : ObservableObject, IDisposable
         // P2:更新选中应用的文件级归因(供右侧详情面板展示)。
         // 从 ActualDriveSamples 按选中应用名筛选,合并所有盘符的 TopFiles,再取 Top 10。
         UpdateSelectedProcessActualFiles();
+        // M-21:仅在本轮拿到新快照时推送详情弹窗,避免切行选进程重复累加旧快照,
+        // 也避免收起抽屉(SelectedProcess == null)时弹窗停更。
+        PushActualFilesToAppDetail();
         }
         finally
         {
@@ -2717,26 +3074,33 @@ public partial class MainViewModel : ObservableObject, IDisposable
         {
             SelectedProcessActualFiles.Add(f);
         }
+    }
 
-        // 需求5:弹窗打开时,把本窗口文件数据推送到 30 秒滚动窗口。
-        // 修复(P1复审):按弹窗持有的稳定应用标识(ApplicationName)过滤,而非 ProcessList.SelectedProcess,
-        // 避免右键未选中行/弹窗打开后切换选中项导致文件错位。
-        if (_appDetailVm is not null && !string.IsNullOrEmpty(_appDetailVm.ApplicationName))
+    /// <summary>
+    /// M-21:把本轮新快照的文件数据推送到当前应用详情弹窗的 30 秒滚动窗口。
+    /// 只由 RefreshActualDiskAttributionAsync 在新快照到达后调用;按弹窗持有的稳定应用标识
+    /// (ApplicationName)过滤,而非 ProcessList.SelectedProcess,避免切选中项导致文件错位。
+    /// </summary>
+    private void PushActualFilesToAppDetail()
+    {
+        if (_appDetailVm is null || string.IsNullOrEmpty(_appDetailVm.ApplicationName))
         {
-            var detailName = _appDetailVm.ApplicationName;
-            var detailFiles = ActualDriveSamples
-                .Where(s => s.Confidence == AttributionConfidence.High
-                       && !string.IsNullOrEmpty(s.ProcessName)
-                       && string.Equals(s.ProcessName, detailName, StringComparison.OrdinalIgnoreCase))
-                .SelectMany(s => s.TopFiles ?? Array.Empty<FileIoStat>())
-                .GroupBy(f => f.FilePath)
-                .Select(g => new FileIoStat(g.Key, g.Sum(f => f.ReadBytes), g.Sum(f => f.WriteBytes)))
-                .OrderByDescending(f => f.ReadBytes + f.WriteBytes)
-                .Take(10)
-                .ToList();
-            var snapshot = detailFiles.Select(f => (f.FilePath, f.ReadBytes, f.WriteBytes));
-            _appDetailVm.AppendFileSnapshot(snapshot, DateTime.Now);
+            return;
         }
+
+        var detailName = _appDetailVm.ApplicationName;
+        var detailFiles = ActualDriveSamples
+            .Where(s => s.Confidence == AttributionConfidence.High
+                   && !string.IsNullOrEmpty(s.ProcessName)
+                   && string.Equals(s.ProcessName, detailName, StringComparison.OrdinalIgnoreCase))
+            .SelectMany(s => s.TopFiles ?? Array.Empty<FileIoStat>())
+            .GroupBy(f => f.FilePath)
+            .Select(g => new FileIoStat(g.Key, g.Sum(f => f.ReadBytes), g.Sum(f => f.WriteBytes)))
+            .OrderByDescending(f => f.ReadBytes + f.WriteBytes)
+            .Take(10)
+            .ToList();
+        var snapshot = detailFiles.Select(f => (f.FilePath, f.ReadBytes, f.WriteBytes));
+        _appDetailVm.AppendFileSnapshot(snapshot, DateTime.Now);
     }
 
     /// <summary>
@@ -3110,6 +3474,9 @@ public partial class MainViewModel : ObservableObject, IDisposable
     /// </summary>
     public async Task RefreshSmartAsync(CancellationToken ct = default)
     {
+        // P2R-H3:捕获本次刷新所属的 SMART 检测代次;若期间禁用 SMART(代次递增),
+        // 后台检测阶段必须放弃 hydration/落库/Commit,避免复活禁用后的旧内存状态。
+        var smartWearGeneration = ReadSmartWearGeneration();
         var ipcClient = _ipcClient;
         if (ipcClient == null || !ipcClient.IsConnected)
         {
@@ -3118,11 +3485,12 @@ public partial class MainViewModel : ObservableObject, IDisposable
             if (!_etwAttributorLastEnabled && _smartLastEnabled && _launcher?.IsHostRunning == true)
             {
                 var connected = await TryConnectIpcAsync(retryCount: 1, delayMs: 500, ct);
+                if (ct.IsCancellationRequested) return;
                 if (!connected)
                 {
                     SmartStatusText = L.Format(
                         "Smart.Status.ConnectFailed",
-                        _ipcClient?.LastError ?? L.Get("Common.UnknownError"));
+                        ipcClient?.LastError ?? L.Get("Common.UnknownError"));
                     return;
                 }
                 ipcClient = _ipcClient;
@@ -3134,146 +3502,236 @@ public partial class MainViewModel : ObservableObject, IDisposable
             }
         }
 
-        // IPC 串行门:防止 ETW 刷新和 SMART 刷新在 await 间隙交叉读写同一管道
-        if (!await _ipcGate.WaitAsync(TimeSpan.FromSeconds(15), ct))
+        // M-24:SMART 刷新端到端串行门(跨 IPC 拉取 + 后台落库/检测/游标推进),
+        // 避免后一轮在前一轮游标尚未推进时重复拉取同一批快照。
+        try
         {
-            return; // 闸门超时(>单请求 10s 超时),跳过本轮
+            await _smartPersistenceGate.WaitAsync(ct);
+        }
+        catch (OperationCanceledException)
+        {
+            return; // 窗口关闭/暂停取消等待,按取消处理
         }
 
         try
         {
-            ipcClient.LastError = null;
-            var snapshots = await ipcClient.GetSmartSnapshotsAsync(_smartLastSequenceNumber, ct);
-
-            if (ipcClient.LastError != null)
+            // IPC 串行门:防止 ETW 刷新和 SMART 刷新在 await 间隙交叉读写同一管道
+            bool gateAcquired;
+            try
             {
-                // IPC 失败:更新 SMART 状态文本,不覆盖 ETW 状态
-                SmartStatusText = L.Format("Smart.Status.DataFailed", ipcClient.LastError);
+                gateAcquired = await _ipcGate.WaitAsync(TimeSpan.FromSeconds(15), ct);
+            }
+            catch (OperationCanceledException)
+            {
+                return; // 窗口关闭/暂停取消等待,按取消处理
+            }
+            if (!gateAcquired)
+            {
+                return; // 闸门超时(>单请求 10s 超时),跳过本轮
+            }
+
+            // M-24:IPC 门只包住 IPC 请求本身;快照落库/告警检测/对账在 IPC 门释放后于后台执行,
+            // 避免持 IPC 门做 SQLite IO。通过 await Task.Run 等待后台完成后再返回,
+            // 保持 await RefreshSmartAsync() 的完成契约。
+            List<History.SmartSnapshotRecord>? dbRecords = null;
+            long nextSequence = _smartLastSequenceNumber;
+            Guid? nextHostInstanceId = _smartLastHostInstanceId;
+            IReadOnlyList<SuppressionRule> suppressionRulesSnapshot = Array.Empty<SuppressionRule>();
+            AppSettings settingsSnapshot = new();
+            try
+            {
+                // R-M12:等门期间客户端可能已被脱离/替换或取消,复检通过后才发 SMART 请求。
+                if (!ReferenceEquals(ipcClient, _ipcClient) || !ipcClient.IsConnected || ct.IsCancellationRequested)
+                {
+                    return;
+                }
+                ipcClient.LastError = null;
+                var snapshots = await ipcClient.GetSmartSnapshotsAsync(_smartLastSequenceNumber, ct);
+
+                if (ipcClient.LastError != null)
+                {
+                    // IPC 失败:更新 SMART 状态文本,不覆盖 ETW 状态
+                    SmartStatusText = L.Format("Smart.Status.DataFailed", ipcClient.LastError);
+                    return;
+                }
+
+                if (snapshots.Count == 0)
+                {
+                    // 与 ETW 同款:空增量可能是采样未到,也可能是 TraceHost 重启后序号归零。
+                    TraceHostStatus? smartStatus = null;
+                    try { smartStatus = await ipcClient.GetStatusAsync(ct); }
+                    catch (OperationCanceledException) { return; }
+
+                    if (smartStatus != null
+                        && _smartLastHostInstanceId is { } previousSmartHost
+                        && previousSmartHost != smartStatus.HostInstanceId)
+                    {
+                        // Low:用局部 retrySeq 发起重试,成功前不提前改写共享游标,
+                        // 避免取消/失败留下"序列号已归零但宿主尚未确认"的半更新状态。
+                        const long retrySeq = 0;
+                        try { snapshots = await ipcClient.GetSmartSnapshotsAsync(retrySeq, ct); }
+                        catch (OperationCanceledException) { return; }
+                        if (ipcClient.LastError != null)
+                        {
+                            SmartStatusText = L.Format("Smart.Status.DataFailed", ipcClient.LastError);
+                            return;
+                        }
+                        if (snapshots.Count == 0)
+                        {
+                            // 重试成功确认新宿主暂无快照:推进宿主与序列号,避免下一轮仍用旧序号永久空增量。
+                            _smartLastHostInstanceId = smartStatus.HostInstanceId;
+                            _smartLastSequenceNumber = retrySeq;
+                            return;
+                        }
+                    }
+                    else
+                    {
+                        return;
+                    }
+                }
+
+                // 落库:将 IPC SmartSnapshotRecord 中的 SmartDiskSnapshot 转为 DB SmartSnapshotRecord。
+                // 游标推进(序列号 + HostInstanceId)推迟到 TryUpsertSmartSnapshots 成功后执行:
+                // 提交失败时保留游标,下一轮按同一序号重拉重试,避免"游标已前进但快照/告警丢失"。
+                dbRecords = new List<History.SmartSnapshotRecord>();
+                nextSequence = _smartLastSequenceNumber;
+                nextHostInstanceId = _smartLastHostInstanceId;
+                foreach (var entry in snapshots)
+                {
+                    // HostInstanceId 变更检测(独立字段):TraceHost 重启后重置 SMART 序列号。
+                    // 不能复用 ETW 的 _lastHostInstanceId:ETW 5s 刷新几乎总先更新它,
+                    // 导致 SMART 路径检测不到变化 -> 序列号不重置 -> 永久不推进 -> 数据丢失。
+                    if (nextHostInstanceId.HasValue && entry.HostInstanceId != nextHostInstanceId)
+                    {
+                        nextSequence = 0;
+                    }
+                    nextHostInstanceId = entry.HostInstanceId;
+
+                    foreach (var disk in entry.Disks)
+                    {
+                        dbRecords.Add(new History.SmartSnapshotRecord
+                        {
+                            PhysicalSerial = disk.PhysicalSerial,
+                            CapturedAt = entry.GeneratedAt.ToLocalTime(),
+                            PowerOnHours = disk.PowerOnHours,
+                            WearPercent = disk.WearPercent,
+                            TotalBytesWritten = disk.TotalBytesWritten,
+                            TotalBytesRead = disk.TotalBytesRead,
+                            Transport = disk.Transport,
+                            Model = disk.Model,
+                            LogicalDrives = System.Text.Json.JsonSerializer.Serialize(disk.LogicalDrives),
+                            Error = disk.Error
+                        });
+                    }
+                    nextSequence = Math.Max(nextSequence, entry.SequenceNumber);
+                }
+
+                // 后台处理前在调用线程做快照,避免与设置/抑制规则变更并发读可变集合。
+                suppressionRulesSnapshot = _suppressionRules.ToList();
+                settingsSnapshot = _settings.Clone();
+            }
+            catch (OperationCanceledException)
+            {
+                // 窗口关闭/暂停时取消
+            }
+            catch (Exception ex)
+            {
+                SmartStatusText = L.Format("Smart.Status.RefreshFailed", ex.Message);
+                ErrorLogger.Log(ex, "MainViewModel.RefreshSmartAsync");
+            }
+            finally
+            {
+                _ipcGate.Release();
+            }
+
+            if (dbRecords is null || dbRecords.Count == 0)
+            {
                 return;
             }
 
-            if (snapshots.Count == 0)
+            try
             {
-                // 与 ETW 同款:空增量可能是采样未到,也可能是 TraceHost 重启后序号归零。
-                TraceHostStatus? smartStatus = null;
-                try { smartStatus = await ipcClient.GetStatusAsync(ct); }
-                catch (OperationCanceledException) { return; }
-
-                if (smartStatus != null
-                    && _smartLastHostInstanceId is { } previousSmartHost
-                    && previousSmartHost != smartStatus.HostInstanceId)
-                {
-                    _smartLastSequenceNumber = 0;
-                    try { snapshots = await ipcClient.GetSmartSnapshotsAsync(0, ct); }
-                    catch (OperationCanceledException) { return; }
-                    if (ipcClient.LastError != null)
-                    {
-                        SmartStatusText = L.Format("Smart.Status.DataFailed", ipcClient.LastError);
-                        return;
-                    }
-                    if (snapshots.Count == 0)
-                    {
-                        _smartLastHostInstanceId = smartStatus.HostInstanceId;
-                        return;
-                    }
-                }
-                else
-                {
-                    return;
-                }
+                await Task.Run(
+                        () => PersistSmartSnapshots(
+                            dbRecords,
+                            nextSequence,
+                            nextHostInstanceId,
+                            suppressionRulesSnapshot,
+                            settingsSnapshot,
+                            smartWearGeneration),
+                        ct)
+                    .ConfigureAwait(false);
             }
-
-            // 落库:将 IPC SmartSnapshotRecord 中的 SmartDiskSnapshot 转为 DB SmartSnapshotRecord。
-            // 游标推进(序列号 + HostInstanceId)推迟到 TryUpsertSmartSnapshots 成功后执行:
-            // 提交失败时保留游标,下一轮按同一序号重拉重试,避免"游标已前进但快照/告警丢失"。
-            var dbRecords = new List<History.SmartSnapshotRecord>();
-            var nextSequence = _smartLastSequenceNumber;
-            var nextHostInstanceId = _smartLastHostInstanceId;
-            foreach (var entry in snapshots)
+            catch (OperationCanceledException)
             {
-                // HostInstanceId 变更检测(独立字段):TraceHost 重启后重置 SMART 序列号。
-                // 不能复用 ETW 的 _lastHostInstanceId:ETW 5s 刷新几乎总先更新它,
-                // 导致 SMART 路径检测不到变化 -> 序列号不重置 -> 永久不推进 -> 数据丢失。
-                if (nextHostInstanceId.HasValue && entry.HostInstanceId != nextHostInstanceId)
-                {
-                    nextSequence = 0;
-                }
-                nextHostInstanceId = entry.HostInstanceId;
-
-                foreach (var disk in entry.Disks)
-                {
-                    dbRecords.Add(new History.SmartSnapshotRecord
-                    {
-                        PhysicalSerial = disk.PhysicalSerial,
-                        CapturedAt = entry.GeneratedAt.ToLocalTime(),
-                        PowerOnHours = disk.PowerOnHours,
-                        WearPercent = disk.WearPercent,
-                        TotalBytesWritten = disk.TotalBytesWritten,
-                        TotalBytesRead = disk.TotalBytesRead,
-                        Transport = disk.Transport,
-                        Model = disk.Model,
-                        LogicalDrives = System.Text.Json.JsonSerializer.Serialize(disk.LogicalDrives),
-                        Error = disk.Error
-                    });
-                }
-                nextSequence = Math.Max(nextSequence, entry.SequenceNumber);
+                // 窗口关闭/暂停时取消
             }
-
-            if (dbRecords.Count > 0)
+            catch (Exception ex)
             {
-                // 快照事务成功后才进入告警检测;失败保留游标、本轮跳过检测,
-                // 下一轮用同一快照重试(IPC 增量按序号拉取,游标未推进自然重拉)。
-                if (!_historyStore.TryUpsertSmartSnapshots(dbRecords))
-                {
-                    SmartStatusText = L.Get("Smart.Status.SnapshotPersistFailed");
-                    ErrorLogger.Log(new InvalidOperationException("SMART 快照落库失败,游标未推进,等待下一轮重试"),
-                        "MainViewModel.RefreshSmartAsync");
-                    return;
-                }
-
-                var errorRecords = dbRecords.Where(record => !string.IsNullOrWhiteSpace(record.Error)).ToList();
-                if (errorRecords.Count == 0)
-                {
-                    SmartStatusText = L.Format("Smart.Status.Healthy", dbRecords.Count);
-                }
-                else
-                {
-                    var firstError = errorRecords[0].Error;
-                    SmartStatusText = errorRecords.Count == dbRecords.Count
-                        ? L.Format("Smart.Status.ReadFailed", errorRecords.Count, firstError)
-                        : L.Format("Smart.Status.PartialFailed", dbRecords.Count - errorRecords.Count, errorRecords.Count, firstError);
-                }
-
-                // 磨损告警检测闭环:快照成功且检测闭环完成(含无变化)才推进游标。
-                // 检测未完成(hydration 失败/告警落库失败)时保留游标,下一轮 IPC 按原序号重拉
-                // 同一批次:快照落库幂等、告警 id 确定性重算同 id、upsert 幂等覆盖,不丢告警。
-                // 检测失败路径已在 RunSmartWearDetection 内设置可诊断降级文案(覆盖上方正常文案)。
-                if (!RunSmartWearDetection(dbRecords))
-                {
-                    return;
-                }
-                _smartLastHostInstanceId = nextHostInstanceId;
-                _smartLastSequenceNumber = nextSequence;
-
-                // 对账挂在游标推进之后:快照与告警闭环都已完成,这里只补派生的窗口判定。
-                ReconcileSmartWindows(
-                    dbRecords.Min(r => r.CapturedAt).AddSeconds(-1),
-                    dbRecords.Max(r => r.CapturedAt).AddSeconds(1));
+                var message = L.Format("Smart.Status.RefreshFailed", ex.Message);
+                _dispatch(() => SmartStatusText = message);
+                ErrorLogger.Log(ex, "MainViewModel.RefreshSmartAsync");
             }
-        }
-        catch (OperationCanceledException)
-        {
-            // 窗口关闭/暂停时取消
-        }
-        catch (Exception ex)
-        {
-            SmartStatusText = L.Format("Smart.Status.RefreshFailed", ex.Message);
-            ErrorLogger.Log(ex, "MainViewModel.RefreshSmartAsync");
         }
         finally
         {
-            _ipcGate.Release();
+            _smartPersistenceGate.Release();
         }
+    }
+
+    /// <summary>
+    /// M-24:在后台线程完成 SMART 快照落库、磨损告警检测与对账。
+    /// 游标仅在快照落库与告警检测均成功后推进;UI 属性更新统一通过 _dispatch 回到 UI 线程。
+    /// </summary>
+    private void PersistSmartSnapshots(
+        List<History.SmartSnapshotRecord> dbRecords,
+        long nextSequence,
+        Guid? nextHostInstanceId,
+        IReadOnlyList<SuppressionRule> suppressionRulesSnapshot,
+        AppSettings settingsSnapshot,
+        int smartWearGeneration)
+    {
+        // 快照事务成功后才进入告警检测;失败保留游标、本轮跳过检测,
+        // 下一轮用同一快照重试(IPC 增量按序号拉取,游标未推进自然重拉)。
+        if (!_historyStore.TryUpsertSmartSnapshots(dbRecords))
+        {
+            var failedMessage = L.Get("Smart.Status.SnapshotPersistFailed");
+            _dispatch(() => SmartStatusText = failedMessage);
+            ErrorLogger.Log(new InvalidOperationException("SMART 快照落库失败,游标未推进,等待下一轮重试"),
+                "MainViewModel.RefreshSmartAsync");
+            return;
+        }
+
+        var errorRecords = dbRecords.Where(record => !string.IsNullOrWhiteSpace(record.Error)).ToList();
+        string statusText;
+        if (errorRecords.Count == 0)
+        {
+            statusText = L.Format("Smart.Status.Healthy", dbRecords.Count);
+        }
+        else
+        {
+            var firstError = errorRecords[0].Error;
+            statusText = errorRecords.Count == dbRecords.Count
+                ? L.Format("Smart.Status.ReadFailed", errorRecords.Count, firstError)
+                : L.Format("Smart.Status.PartialFailed", dbRecords.Count - errorRecords.Count, errorRecords.Count, firstError);
+        }
+        _dispatch(() => SmartStatusText = statusText);
+
+        // 磨损告警检测闭环:快照成功且检测闭环完成(含无变化)才推进游标。
+        // 检测未完成(hydration 失败/告警落库失败)时保留游标,下一轮 IPC 按原序号重拉
+        // 同一批次:快照落库幂等、告警 id 确定性重算同 id、upsert 幂等覆盖,不丢告警。
+        // 检测失败路径已在 RunSmartWearDetection 内设置可诊断降级文案(覆盖上方正常文案)。
+        if (!RunSmartWearDetection(dbRecords, suppressionRulesSnapshot, settingsSnapshot, smartWearGeneration))
+        {
+            return;
+        }
+        _smartLastHostInstanceId = nextHostInstanceId;
+        _smartLastSequenceNumber = nextSequence;
+
+        // 对账挂在游标推进之后:快照与告警闭环都已完成,这里只补派生的窗口判定。
+        ReconcileSmartWindows(
+            dbRecords.Min(r => r.CapturedAt).AddSeconds(-1),
+            dbRecords.Max(r => r.CapturedAt).AddSeconds(1));
     }
 
     public AppSettings CreateSettingsSnapshot()
@@ -3281,41 +3739,90 @@ public partial class MainViewModel : ObservableObject, IDisposable
         return _settings.Clone();
     }
 
+    /// <summary>P2R-H3:读取当前 SMART 检测代次(锁内保证可见性)。</summary>
+    private int ReadSmartWearGeneration()
+    {
+        lock (_smartWearGate)
+        {
+            return _smartWearGeneration;
+        }
+    }
+
+    /// <summary>P2R-H3:后台检测阶段核对代次是否仍与发起刷新时一致(禁用后不复活旧状态)。</summary>
+    private bool IsSmartWearGenerationCurrent(int smartWearGeneration)
+    {
+        lock (_smartWearGate)
+        {
+            return _smartWearGeneration == smartWearGeneration;
+        }
+    }
+
     /// <summary>
     /// SMART 磨损告警检测闭环(hydration → Detect → 变化落库 → Commit → 通知)。
-    /// 在 RefreshSmartAsync 的现有调度上下文内同步执行:告警变化量级极小,
-    /// HistoryStore 自带线程锁,不引入 fire-and-forget 后台写库。
+    /// M-24:该方法由后台任务执行(不持有 IPC 门),UI 属性变更与通知派发统一经 _dispatch 回到 UI 线程。
+    /// HistoryStore 自带线程锁,告警变化量级极小。
     /// </summary>
     /// <param name="dbRecords">本轮已成功落库的快照(快照事务已提交)。</param>
+    /// <param name="suppressionRulesSnapshot">调用线程预先拷贝的抑制规则快照,避免与 UI 线程修改并发读取。</param>
+    /// <param name="settingsSnapshot">调用线程预先克隆的设置快照,保证阈值/通知开关判定一致。</param>
     /// <returns>
     /// true = 检测闭环完成(含无需检测的 changes.Count==0),调用方可推进 SMART 游标;
     /// false = 检测未完成(hydration 失败或告警变化落库失败),调用方必须保留游标,
     /// 下一轮 IPC 按原序号重拉同一批次重试(检测 id 由 (serial, detected_at) 确定性派生,
     /// 重算同 id、upsert 幂等覆盖,不重复创建告警)。
     /// </returns>
-    private bool RunSmartWearDetection(IReadOnlyList<History.SmartSnapshotRecord> dbRecords)
+    private bool RunSmartWearDetection(
+        IReadOnlyList<History.SmartSnapshotRecord> dbRecords,
+        IReadOnlyList<SuppressionRule> suppressionRulesSnapshot,
+        AppSettings settingsSnapshot,
+        int smartWearGeneration)
     {
+        // P2R-H3:检测器与 hydration 标记统一由 _smartWearGate 保护;锁内只做内存读写,
+        // SQLite IO 与 _dispatch 一律在锁外执行,避免死锁/长阻塞。
         // 1) hydration:首次启用/启动或 SMART 重新启用后,先从 smart_alerts 恢复 Active 状态,
         //    避免程序重启/TraceHost 重启/连接重建后重复创建并通知同一告警。
-        if (!_smartAlertHydrated)
+        bool needHydration;
+        lock (_smartWearGate)
+        {
+            if (_smartWearGeneration != smartWearGeneration)
+            {
+                // SMART 已禁用(代次变化):在途检测立即作废,不恢复/不提交任何内存状态。
+                return false;
+            }
+            needHydration = !_smartAlertHydrated;
+        }
+
+        if (needHydration)
         {
             if (_historyStore.TryQueryActiveSmartAlerts(out var activeAlerts))
             {
-                _smartWearDetector.RestoreActive(activeAlerts);
-                _smartAlertHydrated = true;
+                lock (_smartWearGate)
+                {
+                    if (_smartWearGeneration != smartWearGeneration)
+                    {
+                        return false;
+                    }
+                    _smartWearDetector.RestoreActive(activeAlerts);
+                    _smartAlertHydrated = true;
+                }
             }
             else
             {
+                if (!IsSmartWearGenerationCurrent(smartWearGeneration))
+                {
+                    return false;
+                }
                 // 数据库不可用或查询失败:本轮跳过告警检测,显示可诊断的降级文案,下一轮重试。
                 // 不能把失败误判为空表——否则会重复创建/通知同一 Active 告警。
-                SmartStatusText = L.Get("Smart.Status.AlertUnavailable");
+                var unavailableText = L.Get("Smart.Status.AlertUnavailable");
+                _dispatch(() => SmartStatusText = unavailableText);
                 return false;
             }
         }
 
-        // 2) 阈值每次从最新 _settings.Smart 读取(设置保存后下次快照自然生效,无需重启)。
-        var threshold = _settings.Smart.WearThresholdPercent;
-        var critical = _settings.Smart.WearCriticalPercent;
+        // 2) 阈值每次从本轮设置快照读取(设置保存后下次快照自然生效,无需重启)。
+        var threshold = settingsSnapshot.Smart.WearThresholdPercent;
+        var critical = settingsSnapshot.Smart.WearCriticalPercent;
         if (threshold < 0 || critical > 100 || threshold >= critical)
         {
             // 防御:非法阈值回退默认(正常路径已被 SettingsStore.NormalizeSmart 兜底),
@@ -3324,53 +3831,90 @@ public partial class MainViewModel : ObservableObject, IDisposable
             critical = 95;
         }
 
-        // 3) 检测:抑制规则用 MainViewModel 已加载列表的深快照(检测器不读 DB、
+        // 3) 检测:抑制规则使用调用线程已做的深快照(检测器不读 DB、
         //    不共享可变 List,UI 查询线程可安全并发)。
-        var changes = _smartWearDetector.Detect(dbRecords, _suppressionRules.ToList(), threshold, critical);
-        if (changes.Count == 0) return true;
+        IReadOnlyList<SmartAlertChange> changes;
+        lock (_smartWearGate)
+        {
+            if (_smartWearGeneration != smartWearGeneration)
+            {
+                return false;
+            }
+            changes = _smartWearDetector.Detect(dbRecords, suppressionRulesSnapshot, threshold, critical);
+        }
+        if (changes.Count == 0) return IsSmartWearGenerationCurrent(smartWearGeneration);
 
         // 4) 变化落库(同步小事务):成功才 Commit 检测器状态;失败保留旧状态与游标,
         //    下一轮 Detect 重算同一变化(upsert 同 id 幂等覆盖),不静默丢告警。
+        //    落库前核对代次:禁用后在途检测不得继续写告警。
+        if (!IsSmartWearGenerationCurrent(smartWearGeneration))
+        {
+            return false;
+        }
         if (!_historyStore.TryUpsertSmartAlerts(changes.Select(c => c.Alert).ToList()))
         {
-            SmartStatusText = L.Get("Smart.Status.AlertPersistFailed");
+            if (!IsSmartWearGenerationCurrent(smartWearGeneration))
+            {
+                return false;
+            }
+            var persistFailedText = L.Get("Smart.Status.AlertPersistFailed");
+            _dispatch(() => SmartStatusText = persistFailedText);
             ErrorLogger.Log(new InvalidOperationException("SMART 告警变化落库失败,检测器状态未提交,游标保留,下一轮重试"),
                 "MainViewModel.RunSmartWearDetection");
             return false;
         }
-        _smartWearDetector.Commit(changes);
+        lock (_smartWearGate)
+        {
+            if (_smartWearGeneration != smartWearGeneration)
+            {
+                // 禁用已发生:DB 可能已落库,但绝不提交内存状态/复活检测器状态。
+                return false;
+            }
+            _smartWearDetector.Commit(changes);
+        }
+        if (!IsSmartWearGenerationCurrent(smartWearGeneration))
+        {
+            return false;
+        }
 
         // 5) 通知:气泡与状态栏独立。关闭气泡时仍可写状态栏;两者都关则仅落库。
         var alertMessages = changes
             .Where(change => change.Action is SmartAlertAction.Created or SmartAlertAction.Upgraded)
-            .Select(BuildSmartAlertNotification)
+            .Select(change => BuildSmartAlertNotification(change, settingsSnapshot.Smart))
             .ToList();
-        if (_settings.NotifyInStatusBar && alertMessages.Count > 0)
+        if (settingsSnapshot.NotifyInStatusBar && alertMessages.Count > 0)
         {
-            AnomalyStatusBarText = alertMessages[0];
+            var statusBarMessage = alertMessages[0];
+            _dispatch(() => AnomalyStatusBarText = statusBarMessage);
         }
-        if (!_settings.NotifyByTrayBalloon) return true;
-        var notifiedIds = new List<string>();
-        foreach (var change in changes)
+        if (!settingsSnapshot.NotifyByTrayBalloon) return true;
+        var pendingNotifications = changes
+            .Where(change => change.Action is SmartAlertAction.Created or SmartAlertAction.Upgraded)
+            .ToList();
+        if (pendingNotifications.Count == 0) return true;
+        _dispatch(() =>
         {
-            if (change.Action is not (SmartAlertAction.Created or SmartAlertAction.Upgraded)) continue;
-            try
+            var notifiedIds = new List<string>();
+            foreach (var change in pendingNotifications)
             {
-                // 处理器(托盘气泡)异常不得破坏 SMART 刷新:逐条捕获并记日志。
-                SmartAlertRequested?.Invoke(this, BuildSmartAlertNotification(change));
-                notifiedIds.Add(change.Alert.Id);
+                try
+                {
+                    // 处理器(托盘气泡)异常不得破坏 SMART 刷新:逐条捕获并记日志。
+                    SmartAlertRequested?.Invoke(this, BuildSmartAlertNotification(change, settingsSnapshot.Smart));
+                    notifiedIds.Add(change.Alert.Id);
+                }
+                catch (Exception ex)
+                {
+                    ErrorLogger.Log(ex, "MainViewModel.SmartAlertRequested");
+                }
             }
-            catch (Exception ex)
+            if (notifiedIds.Count > 0)
             {
-                ErrorLogger.Log(ex, "MainViewModel.SmartAlertRequested");
+                // Invoke 未抛异常后写 NotifiedAt;失败只记日志(HistoryStore 内部已记),不重新派发,
+                // 避免托盘异常造成重复通知。
+                _historyStore.TryMarkSmartAlertsNotified(notifiedIds, DateTime.Now);
             }
-        }
-        if (notifiedIds.Count > 0)
-        {
-            // Invoke 未抛异常后写 NotifiedAt;失败只记日志(HistoryStore 内部已记),不重新派发,
-            // 避免托盘异常造成重复通知。
-            _historyStore.TryMarkSmartAlertsNotified(notifiedIds, DateTime.Now);
-        }
+        });
         return true;
     }
 
@@ -3378,13 +3922,13 @@ public partial class MainViewModel : ObservableObject, IDisposable
     /// 构造 SMART 磨损告警通知文案(克制、不恐吓,品牌人格):
     /// 新建:「磁盘 X 磨损% 已达 N%(阈值 T%),建议关注」;升级:「磁盘 X 磨损% 已升至 N%,达到高危阈值 C%」。
     /// </summary>
-    private string BuildSmartAlertNotification(SmartAlertChange change)
+    private static string BuildSmartAlertNotification(SmartAlertChange change, SmartSettings smartSettings)
     {
         var alert = change.Alert;
         var label = string.IsNullOrWhiteSpace(alert.Model) ? alert.PhysicalSerial : alert.Model;
         return change.Action == SmartAlertAction.Upgraded
-            ? L.Format("Smart.Alert.Upgraded", label, alert.WearPercent, _settings.Smart.WearCriticalPercent)
-            : L.Format("Smart.Alert.Created", label, alert.WearPercent, _settings.Smart.WearThresholdPercent);
+            ? L.Format("Smart.Alert.Upgraded", label, alert.WearPercent, smartSettings.WearCriticalPercent)
+            : L.Format("Smart.Alert.Created", label, alert.WearPercent, smartSettings.WearThresholdPercent);
     }
 
     /// <summary>
@@ -3417,9 +3961,17 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
         try
         {
+            // P2R-H3:检测器内存读写统一在 _smartWearGate 内完成;DB 查询/落库在锁外执行。
             // 已有 Active → Suppressed 变化(更新原行 + SuppressedAt);无 Active → 清理该盘易失状态。
-            var changes = _smartWearDetector.Suppress(serial, DateTime.Now);
-            var fromDetector = changes is { Count: > 0 };
+            int smartWearGeneration;
+            IReadOnlyList<SmartAlertChange>? changes;
+            bool fromDetector;
+            lock (_smartWearGate)
+            {
+                smartWearGeneration = _smartWearGeneration;
+                changes = _smartWearDetector.Suppress(serial, DateTime.Now);
+                fromDetector = changes is { Count: > 0 };
+            }
 
             if (!fromDetector)
             {
@@ -3451,7 +4003,14 @@ public partial class MainViewModel : ObservableObject, IDisposable
                 {
                     // 仅检测器来源的变化需要 Commit 内存状态;DB 兜底来源无需 Commit
                     // (检测器本无该盘状态,且规则已写入内存列表,下次 Detect 命中规则不重建告警)。
-                    _smartWearDetector.Commit(changes);
+                    // 若期间 SMART 已禁用(代次变化),检测器状态已被 ClearVolatileState 清理,不得再 Commit 复活。
+                    lock (_smartWearGate)
+                    {
+                        if (_smartWearGeneration == smartWearGeneration)
+                        {
+                            _smartWearDetector.Commit(changes);
+                        }
+                    }
                 }
             }
             return true;
@@ -3564,6 +4123,9 @@ public partial class MainViewModel : ObservableObject, IDisposable
         normalized.ProcessSampleIntervalSeconds = NormalizeProcessSampleInterval(normalized.ProcessSampleIntervalSeconds);
         normalized.SampleIntervalSeconds = SettingsStore.NormalizeSampleInterval(normalized.SampleIntervalSeconds);
         normalized.CsvFlushInterval = normalized.CsvFlushInterval < 1 ? 1 : normalized.CsvFlushInterval;
+        // R-M7:运行期保存与启动 Load() 共用同一套异常规则规范化(去重/Trim/空项清理),
+        // 避免运行态规则与重启后读回结果不一致。
+        SettingsStore.NormalizeAnomalyRules(normalized);
 
         var processCollectionWasEnabled = _settings.ProcessCollectionEnabled;
         var processChanged = normalized.ProcessCollectionEnabled != _settings.ProcessCollectionEnabled
@@ -3576,6 +4138,9 @@ public partial class MainViewModel : ObservableObject, IDisposable
         // SMART 禁用检测:本方法是 SMART Enabled 保存路径,在覆盖 _settings 前捕获旧值,
         // 用于 true→false 时清除检测器易失状态(见下方 _settings = normalized 之后的处理)。
         var smartEnabledBefore = _settings.Smart.Enabled;
+        // M-22:捕获时段基线的旧规则,用于判断是否需要立即刷新基线(不沿用 60 分钟节流)。
+        var timeSlotBaselineWasEnabled = _settings.AnomalyRules?.TimeSlotBaselineEnabled == true;
+        var timeSlotLookbackDaysBefore = _settings.AnomalyRules?.TimeSlotLookbackDays;
 
         // WP4:关闭 NotifyInStatusBar 时清理残留的旧 AnomalyStatusBarText
         if (!normalized.NotifyInStatusBar && AnomalyStatusBarText is not null)
@@ -3598,8 +4163,14 @@ public partial class MainViewModel : ObservableObject, IDisposable
             // 重新启用后下次检测前重新 hydration。不得把 DB 中 Active 告警标为 Recovered——
             // Active 状态保留,重新启用后继续去重(不重复创建/通知)。
             // TraceHost 停止/重启、IPC 重连、全局暂停均不清除 Active 状态。
-            _smartWearDetector.ClearVolatileState();
-            _smartAlertHydrated = false;
+            // P2R-H3:锁内递增代次使在途后台检测作废,避免其在禁用后 Commit/RestoreActive
+            // 复活过期内存状态;检测器读写统一受 _smartWearGate 保护。
+            lock (_smartWearGate)
+            {
+                _smartWearGeneration++;
+                _smartWearDetector.ClearVolatileState();
+                _smartAlertHydrated = false;
+            }
         }
 
         if (processChanged && !normalized.ProcessCollectionEnabled)
@@ -3617,6 +4188,16 @@ public partial class MainViewModel : ObservableObject, IDisposable
             _anomalyHistory,
             settingsChangedEvents);
         ApplyAnomalyRetention();
+        // M-22:设置热重载同步时段基线:新开启或回看天数变化时清节流时间戳立即生效,
+        // 其余情况沿用既有 60 分钟节流(ApplyTimeSlotBaselineSetting 内部判定)。
+        var timeSlotRulesAfter = _settings.AnomalyRules;
+        if (timeSlotRulesAfter?.TimeSlotBaselineEnabled == true
+            && (!timeSlotBaselineWasEnabled
+                || timeSlotRulesAfter.TimeSlotLookbackDays != timeSlotLookbackDaysBefore))
+        {
+            _lastBaselineRefresh = DateTime.MinValue;
+        }
+        ApplyTimeSlotBaselineSetting();
         // H-07:Days 模式时把异常保留策略同步到 SQLite,使历史页展示与设置一致;
         // Count 模式 DB 无对应语义(按条数裁剪仅适用于内存列表)。
         // 注意:异常保留天数只影响 anomaly_events。分钟级明细/会话等表由 PurgeOldData
@@ -3883,7 +4464,13 @@ public partial class MainViewModel : ObservableObject, IDisposable
                 {
                     vm = new DiskViewModel(s.DiskId);
                     // 启动后第一批卡片晚于 SMART 的启动 hydrate:创建时直接取缓存,不必等下一轮对账。
-                    if (_verificationByDisk.TryGetValue(s.DiskId, out var cachedVerification))
+                    (string Text, string Info) cachedVerification;
+                    bool hasCachedVerification;
+                    lock (_verificationGate)
+                    {
+                        hasCachedVerification = _verificationByDisk.TryGetValue(s.DiskId, out cachedVerification);
+                    }
+                    if (hasCachedVerification)
                     {
                         vm.DeviceVerificationText = cachedVerification.Text;
                         vm.DeviceVerificationInfo = string.IsNullOrEmpty(cachedVerification.Info)
@@ -4127,9 +4714,16 @@ public partial class MainViewModel : ObservableObject, IDisposable
             return;
         }
         // 先作废在途分钟 persist 的基线回写,再落盘当前不足一分钟的增量并清空累计。
-        Interlocked.Increment(ref _diskMinuteBaselineGeneration);
+        // H-13:世代递增与字典清空统一在 _diskMinuteBaselineGate 内完成。
+        lock (_diskMinuteBaselineGate)
+        {
+            _diskMinuteBaselineGeneration++;
+        }
         RecordMinuteSnapshot(force: true);
-        Interlocked.Increment(ref _diskMinuteBaselineGeneration);
+        lock (_diskMinuteBaselineGate)
+        {
+            _diskMinuteBaselineGeneration++;
+        }
         // RecordMinuteSnapshot 只会落盘已闭合分钟;当前分钟桶属于重置前状态,必须显式丢弃。
         _appDiskAccumulator.Clear();
 
@@ -4172,7 +4766,10 @@ public partial class MainViewModel : ObservableObject, IDisposable
         _lastMinuteAccumulators.Clear();
         _appMinuteSpeedAggregators.Clear();
         Interlocked.Increment(ref _processSampleGeneration);
-        _lastDiskMinuteAccumulators.Clear();
+        lock (_diskMinuteBaselineGate)
+        {
+            _lastDiskMinuteAccumulators.Clear();
+        }
         // Fix-6:重置分钟内速度聚合器
         foreach (var agg in _diskMinuteAggregators.Values) agg.Reset();
         StatusText = L.Get("Status.ResetDoneDetail");
@@ -4213,6 +4810,11 @@ public partial class MainViewModel : ObservableObject, IDisposable
         {
             _aggregator.SampleIntervalSeconds = value;
         }
+        // M-22:物理盘聚合器采样周期同样跟随顶部周期下拉热更新。
+        if (_physicalAggregator is not null)
+        {
+            _physicalAggregator.SampleIntervalSeconds = value;
+        }
         SettingsStore.Save(_settings);
         // WP4:采样重新配置后重置监控就绪状态,下一样本前显示灰色"正在检测…"。
         ResetMonitoringReadyState();
@@ -4247,17 +4849,18 @@ public partial class MainViewModel : ObservableObject, IDisposable
     }
 
     /// <summary>当磁盘集合变化时同步刷新 AnomalyDiskFilterOptions。</summary>
-    partial void OnDisksChanged(ObservableCollection<DiskViewModel> value)
+    partial void OnDisksChanged(
+        ObservableCollection<DiskViewModel>? oldValue,
+        ObservableCollection<DiskViewModel> newValue)
     {
-        // Unsubscribe from old collection's CollectionChanged if any
-        if (_disks != null)
+        // M-Low:两参回调中 oldValue 才是旧集合;单参回调时字段已赋新值,旧订阅无法退订。
+        if (oldValue is not null)
         {
-            _disks.CollectionChanged -= OnDisksCollectionChanged;
+            oldValue.CollectionChanged -= OnDisksCollectionChanged;
         }
-        // Subscribe to new collection's CollectionChanged
-        if (value != null)
+        if (newValue is not null)
         {
-            value.CollectionChanged += OnDisksCollectionChanged;
+            newValue.CollectionChanged += OnDisksCollectionChanged;
         }
         RefreshAnomalyDiskFilterOptions();
     }
@@ -4529,6 +5132,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
         // 避免在途 Task 在连接 Dispose 后继续访问已释放的 HistoryStore/采集器。
         Task[] backgroundTasks;
         Task[] diskPersistTasks;
+        Task[] anomalyPersistTasks;
         lock (_backgroundTasksGate)
         {
             if (_disposing)
@@ -4545,16 +5149,34 @@ public partial class MainViewModel : ObservableObject, IDisposable
         {
             diskPersistTasks = _diskMinutePersistTasks.ToArray();
         }
+        // P2R-H4:提取已排队的异常写盘任务(独立 token,未被 _cts.Cancel 取消)
+        lock (_anomalyPersistTasksGate)
+        {
+            anomalyPersistTasks = _anomalyPersistTasks.ToArray();
+        }
         try
         {
             // 只等待纯后台工作任务，不等待需要回到 UI 线程的 async 方法 continuation。
             Task.WaitAll(backgroundTasks, TimeSpan.FromSeconds(3));
         }
         catch { /* 取消、任务异常或超时均不阻断关闭 */ }
+        // P2R-H4:有界 drain 异常写盘任务(独立 token),确保用户确认/忽略/延后/信任操作不因关窗丢失。
         try
         {
-            // 等待串行持久化闸门释放(最多 3 秒),确保异常写盘完成
-            _anomalyPersistGate.Wait(TimeSpan.FromSeconds(3));
+            Task.WaitAll(anomalyPersistTasks, TimeSpan.FromSeconds(5));
+        }
+        catch { /* 写盘任务异常或超时不阻断关闭 */ }
+        try
+        {
+            // 等待串行持久化闸门释放(最多 5 秒),确认在途异常写盘结束
+            _anomalyPersistGate.Wait(TimeSpan.FromSeconds(5));
+        }
+        catch { /* 超时不阻断关闭 */ }
+        try { _anomalyPersistCts.Cancel(); } catch { /* 已 drain 完,取消仅为释放资源 */ }
+        // P2R-M8:有界等待在途 SMART 落库/检测退出,确保 HistoryStore 释放前不会与其并发访问。
+        try
+        {
+            _smartPersistenceGate.Wait(TimeSpan.FromSeconds(5));
         }
         catch { /* 超时不阻断关闭 */ }
         // P1-3:确定性 drain 已排队的磁盘分钟持久化任务,确保 Dispose 前的分钟批次落盘。
@@ -4578,7 +5200,13 @@ public partial class MainViewModel : ObservableObject, IDisposable
         // 必须在 _collector?.Dispose() 之前调用,此时聚合器仍有有效的 SinceStart 累计。
         // P1-3:此时已 drain 完磁盘分钟持久化任务,baseline 为最后一次成功快照的值,
         // FlushDiskMinuteStatsSync 写入的是"最后一次快照→Dispose 时刻"的增量。
-        try { FlushDiskMinuteStatsSync(); } catch { /* 关闭路径不阻断 */ }
+        var disposeNow = DateTime.Now;
+        var disposeMinuteStart = ResolveRowMinuteStart(_lastMinuteSnapshotAt ?? disposeNow, disposeNow);
+        _lastMinuteSnapshotAt = disposeNow;
+        try { FlushDiskMinuteStatsSync(disposeMinuteStart); } catch { /* 关闭路径不阻断 */ }
+        // H-15:同步补写最后一段应用分钟增量的尾段落盘(_disposing 后后台调度被拒绝,
+        // 且 app_minute_stats 已迁入独立持久化队列,需在进程采集器释放前同步兜底)。
+        try { FlushAppMinuteStatsSync(disposeMinuteStart); } catch { /* 关闭路径不阻断 */ }
         // 物理盘分钟桶与卷分钟同批关闭语义:提交已收集尾段后再释放采集器。
         try { FlushPhysicalDiskMinuteSync(DateTime.Now, acknowledgeCurrentMinute: true); }
         catch { /* 关闭路径不阻断 */ }
@@ -4594,6 +5222,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
         _historyStore.Dispose();
         _cts.Dispose();
         _diskMinutePersistCts.Dispose();
+        _anomalyPersistCts.Dispose();
     }
 
     /// <summary>
@@ -4755,7 +5384,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
     /// P1-3(第四轮复审):磁盘分钟持久化专用任务调度。
     /// 使用独立 token(_diskMinutePersistCts),不受 _cts.Cancel() 影响,
     /// 确保 Dispose 时已排队的写入任务能完成。Dispose 会先 drain 这些任务再写尾段。
-    /// 非空闲盘在调用线程上暂推进基线,写入失败且世代未变时回滚;Reset 递增世代使在途回调不再改基线。
+    /// 非空闲盘在调用线程上暂推进基线;写入失败且世代未变时按 CAS 校验回滚,并回并失败批次峰值/样本数。
     /// </summary>
     private Task RunDiskMinutePersist(Action action)
     {

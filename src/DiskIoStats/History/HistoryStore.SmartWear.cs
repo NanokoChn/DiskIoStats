@@ -17,12 +17,11 @@ public sealed partial class HistoryStore
         if (_dbFailed || alerts is null) return false;
         if (FailSmartAlertWrites) return false; // 测试故障注入:仅告警写入失败(快照路径不受影响)
         if (alerts.Count == 0) return true;
+        BeforeHistoryStoreLockForTesting?.Invoke();
         lock (_gate)
         {
-            SqliteTransaction? tx = null;
-            try
+            return TryExecuteInTransaction(tx =>
             {
-                tx = _connection.BeginTransaction();
                 using var cmd = _connection.CreateCommand();
                 cmd.Transaction = tx;
                 cmd.CommandText = """
@@ -66,15 +65,7 @@ public sealed partial class HistoryStore
                     pNotified.Value = a.NotifiedAt.HasValue ? FormatDateTime(a.NotifiedAt.Value) : DBNull.Value;
                     cmd.ExecuteNonQuery();
                 }
-                tx.Commit();
-                return true;
-            }
-            catch (Exception ex)
-            {
-                try { tx?.Rollback(); } catch { /* 回滚失败已无法恢复,忽略 */ }
-                _logError(ex, "HistoryStore.TryUpsertSmartAlerts");
-                return false;
-            }
+            }, ex => _logError(ex, "HistoryStore.TryUpsertSmartAlerts"));
         }
     }
 
@@ -88,12 +79,11 @@ public sealed partial class HistoryStore
         if (_dbFailed || ids is null) return false;
         if (FailSmartAlertWrites) return false; // 测试故障注入
         if (ids.Count == 0) return true;
+        BeforeHistoryStoreLockForTesting?.Invoke();
         lock (_gate)
         {
-            SqliteTransaction? tx = null;
-            try
+            return TryExecuteInTransaction(tx =>
             {
-                tx = _connection.BeginTransaction();
                 using var cmd = _connection.CreateCommand();
                 cmd.Transaction = tx;
                 cmd.CommandText = "UPDATE smart_alerts SET notified_at = @notifiedAt WHERE id = @id;";
@@ -104,15 +94,7 @@ public sealed partial class HistoryStore
                     pId.Value = id;
                     cmd.ExecuteNonQuery();
                 }
-                tx.Commit();
-                return true;
-            }
-            catch (Exception ex)
-            {
-                try { tx?.Rollback(); } catch { /* 回滚失败已无法恢复,忽略 */ }
-                _logError(ex, "HistoryStore.TryMarkSmartAlertsNotified");
-                return false;
-            }
+            }, ex => _logError(ex, "HistoryStore.TryMarkSmartAlertsNotified"));
         }
     }
 

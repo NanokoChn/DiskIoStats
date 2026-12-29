@@ -803,6 +803,60 @@ public sealed class GitHubUpdaterTests
         Assert.AreEqual("zip_invalid", noExe.ErrorCode);
     }
 
+    [TestMethod]
+    public async Task Client_DownloadAndVerify_UnixSetGidIsNotReparsePoint_ButWindowsReparsePointIsRejected()
+    {
+        var checksumUrl = ChecksumUrl();
+
+        byte[] BuildZipWithAttributes(int externalAttributes)
+        {
+            using var ms = new MemoryStream();
+            using (var archive = new ZipArchive(ms, ZipArchiveMode.Create, leaveOpen: true))
+            {
+                var exe = archive.CreateEntry("DiskIoStats.exe");
+                using (var stream = exe.Open())
+                {
+                    stream.Write(Encoding.UTF8.GetBytes("exe"));
+                }
+
+                var regular = archive.CreateEntry("readme.txt");
+                regular.ExternalAttributes = externalAttributes;
+                using (var stream = regular.Open())
+                {
+                    stream.Write(Encoding.UTF8.GetBytes("hi"));
+                }
+            }
+            return ms.ToArray();
+        }
+
+        async Task<GitHubDownloadOutcome> RunWithAttributes(int attributes, string folderName)
+        {
+            var zipBytes = BuildZipWithAttributes(attributes);
+            var hash = Sha256Hex(zipBytes);
+            var handler = new StubHttpHandler
+            {
+                Responder = request => request.RequestUri!.AbsoluteUri == checksumUrl
+                    ? TextResponse($"{hash}  {ZipName}")
+                    : BytesResponse(zipBytes)
+            };
+            using var client = new GitHubUpdateClient(handler, disposeHandler: false);
+            return await client.DownloadAndVerifyAsync(
+                MakeRelease(ZipName, ZipDownloadUrl(), checksumUrl),
+                Path.Combine(_tempDir, folderName),
+                null,
+                CancellationToken.None);
+        }
+
+        // 高字 0x0400 是 Unix S_ISGID,不是 Windows ReparsePoint,不应误判为非法归档
+        var setgid = await RunWithAttributes(unchecked((int)0x0400_0000), "zip-unix-setgid");
+        Assert.IsTrue(setgid.Succeeded, $"Unix setgid 不应被误判为 ReparsePoint: {setgid.ErrorCode}");
+
+        // 低字 0x0400 是 Windows FILE_ATTRIBUTE_REPARSE_POINT,必须拒绝
+        var reparse = await RunWithAttributes(0x0400, "zip-windows-reparse");
+        Assert.IsFalse(reparse.Succeeded);
+        Assert.AreEqual("zip_invalid", reparse.ErrorCode);
+    }
+
     // ===== UpdateInstallEligibility =====
 
     [TestMethod]
@@ -871,9 +925,10 @@ public sealed class GitHubUpdaterTests
     {
         var root = Path.Combine(_tempDir, "normal");
         var appDir = Path.Combine(root, "app");
-        var payloadDir = Path.Combine(root, "payload");
-        var backupDir = Path.Combine(root, "backup");
         var stagingDir = Path.Combine(root, "staging");
+        // P2R-H2:与生产布局一致,backup/payload 位于 stagingDir 之下,才允许被安全删除
+        var payloadDir = Path.Combine(stagingDir, "payload");
+        var backupDir = Path.Combine(stagingDir, "backup");
         var logPath = Path.Combine(root, "update.log");
         Directory.CreateDirectory(Path.Combine(appDir, "old-sub"));
         Directory.CreateDirectory(Path.Combine(payloadDir, "old-sub"));
@@ -960,9 +1015,10 @@ public sealed class GitHubUpdaterTests
     {
         var root = Path.Combine(_tempDir, "rollback");
         var appDir = Path.Combine(root, "app");
-        var payloadDir = Path.Combine(root, "payload");
-        var backupDir = Path.Combine(root, "backup");
         var stagingDir = Path.Combine(root, "staging");
+        // P2R-H2:与生产布局一致,backup/payload 位于 stagingDir 之下,才允许被安全删除
+        var payloadDir = Path.Combine(stagingDir, "payload");
+        var backupDir = Path.Combine(stagingDir, "backup");
         var logPath = Path.Combine(root, "update.log");
         Directory.CreateDirectory(appDir);
         Directory.CreateDirectory(payloadDir);
@@ -992,16 +1048,99 @@ public sealed class GitHubUpdaterTests
             SkipRelaunch: true);
 
         var result = await RunApplyScriptAsync(plan, root);
-        Assert.AreNotEqual(0, result.ExitCode, "覆盖失败必须返回非 0");
+        Assert.AreEqual(60, result.ExitCode, "覆盖失败回滚应返回 60");
         Assert.AreEqual("old-exe", File.ReadAllText(Path.Combine(appDir, "DiskIoStats.exe")));
         Assert.AreEqual("orig-old", File.ReadAllText(Path.Combine(appDir, "old.txt")));
         Assert.AreEqual("orig-blocker", File.ReadAllText(Path.Combine(appDir, "blocker")));
         Assert.IsFalse(
             File.Exists(Path.Combine(appDir, "added.txt")),
             "回滚应删除部分覆盖时新增的文件");
+        Assert.IsFalse(Directory.Exists(backupDir), "回滚后应清理 backup 目录");
+        Assert.IsFalse(Directory.Exists(payloadDir), "回滚后应清理 payload 目录");
         Assert.IsTrue(File.Exists(logPath));
         var log = File.ReadAllText(logPath);
         StringAssert.Contains(log, "Overwrite failed");
+    }
+
+    /// <summary>
+    /// P2R-H2 回归:覆盖失败后回滚期间存在单文件复制失败(只读目标文件)时,
+    /// 必须返回 60 且保留 backupDir 供人工恢复;仅全量回滚成功时才清理 backupDir。
+    /// </summary>
+    [TestMethod]
+    public async Task ApplyScript_RollbackPartialFailure_Exit60_AndPreservesBackupForRecovery()
+    {
+        var script = UpdateApplyScriptBuilder.BuildScriptContent();
+        StringAssert.Contains(script, "function Test-SafeSubdirForDelete");
+        StringAssert.Contains(script, "function Remove-SafeSubdir");
+
+        var root = Path.Combine(_tempDir, "rollback-partial");
+        var appDir = Path.Combine(root, "app");
+        var stagingDir = Path.Combine(root, "staging");
+        var payloadDir = Path.Combine(stagingDir, "payload");
+        var backupDir = Path.Combine(stagingDir, "backup");
+        var logPath = Path.Combine(root, "update.log");
+        Directory.CreateDirectory(appDir);
+        Directory.CreateDirectory(payloadDir);
+
+        File.WriteAllText(Path.Combine(appDir, "DiskIoStats.exe"), "old-exe");
+        File.WriteAllText(Path.Combine(appDir, "old.txt"), "orig-old");
+        File.WriteAllText(Path.Combine(appDir, "blocker"), "orig-blocker");
+        // 只读目标文件:回滚 Copy-Tree -ContinueOnError $true 无法覆盖它,模拟单文件回滚失败
+        var lockedPath = Path.Combine(appDir, "locked.txt");
+        File.WriteAllText(lockedPath, "orig-locked");
+        File.SetAttributes(lockedPath, FileAttributes.ReadOnly);
+
+        File.WriteAllText(Path.Combine(payloadDir, "DiskIoStats.exe"), "new-exe");
+        File.WriteAllText(Path.Combine(payloadDir, "old.txt"), "new-old");
+        Directory.CreateDirectory(Path.Combine(payloadDir, "blocker"));
+        File.WriteAllText(Path.Combine(payloadDir, "blocker", "child.txt"), "new-child");
+
+        try
+        {
+            using var parent = StartShortLivedParent(10);
+            parent.WaitForExit();
+            var plan = new UpdateApplyPlan(
+                parent.Id,
+                appDir,
+                payloadDir,
+                backupDir,
+                Path.Combine(appDir, "DiskIoStats.exe"),
+                "DiskIoStats.exe",
+                logPath,
+                stagingDir,
+                WaitTimeoutSeconds: 5,
+                SkipRelaunch: true);
+
+            var result = await RunApplyScriptAsync(plan, root);
+
+            Assert.AreEqual(
+                60,
+                result.ExitCode,
+                $"stdout={result.StdOut}\nstderr={result.StdErr}\nlog={(File.Exists(logPath) ? File.ReadAllText(logPath) : "<none>")}");
+            Assert.AreEqual("orig-locked", File.ReadAllText(lockedPath));
+            Assert.AreEqual("old-exe", File.ReadAllText(Path.Combine(appDir, "DiskIoStats.exe")));
+            Assert.IsTrue(Directory.Exists(backupDir), "回滚存在单文件失败时 backupDir 必须保留供人工恢复");
+            Assert.IsTrue(File.Exists(Path.Combine(backupDir, "locked.txt")), "backup 中应保留原始文件");
+            Assert.IsFalse(Directory.Exists(payloadDir), "回滚后仍应清理已下载 payload");
+            var log = File.ReadAllText(logPath);
+            StringAssert.Contains(log, "Overwrite failed");
+            StringAssert.Contains(log, "backup kept at", "日志应记录保留 backup 路径");
+        }
+        finally
+        {
+            // 清理只读属性,避免临时目录删除失败
+            try
+            {
+                foreach (var file in Directory.GetFiles(root, "*", SearchOption.AllDirectories))
+                {
+                    File.SetAttributes(file, FileAttributes.Normal);
+                }
+            }
+            catch
+            {
+                // 清理失败不影响断言结论
+            }
+        }
     }
 
     [TestMethod]
@@ -1289,6 +1428,189 @@ public sealed class GitHubUpdaterTests
     }
 
     [TestMethod]
+    public void UpdateApplyScriptBuilder_ConservativelyWaitsUnreadableTraceHost_AndRelaunchesOnFailure()
+    {
+        var script = UpdateApplyScriptBuilder.BuildScriptContent();
+        Assert.IsTrue(script.All(ch => ch <= 127), "脚本必须保持纯 ASCII");
+
+        // H-4: 失败分支重拉原程序的辅助函数(保留 skipRelaunch 语义)
+        StringAssert.Contains(script, "function Try-RelaunchOriginal");
+        StringAssert.Contains(script, "if ($skipRelaunch) { return }");
+        StringAssert.Contains(script, "[System.IO.File]::Exists($exePath)");
+        StringAssert.Contains(script, "Start-Process -FilePath $exePath -WorkingDirectory $appDir | Out-Null");
+
+        // H-4: 路径为空/不可读(典型为提权 TraceHost)时保守加入 $alive,而不是首轮即 break
+        StringAssert.Contains(script, "elseif ([string]::IsNullOrWhiteSpace($procPath)) {");
+        StringAssert.Contains(script, "$traceDeadline = (Get-Date).AddSeconds(10)");
+
+        // H-4: 前置失败分支在退出前重拉原程序,退出码保持不变
+        foreach (var exitCode in new[] { 30, 40, 41, 42, 50, 90 })
+        {
+            var exitIndex = script.IndexOf("exit " + exitCode, StringComparison.Ordinal);
+            Assert.IsTrue(exitIndex >= 0, $"脚本应保留 exit {exitCode} 分支");
+            var windowStart = Math.Max(0, exitIndex - 300);
+            var preceding = script.Substring(windowStart, exitIndex - windowStart);
+            Assert.IsTrue(
+                preceding.Contains("Try-RelaunchOriginal", StringComparison.Ordinal),
+                $"exit {exitCode} 前应调用 Try-RelaunchOriginal");
+        }
+    }
+
+    [DataTestMethod]
+    [DataRow("app-missing", 40)]
+    [DataRow("payload-missing", 41)]
+    [DataRow("payload-exe-missing", 42)]
+    public async Task ApplyScript_PreApplyFailure_ExitsNonZero_AndLeavesAppDirUntouched(string scenario, int expectedExitCode)
+    {
+        var root = Path.Combine(_tempDir, "pre-" + scenario);
+        var appDir = Path.Combine(root, "app");
+        var payloadDir = Path.Combine(root, "payload");
+        var backupDir = Path.Combine(root, "backup");
+        var stagingDir = Path.Combine(root, "staging");
+        var logPath = Path.Combine(root, "update.log");
+        var exePath = Path.Combine(appDir, "DiskIoStats.exe");
+
+        if (scenario != "app-missing")
+        {
+            Directory.CreateDirectory(appDir);
+            File.WriteAllText(exePath, "old-exe");
+            File.WriteAllText(Path.Combine(appDir, "old.txt"), "old-content");
+        }
+        if (scenario == "payload-exe-missing")
+        {
+            Directory.CreateDirectory(payloadDir);
+            File.WriteAllText(Path.Combine(payloadDir, "other.txt"), "new-content");
+        }
+
+        using var parent = StartShortLivedParent(10);
+        parent.WaitForExit();
+        var plan = new UpdateApplyPlan(
+            parent.Id,
+            appDir,
+            payloadDir,
+            backupDir,
+            exePath,
+            "DiskIoStats.exe",
+            logPath,
+            stagingDir,
+            WaitTimeoutSeconds: 5,
+            SkipRelaunch: true);
+
+        var result = await RunApplyScriptAsync(plan, root);
+
+        Assert.AreEqual(
+            expectedExitCode,
+            result.ExitCode,
+            $"stdout={result.StdOut}\nstderr={result.StdErr}\nlog={(File.Exists(logPath) ? File.ReadAllText(logPath) : "<none>")}");
+        Assert.IsFalse(Directory.Exists(backupDir), "前置失败不应创建 backup");
+        if (scenario != "app-missing")
+        {
+            Assert.AreEqual("old-exe", File.ReadAllText(exePath));
+            Assert.AreEqual("old-content", File.ReadAllText(Path.Combine(appDir, "old.txt")));
+        }
+        if (scenario == "payload-exe-missing")
+        {
+            Assert.AreEqual("new-content", File.ReadAllText(Path.Combine(payloadDir, "other.txt")));
+        }
+        Assert.IsTrue(File.Exists(logPath), "前置失败应写入日志");
+    }
+
+    [TestMethod]
+    public async Task ApplyScript_PreApplyFailure_WithoutSkipRelaunch_RelaunchesOriginalExecutable()
+    {
+        var root = Path.Combine(_tempDir, "relaunch");
+        var appDir = Path.Combine(root, "app");
+        var payloadDir = Path.Combine(root, "payload-missing");
+        var backupDir = Path.Combine(root, "backup");
+        var stagingDir = Path.Combine(root, "staging");
+        var logPath = Path.Combine(root, "update.log");
+        var exePath = Path.Combine(appDir, "DiskIoStats.exe");
+        Directory.CreateDirectory(appDir);
+
+        // R-H6: 端到端验证 Try-RelaunchOriginal —— 用系统自带 whoami.exe 作为占位原程序,
+        // 立即退出、无副作用,无需额外编译可执行文件。
+        var whoami = Path.Combine(Environment.SystemDirectory, "whoami.exe");
+        Assert.IsTrue(File.Exists(whoami), $"找不到系统 whoami.exe: {whoami}");
+        File.Copy(whoami, exePath);
+
+        using var parent = StartShortLivedParent(10);
+        parent.WaitForExit();
+        var plan = new UpdateApplyPlan(
+            parent.Id,
+            appDir,
+            payloadDir,
+            backupDir,
+            exePath,
+            "DiskIoStats.exe",
+            logPath,
+            stagingDir,
+            WaitTimeoutSeconds: 5,
+            SkipRelaunch: false);
+
+        var result = await RunApplyScriptAsync(plan, root);
+
+        Assert.AreEqual(
+            41,
+            result.ExitCode,
+            $"stdout={result.StdOut}\nstderr={result.StdErr}\nlog={(File.Exists(logPath) ? File.ReadAllText(logPath) : "<none>")}");
+        Assert.IsTrue(File.Exists(logPath), "前置失败应写入日志");
+        var log = File.ReadAllText(logPath);
+        StringAssert.Contains(log, "Payload directory missing");
+        StringAssert.Contains(log, "Relaunched original executable: " + exePath,
+            "SkipRelaunch=false 时前置失败分支必须真实调用 Try-RelaunchOriginal");
+        Assert.IsFalse(Directory.Exists(backupDir), "前置失败不应创建 backup");
+    }
+
+    [TestMethod]
+    public async Task UpdateApplyScriptBuilder_TestProcessAlive_TreatsUnreadableHasExitedAsAlive()
+    {
+        var script = UpdateApplyScriptBuilder.BuildScriptContent();
+        var start = script.IndexOf("function Test-ProcessAlive", StringComparison.Ordinal);
+        Assert.IsTrue(start >= 0, "脚本应包含 Test-ProcessAlive 函数");
+        var end = script.IndexOf("\n}\n", start, StringComparison.Ordinal);
+        Assert.IsTrue(end > start, "应能定位 Test-ProcessAlive 函数结尾");
+        var functionText = script.Substring(start, end + 3 - start);
+
+        // 用 PowerShell 直接执行生成脚本中的真实 Test-ProcessAlive 函数:
+        // 模拟对象覆盖 HasExited 抛 Access denied / 已退出 / 运行中 / 进程不存在四种情况。
+        var probeScript = "$ErrorActionPreference = 'Stop'\n"
+            + functionText
+            + "\n"
+            + """
+$elevated = [pscustomobject]@{}
+$elevated | Add-Member -MemberType ScriptProperty -Name HasExited -Value { throw [System.UnauthorizedAccessException]::new('Access is denied') }
+$exited = [pscustomobject]@{ HasExited = $true }
+$running = [pscustomobject]@{ HasExited = $false }
+$global:mockProc = $null
+function global:Get-Process { param([int]$Id, $ErrorAction) return $global:mockProc }
+
+$global:mockProc = $elevated
+$elevatedResult = Test-ProcessAlive -ProcessId 4242
+$global:mockProc = $exited
+$exitedResult = Test-ProcessAlive -ProcessId 4242
+$global:mockProc = $running
+$runningResult = Test-ProcessAlive -ProcessId 4242
+$global:mockProc = $null
+$missingResult = Test-ProcessAlive -ProcessId 4242
+Write-Output ("elevated={0};exited={1};running={2};missing={3}" -f $elevatedResult, $exitedResult, $runningResult, $missingResult)
+""";
+
+        var probePath = Path.Combine(_tempDir, "test-process-alive-probe.ps1");
+        File.WriteAllText(probePath, probeScript, new UTF8Encoding(false));
+
+        var result = await RunPowerShellFileAsync(probePath);
+
+        Assert.AreEqual(
+            0,
+            result.ExitCode,
+            $"stdout={result.StdOut}\nstderr={result.StdErr}");
+        StringAssert.Contains(
+            result.StdOut,
+            "elevated=True;exited=False;running=True;missing=False",
+            "HasExited 抛 Access denied 时必须保守返回 alive,已退出/不存在返回 false");
+    }
+
+    [TestMethod]
     public void GitHubReleaseParser_RejectsPathSeparatorsInZipAssetName()
     {
         foreach (var badName in new[]
@@ -1484,6 +1806,11 @@ public sealed class GitHubUpdaterTests
         File.WriteAllText(scriptPath, plan.BuildScriptContent(), utf8);
         File.WriteAllText(planPath, JsonSerializer.Serialize(plan, new JsonSerializerOptions { WriteIndented = true }), utf8);
 
+        return await RunPowerShellFileAsync(scriptPath, "-PlanPath", planPath);
+    }
+
+    private static async Task<ScriptRunResult> RunPowerShellFileAsync(string scriptPath, params string[] extraArgs)
+    {
         var startInfo = new ProcessStartInfo
         {
             FileName = UpdateInstaller.ResolvePowerShellPath(),
@@ -1498,8 +1825,10 @@ public sealed class GitHubUpdaterTests
         startInfo.ArgumentList.Add("Bypass");
         startInfo.ArgumentList.Add("-File");
         startInfo.ArgumentList.Add(scriptPath);
-        startInfo.ArgumentList.Add("-PlanPath");
-        startInfo.ArgumentList.Add(planPath);
+        foreach (var arg in extraArgs)
+        {
+            startInfo.ArgumentList.Add(arg);
+        }
 
         using var process = Process.Start(startInfo)!;
         var stdoutTask = process.StandardOutput.ReadToEndAsync();

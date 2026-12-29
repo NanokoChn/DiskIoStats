@@ -1022,7 +1022,7 @@
                                 <!-- 多序列图例:磁盘/应用来源用颜色区分,实线=读取,虚线=写入 -->
                                 <StackPanel Orientation="Horizontal" Margin="0,8,0,0" VerticalAlignment="Center"
                                             Visibility="{Binding IsSeriesMode, Converter={StaticResource BooleanToVisibilityConverter}}">
-                                    <ItemsControl ItemsSource="{Binding TrendSeries}">
+                                    <ItemsControl x:Name="TrendLegendItems" ItemsSource="{Binding TrendSeries}">
                                         <ItemsControl.ItemsPanel>
                                             <ItemsPanelTemplate>
                                                 <StackPanel Orientation="Horizontal"/>
@@ -1474,7 +1474,7 @@
                                     <TextBlock Text="{Binding AnomalyTotalText}" FontSize="18" FontWeight="Normal"
                                                FontFamily="Consolas"
                                                Foreground="{DynamicResource ForegroundBrush}" Margin="0,4,0,0"/>
-                                    <TextBlock Text="{Binding AnomalyCountDeltaText}" FontSize="10" Margin="0,4,0,0"
+                                    <TextBlock x:Name="AnomalyCountDeltaTextBlock" Text="{Binding AnomalyCountDeltaText}" FontSize="10" Margin="0,4,0,0"
                                                Foreground="{Binding AnomalyCountDeltaText, Converter={StaticResource DeltaToForegroundConverter}}"/>
                                 </StackPanel>
                             </Border>
@@ -1504,7 +1504,7 @@
                                                FontFamily="Consolas"
                                                Foreground="{DynamicResource WriteMetricBrush}" Margin="0,4,0,0"
                                                TextTrimming="CharacterEllipsis"/>
-                                    <TextBlock Text="{Binding AnomalyPeakDeltaText}" FontSize="10" Margin="0,4,0,0"
+                                    <TextBlock x:Name="AnomalyPeakDeltaTextBlock" Text="{Binding AnomalyPeakDeltaText}" FontSize="10" Margin="0,4,0,0"
                                                Foreground="{Binding AnomalyPeakDeltaText, Converter={StaticResource DeltaToForegroundConverter}}"/>
                                 </StackPanel>
                             </Border>
@@ -1858,7 +1858,7 @@
                                                FontFamily="Consolas"
                                                Foreground="{DynamicResource ReadMetricBrush}" Margin="0,4,0,0"
                                                TextTrimming="CharacterEllipsis"/>
-                                    <TextBlock Text="{Binding ReportReadDeltaText}" FontSize="10" Margin="0,4,0,0"
+                                    <TextBlock x:Name="ReportReadDeltaTextBlock" Text="{Binding ReportReadDeltaText}" FontSize="10" Margin="0,4,0,0"
                                                Foreground="{Binding ReportReadDeltaText, Converter={StaticResource DeltaToForegroundConverter}}"/>
                                 </StackPanel>
                             </Border>
@@ -1870,7 +1870,7 @@
                                                FontFamily="Consolas"
                                                Foreground="{DynamicResource WriteMetricBrush}" Margin="0,4,0,0"
                                                TextTrimming="CharacterEllipsis"/>
-                                    <TextBlock Text="{Binding ReportWriteDeltaText}" FontSize="10" Margin="0,4,0,0"
+                                    <TextBlock x:Name="ReportWriteDeltaTextBlock" Text="{Binding ReportWriteDeltaText}" FontSize="10" Margin="0,4,0,0"
                                                Foreground="{Binding ReportWriteDeltaText, Converter={StaticResource DeltaToForegroundConverter}}"/>
                                 </StackPanel>
                             </Border>
@@ -1881,7 +1881,7 @@
                                     <TextBlock Text="{Binding ReportAnomalyTotalText}" FontSize="18" FontWeight="Normal"
                                                FontFamily="Consolas"
                                                Foreground="{DynamicResource ForegroundBrush}" Margin="0,4,0,0"/>
-                                    <TextBlock Text="{Binding ReportAnomalyDeltaText}" FontSize="10" Margin="0,4,0,0"
+                                    <TextBlock x:Name="ReportAnomalyDeltaTextBlock" Text="{Binding ReportAnomalyDeltaText}" FontSize="10" Margin="0,4,0,0"
                                                Foreground="{Binding ReportAnomalyDeltaText, Converter={StaticResource DeltaToForegroundConverter}}"/>
                                 </StackPanel>
                             </Border>
@@ -1980,88 +1980,106 @@
                                            Foreground="{DynamicResource MutedForegroundBrush}"/>
                                 <TextBlock Text="{loc:Tr History.Report.Heatmap.Subtitle}" FontSize="10"
                                            Foreground="{DynamicResource HintForegroundBrush}" Margin="0,0,0,8" Opacity="0.85"/>
-                                <ScrollViewer MaxHeight="260" VerticalScrollBarVisibility="Hidden" HorizontalScrollBarVisibility="Disabled">
-                                    <StackPanel>
-                                        <!-- 小时表头 0~23 -->
-                                        <Grid Margin="84,0,0,2">
-                                            <ItemsControl ItemsSource="{Binding HeatmapHourLabels}"
-                                                          HorizontalAlignment="Stretch">
-                                                <ItemsControl.ItemsPanel>
-                                                    <ItemsPanelTemplate>
-                                                        <UniformGrid Rows="1" Columns="24"/>
-                                                    </ItemsPanelTemplate>
-                                                </ItemsControl.ItemsPanel>
-                                                <ItemsControl.ItemTemplate>
-                                                    <DataTemplate>
-                                                        <TextBlock Text="{Binding}" FontSize="8" HorizontalAlignment="Center"
-                                                                   Foreground="{DynamicResource HintForegroundBrush}"/>
-                                                    </DataTemplate>
-                                                </ItemsControl.ItemTemplate>
-                                            </ItemsControl>
-                                        </Grid>
-                                        <!-- 每行:日期 + 24 小时格 -->
-                                        <ItemsControl ItemsSource="{Binding HeatmapRows}">
-                                            <ItemsControl.ItemTemplate>
-                                                <DataTemplate>
-                                                    <Grid Margin="0,2">
-                                                        <Grid.ColumnDefinitions>
-                                                            <ColumnDefinition Width="84"/>
-                                                            <ColumnDefinition Width="*"/>
-                                                        </Grid.ColumnDefinitions>
-                                                        <TextBlock Grid.Column="0" Text="{Binding DayText}" FontSize="12" FontFamily="Consolas"
-                                                                   VerticalAlignment="Center" Foreground="{DynamicResource MutedForegroundBrush}"/>
-                                                        <ItemsControl Grid.Column="1" ItemsSource="{Binding Cells}">
-                                                            <ItemsControl.ItemsPanel>
-                                                                <ItemsPanelTemplate>
-                                                                    <UniformGrid Rows="1" Columns="24"/>
-                                                                </ItemsPanelTemplate>
-                                                            </ItemsControl.ItemsPanel>
-                                                            <ItemsControl.ItemTemplate>
-                                                                <DataTemplate>
-                                                                    <Button Width="14" Height="14"
-                                                                            MinWidth="0" MinHeight="0"
-                                                                            Margin="1"
-                                                                            Padding="0"
-                                                                            Background="Transparent"
-                                                                            BorderThickness="0"
-                                                                            Cursor="Hand"
-                                                                            ToolTipService.InitialShowDelay="50"
-                                                                            ToolTipService.BetweenShowDelay="50"
-                                                                            ToolTip="{Binding Tooltip}"
-                                                                            Command="{Binding DataContext.SelectHeatCellCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
-                                                                            CommandParameter="{Binding}">
-                                                                        <Button.Template>
-                                                                            <ControlTemplate TargetType="Button">
-                                                                                <Border x:Name="CellBorder"
-                                                                                        Width="14" Height="14"
-                                                                                        CornerRadius="2"
-                                                                                        BorderBrush="Transparent"
-                                                                                        BorderThickness="1">
-                                                                                    <Border.Background>
-                                                                                        <MultiBinding Converter="{StaticResource SmartHeatmapColorConverter}">
-                                                                                            <Binding Path="Ratio"/>
-                                                                                            <Binding Path="HasData"/>
-                                                                                        </MultiBinding>
-                                                                                    </Border.Background>
-                                                                                </Border>
-                                                                                <ControlTemplate.Triggers>
-                                                                                    <Trigger Property="IsMouseOver" Value="True">
-                                                                                        <Setter TargetName="CellBorder" Property="BorderBrush"
-                                                                                                Value="{DynamicResource AccentBrush}"/>
-                                                                                    </Trigger>
-                                                                                </ControlTemplate.Triggers>
-                                                                            </ControlTemplate>
-                                                                        </Button.Template>
-                                                                    </Button>
-                                                                </DataTemplate>
-                                                            </ItemsControl.ItemTemplate>
-                                                        </ItemsControl>
-                                                    </Grid>
-                                                </DataTemplate>
-                                            </ItemsControl.ItemTemplate>
-                                        </ItemsControl>
-                                    </StackPanel>
-                                </ScrollViewer>
+                                <!-- 小时表头固定在滚动区外,滚动时保持可见 -->
+                                <Grid Margin="84,0,0,2">
+                                    <ItemsControl ItemsSource="{Binding HeatmapHourLabels}"
+                                                  HorizontalAlignment="Stretch">
+                                        <ItemsControl.ItemsPanel>
+                                            <ItemsPanelTemplate>
+                                                <UniformGrid Rows="1" Columns="24"/>
+                                            </ItemsPanelTemplate>
+                                        </ItemsControl.ItemsPanel>
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <TextBlock Text="{Binding}" FontSize="8" HorizontalAlignment="Center"
+                                                           Foreground="{DynamicResource HintForegroundBrush}"/>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </Grid>
+                                <!-- 每行:日期 + 24 小时格;H-23:内置虚拟化滚动容器,
+                                     长区间(如 365 天)只实例化可视区行,避免一次性创建上万个单元格 -->
+                                <ItemsControl x:Name="DailyHeatmapItems" ItemsSource="{Binding HeatmapRows}"
+                                              MaxHeight="260"
+                                              VirtualizingPanel.IsVirtualizing="True"
+                                              VirtualizingPanel.VirtualizationMode="Recycling"
+                                              ScrollViewer.CanContentScroll="True"
+                                              ScrollViewer.VerticalScrollBarVisibility="Hidden"
+                                              ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                                    <ItemsControl.ItemsPanel>
+                                        <ItemsPanelTemplate>
+                                            <VirtualizingStackPanel/>
+                                        </ItemsPanelTemplate>
+                                    </ItemsControl.ItemsPanel>
+                                    <ItemsControl.Template>
+                                        <ControlTemplate TargetType="ItemsControl">
+                                            <ScrollViewer CanContentScroll="True"
+                                                          Focusable="False"
+                                                          VerticalScrollBarVisibility="{TemplateBinding ScrollViewer.VerticalScrollBarVisibility}"
+                                                          HorizontalScrollBarVisibility="{TemplateBinding ScrollViewer.HorizontalScrollBarVisibility}">
+                                                <ItemsPresenter SnapsToDevicePixels="{TemplateBinding SnapsToDevicePixels}"/>
+                                            </ScrollViewer>
+                                        </ControlTemplate>
+                                    </ItemsControl.Template>
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Grid Margin="0,2">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="84"/>
+                                                    <ColumnDefinition Width="*"/>
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Grid.Column="0" Text="{Binding DayText}" FontSize="12" FontFamily="Consolas"
+                                                           VerticalAlignment="Center" Foreground="{DynamicResource MutedForegroundBrush}"/>
+                                                <ItemsControl Grid.Column="1" ItemsSource="{Binding Cells}">
+                                                    <ItemsControl.ItemsPanel>
+                                                        <ItemsPanelTemplate>
+                                                            <UniformGrid Rows="1" Columns="24"/>
+                                                        </ItemsPanelTemplate>
+                                                    </ItemsControl.ItemsPanel>
+                                                    <ItemsControl.ItemTemplate>
+                                                        <DataTemplate>
+                                                            <Button Width="14" Height="14"
+                                                                    MinWidth="0" MinHeight="0"
+                                                                    Margin="1"
+                                                                    Padding="0"
+                                                                    Background="Transparent"
+                                                                    BorderThickness="0"
+                                                                    Cursor="Hand"
+                                                                    ToolTipService.InitialShowDelay="50"
+                                                                    ToolTipService.BetweenShowDelay="50"
+                                                                    ToolTip="{Binding Tooltip}"
+                                                                    Command="{Binding DataContext.SelectHeatCellCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                                    CommandParameter="{Binding}">
+                                                                <Button.Template>
+                                                                    <ControlTemplate TargetType="Button">
+                                                                        <Border x:Name="CellBorder"
+                                                                                Width="14" Height="14"
+                                                                                CornerRadius="2"
+                                                                                BorderBrush="Transparent"
+                                                                                BorderThickness="1">
+                                                                            <Border.Background>
+                                                                                <MultiBinding Converter="{StaticResource SmartHeatmapColorConverter}">
+                                                                                    <Binding Path="Ratio"/>
+                                                                                    <Binding Path="HasData"/>
+                                                                                </MultiBinding>
+                                                                            </Border.Background>
+                                                                        </Border>
+                                                                        <ControlTemplate.Triggers>
+                                                                            <Trigger Property="IsMouseOver" Value="True">
+                                                                                <Setter TargetName="CellBorder" Property="BorderBrush"
+                                                                                        Value="{DynamicResource AccentBrush}"/>
+                                                                            </Trigger>
+                                                                        </ControlTemplate.Triggers>
+                                                                    </ControlTemplate>
+                                                                </Button.Template>
+                                                            </Button>
+                                                        </DataTemplate>
+                                                    </ItemsControl.ItemTemplate>
+                                                </ItemsControl>
+                                            </Grid>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
                                 <!-- 色阶图例 -->
                                 <StackPanel Orientation="Horizontal" Margin="84,8,0,0" VerticalAlignment="Center">
                                     <TextBlock Text="{loc:Tr History.Heatmap.Legend.Less}" FontSize="11" Foreground="{DynamicResource HintForegroundBrush}" VerticalAlignment="Center"/>
@@ -2833,89 +2851,109 @@
                                 <TextBlock Style="{StaticResource SmartDegradedTextStyle}" Text="{Binding SmartDiskHeatmapStatusText}"
                                            Margin="0,2,0,8"
                                            Visibility="{Binding HasSmartDiskHeatmapStatus, Converter={StaticResource BooleanToVisibilityConverter}}"/>
-                                <ScrollViewer MaxHeight="260" VerticalScrollBarVisibility="Hidden" HorizontalScrollBarVisibility="Disabled"
-                                              Visibility="{Binding HasSmartDiskHeatmap, Converter={StaticResource BooleanToVisibilityConverter}}">
-                                    <StackPanel>
-                                        <!-- 盘表头:每列一个规范化映射盘 -->
-                                        <Grid Margin="84,0,0,2">
-                                            <ItemsControl ItemsSource="{Binding SmartDiskHeatmapDiskLabels}"
-                                                          HorizontalAlignment="Stretch">
-                                                <ItemsControl.ItemsPanel>
-                                                    <ItemsPanelTemplate>
-                                                        <UniformGrid Rows="1" Columns="{Binding SmartDiskHeatmapDiskLabels.Count}"/>
-                                                    </ItemsPanelTemplate>
-                                                </ItemsControl.ItemsPanel>
-                                                <ItemsControl.ItemTemplate>
-                                                    <DataTemplate>
-                                                        <TextBlock Text="{Binding}" FontSize="10" HorizontalAlignment="Center"
-                                                                   Foreground="{DynamicResource HintForegroundBrush}"/>
-                                                    </DataTemplate>
-                                                </ItemsControl.ItemTemplate>
-                                            </ItemsControl>
-                                        </Grid>
-                                        <!-- 每行:日期 + 每盘一格 -->
-                                        <ItemsControl x:Name="SmartDiskHeatmapItems" ItemsSource="{Binding SmartDiskHeatmapRows}">
+                                <!-- H-23:原外层 ScrollViewer 改为由 ItemsControl 内置虚拟化滚动容器承载,
+                                     可见性从 ScrollViewer 迁到包裹表头与列表的 StackPanel -->
+                                <StackPanel Visibility="{Binding HasSmartDiskHeatmap, Converter={StaticResource BooleanToVisibilityConverter}}">
+                                    <!-- 盘表头:每列一个规范化映射盘;固定在滚动区外,滚动时保持可见 -->
+                                    <Grid Margin="84,0,0,2">
+                                        <ItemsControl ItemsSource="{Binding SmartDiskHeatmapDiskLabels}"
+                                                      HorizontalAlignment="Stretch">
+                                            <ItemsControl.ItemsPanel>
+                                                <ItemsPanelTemplate>
+                                                    <UniformGrid Rows="1" Columns="{Binding SmartDiskHeatmapDiskLabels.Count}"/>
+                                                </ItemsPanelTemplate>
+                                            </ItemsControl.ItemsPanel>
                                             <ItemsControl.ItemTemplate>
                                                 <DataTemplate>
-                                                    <Grid Margin="0,2">
-                                                        <Grid.ColumnDefinitions>
-                                                            <ColumnDefinition Width="84"/>
-                                                            <ColumnDefinition Width="*"/>
-                                                        </Grid.ColumnDefinitions>
-                                                        <TextBlock Grid.Column="0" Text="{Binding DayText}" FontSize="12" FontFamily="Consolas"
-                                                                   VerticalAlignment="Center" Foreground="{DynamicResource MutedForegroundBrush}"/>
-                                                        <ItemsControl Grid.Column="1" ItemsSource="{Binding Cells}">
-                                                            <ItemsControl.ItemsPanel>
-                                                                <ItemsPanelTemplate>
-                                                                    <UniformGrid Rows="1" Columns="{Binding Cells.Count}"/>
-                                                                </ItemsPanelTemplate>
-                                                            </ItemsControl.ItemsPanel>
-                                                            <ItemsControl.ItemTemplate>
-                                                                <DataTemplate>
-                                                                    <Button Width="36" Height="18"
-                                                                            MinWidth="0" MinHeight="0"
-                                                                            Margin="1"
-                                                                            Padding="0"
-                                                                            Background="Transparent"
-                                                                            BorderThickness="0"
-                                                                            Cursor="Hand"
-                                                                            ToolTipService.InitialShowDelay="50"
-                                                                            ToolTipService.BetweenShowDelay="50"
-                                                                            ToolTip="{Binding Tooltip}"
-                                                                            Command="{Binding DataContext.SelectSmartDiskHeatCellCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
-                                                                            CommandParameter="{Binding}">
-                                                                        <Button.Template>
-                                                                            <ControlTemplate TargetType="Button">
-                                                                                <Border x:Name="CellBorder"
-                                                                                        Width="36" Height="18"
-                                                                                        CornerRadius="2"
-                                                                                        BorderBrush="Transparent"
-                                                                                        BorderThickness="1">
-                                                                                    <Border.Background>
-                                                                                        <MultiBinding Converter="{StaticResource SmartHeatmapColorConverter}">
-                                                                                            <Binding Path="Ratio"/>
-                                                                                            <Binding Path="HasData"/>
-                                                                                        </MultiBinding>
-                                                                                    </Border.Background>
-                                                                                </Border>
-                                                                                <ControlTemplate.Triggers>
-                                                                                    <Trigger Property="IsMouseOver" Value="True">
-                                                                                        <Setter TargetName="CellBorder" Property="BorderBrush"
-                                                                                                Value="{DynamicResource AccentBrush}"/>
-                                                                                    </Trigger>
-                                                                                </ControlTemplate.Triggers>
-                                                                            </ControlTemplate>
-                                                                        </Button.Template>
-                                                                    </Button>
-                                                                </DataTemplate>
-                                                            </ItemsControl.ItemTemplate>
-                                                        </ItemsControl>
-                                                    </Grid>
+                                                    <TextBlock Text="{Binding}" FontSize="10" HorizontalAlignment="Center"
+                                                               Foreground="{DynamicResource HintForegroundBrush}"/>
                                                 </DataTemplate>
                                             </ItemsControl.ItemTemplate>
                                         </ItemsControl>
-                                    </StackPanel>
-                                </ScrollViewer>
+                                    </Grid>
+                                    <!-- 每行:日期 + 每盘一格;内置虚拟化滚动容器,长区间只实例化可视区行 -->
+                                    <ItemsControl x:Name="SmartDiskHeatmapItems" ItemsSource="{Binding SmartDiskHeatmapRows}"
+                                                  MaxHeight="260"
+                                                  VirtualizingPanel.IsVirtualizing="True"
+                                                  VirtualizingPanel.VirtualizationMode="Recycling"
+                                                  ScrollViewer.CanContentScroll="True"
+                                                  ScrollViewer.VerticalScrollBarVisibility="Hidden"
+                                                  ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                                        <ItemsControl.ItemsPanel>
+                                            <ItemsPanelTemplate>
+                                                <VirtualizingStackPanel/>
+                                            </ItemsPanelTemplate>
+                                        </ItemsControl.ItemsPanel>
+                                        <ItemsControl.Template>
+                                            <ControlTemplate TargetType="ItemsControl">
+                                                <ScrollViewer CanContentScroll="True"
+                                                              Focusable="False"
+                                                              VerticalScrollBarVisibility="{TemplateBinding ScrollViewer.VerticalScrollBarVisibility}"
+                                                              HorizontalScrollBarVisibility="{TemplateBinding ScrollViewer.HorizontalScrollBarVisibility}">
+                                                    <ItemsPresenter SnapsToDevicePixels="{TemplateBinding SnapsToDevicePixels}"/>
+                                                </ScrollViewer>
+                                            </ControlTemplate>
+                                        </ItemsControl.Template>
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <Grid Margin="0,2">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="84"/>
+                                                        <ColumnDefinition Width="*"/>
+                                                    </Grid.ColumnDefinitions>
+                                                    <TextBlock Grid.Column="0" Text="{Binding DayText}" FontSize="12" FontFamily="Consolas"
+                                                               VerticalAlignment="Center" Foreground="{DynamicResource MutedForegroundBrush}"/>
+                                                    <ItemsControl Grid.Column="1" ItemsSource="{Binding Cells}">
+                                                        <ItemsControl.ItemsPanel>
+                                                            <ItemsPanelTemplate>
+                                                                <UniformGrid Rows="1" Columns="{Binding Cells.Count}"/>
+                                                            </ItemsPanelTemplate>
+                                                        </ItemsControl.ItemsPanel>
+                                                        <ItemsControl.ItemTemplate>
+                                                            <DataTemplate>
+                                                                <Button Width="36" Height="18"
+                                                                        MinWidth="0" MinHeight="0"
+                                                                        Margin="1"
+                                                                        Padding="0"
+                                                                        Background="Transparent"
+                                                                        BorderThickness="0"
+                                                                        Cursor="Hand"
+                                                                        ToolTipService.InitialShowDelay="50"
+                                                                        ToolTipService.BetweenShowDelay="50"
+                                                                        ToolTip="{Binding Tooltip}"
+                                                                        Command="{Binding DataContext.SelectSmartDiskHeatCellCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                                        CommandParameter="{Binding}">
+                                                                    <Button.Template>
+                                                                        <ControlTemplate TargetType="Button">
+                                                                            <Border x:Name="CellBorder"
+                                                                                    Width="36" Height="18"
+                                                                                    CornerRadius="2"
+                                                                                    BorderBrush="Transparent"
+                                                                                    BorderThickness="1">
+                                                                                <Border.Background>
+                                                                                    <MultiBinding Converter="{StaticResource SmartHeatmapColorConverter}">
+                                                                                        <Binding Path="Ratio"/>
+                                                                                        <Binding Path="HasData"/>
+                                                                                    </MultiBinding>
+                                                                                </Border.Background>
+                                                                            </Border>
+                                                                            <ControlTemplate.Triggers>
+                                                                                <Trigger Property="IsMouseOver" Value="True">
+                                                                                    <Setter TargetName="CellBorder" Property="BorderBrush"
+                                                                                            Value="{DynamicResource AccentBrush}"/>
+                                                                                </Trigger>
+                                                                            </ControlTemplate.Triggers>
+                                                                        </ControlTemplate>
+                                                                    </Button.Template>
+                                                                </Button>
+                                                            </DataTemplate>
+                                                        </ItemsControl.ItemTemplate>
+                                                    </ItemsControl>
+                                                </Grid>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </StackPanel>
                                 <!-- 色阶图例 -->
                                 <StackPanel Orientation="Horizontal" Margin="84,8,0,0" VerticalAlignment="Center"
                                             Visibility="{Binding HasSmartDiskHeatmap, Converter={StaticResource BooleanToVisibilityConverter}}">

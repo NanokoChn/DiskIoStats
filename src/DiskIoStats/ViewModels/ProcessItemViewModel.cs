@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using System.Diagnostics;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Media;
 using DiskIoStats.Anomaly;
@@ -354,12 +355,22 @@ public partial class ProcessItemViewModel : ObservableObject
             ? $"/select,\"{target}\""
             : $"\"{target}\"";
 
-        Process.Start(new ProcessStartInfo
+        try
         {
-            FileName = "explorer.exe",
-            Arguments = arguments,
-            UseShellExecute = true
-        });
+            Process.Start(new ProcessStartInfo
+            {
+                FileName = "explorer.exe",
+                Arguments = arguments,
+                UseShellExecute = true
+            });
+        }
+        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception
+            or InvalidOperationException
+            or NotSupportedException)
+        {
+            // M-Low:资源管理器启动失败不得以异常弹框打断主界面。
+            ErrorLogger.Log(ex, "ProcessItemViewModel.OpenLocation");
+        }
     }
 
     [RelayCommand]
@@ -400,7 +411,15 @@ public partial class ProcessItemViewModel : ObservableObject
     {
         if (!string.IsNullOrWhiteSpace(ExecutablePath))
         {
-            Clipboard.SetText(ExecutablePath);
+            try
+            {
+                Clipboard.SetText(ExecutablePath);
+            }
+            catch (Exception ex) when (ex is ExternalException or InvalidOperationException)
+            {
+                // M-Low:剪贴板被占用(COMException,派生自 ExternalException)或线程状态异常不得弹框中断界面。
+                ErrorLogger.Log(ex, "ProcessItemViewModel.CopyExecutablePath");
+            }
         }
     }
 
@@ -422,6 +441,20 @@ public partial class ProcessItemViewModel : ObservableObject
         {
             Source = AnomalySuspectSource.ProcessIo
         };
+    }
+
+    /// <summary>
+    /// M-Low:清零本行"本次启动后"累计与展示文本,供 ProcessListViewModel.ResetSinceStart
+    /// 同步已有行(含已退出但仍保留在列表中的行),避免重置后仍显示旧累计。
+    /// </summary>
+    internal void ResetSinceStart()
+    {
+        SinceStartReadBytes = 0;
+        SinceStartWriteBytes = 0;
+        SinceStartReadText = "0 B";
+        SinceStartWriteText = "0 B";
+        OnPropertyChanged(nameof(SinceStartReadBytes));
+        OnPropertyChanged(nameof(SinceStartWriteBytes));
     }
 
     /// <summary>

@@ -1,6 +1,8 @@
 using DiskIoStats.Config;
 using DiskIoStats.Models;
+using DiskIoStats.Stats;
 using DiskIoStats.ViewModels;
+using System.Reflection;
 
 namespace DiskIoStats.Tests;
 
@@ -62,6 +64,70 @@ public sealed class ProcessListViewModelTests
         Assert.AreEqual("2.54 KB", viewModel.Processes[0].LastHourWriteText);
         Assert.AreEqual("1.46 KB", viewModel.Processes[0].TodayReadText);
         Assert.AreEqual("2.54 KB", viewModel.Processes[0].TodayWriteText);
+    }
+
+    /// <summary>
+    /// M-Low 回归:ResetSinceStart 必须立即清零已有行(含已退出仍保留的行)的 SinceStart 展示/字节,
+    /// 不能等到下一轮采样才刷新(退出行不再采样会永久显示旧累计)。
+    /// </summary>
+    [TestMethod]
+    public void ResetSinceStart_ImmediatelyClearsExistingRowsIncludingExited()
+    {
+        var viewModel = new ProcessListViewModel();
+        viewModel.FilterActivity = ProcessFilterKeys.All;
+        var now = new DateTime(2026, 7, 4, 12, 0, 0);
+
+        viewModel.UpdateProcesses(new[]
+        {
+            new ProcessIoSample("appA", 10, @"C:\appA.exe", 1000, 2000, 100, 200, now),
+            new ProcessIoSample("appB", 20, @"C:\appB.exe", 500, 600, 50, 60, now)
+        });
+        // appA 退出但仍保留在“全部”列表(灰显行),验证其累计也会被同步清零。
+        viewModel.UpdateProcesses(new[]
+        {
+            new ProcessIoSample("appB", 20, @"C:\appB.exe", 700, 800, 50, 60, now.AddSeconds(301))
+        });
+        viewModel.RankingFocus = RankingFocusMode.SinceStart;
+        var exited = viewModel.Processes.Single(p => p.ProcessName == "appA");
+        var active = viewModel.Processes.Single(p => p.ProcessName == "appB");
+        Assert.IsTrue(exited.IsExited, "前置条件:appA 应标记为已退出");
+        Assert.AreNotEqual("0 B", exited.SinceStartReadText);
+        Assert.IsTrue(exited.FocusReadBytes > 0 && exited.FocusWriteBytes > 0,
+            "前置条件:SinceStart 口径下 Focus* 应反映累计字节");
+
+        viewModel.ResetSinceStart();
+
+        foreach (var row in new[] { exited, active })
+        {
+            Assert.AreEqual("0 B", row.SinceStartReadText, $"{row.ProcessName} 读累计展示应立即清零");
+            Assert.AreEqual("0 B", row.SinceStartWriteText, $"{row.ProcessName} 写累计展示应立即清零");
+            Assert.AreEqual(0L, row.SinceStartReadBytes, $"{row.ProcessName} 读累计字节应立即清零");
+            Assert.AreEqual(0L, row.SinceStartWriteBytes, $"{row.ProcessName} 写累计字节应立即清零");
+            // P2R-M9:RankingFocus=SinceStart 时 Focus* 覆盖层必须随重置同步清零。
+            Assert.AreEqual(0L, row.FocusReadBytes, $"{row.ProcessName} FocusReadBytes 应立即清零");
+            Assert.AreEqual(0L, row.FocusWriteBytes, $"{row.ProcessName} FocusWriteBytes 应立即清零");
+            Assert.AreEqual(0L, row.FocusTotalBytes, $"{row.ProcessName} FocusTotalBytes 应立即清零");
+            Assert.AreEqual("0 B", row.FocusReadText, $"{row.ProcessName} FocusReadText 应立即清零");
+            Assert.AreEqual("0 B", row.FocusWriteText, $"{row.ProcessName} FocusWriteText 应立即清零");
+        }
+    }
+
+    /// <summary>M-Low 回归:SetDisabled 清空 _seenAppNames,避免重开采集后残留历史应用。</summary>
+    [TestMethod]
+    public void SetDisabled_ClearsSeenAppNames()
+    {
+        var viewModel = new ProcessListViewModel();
+        var now = new DateTime(2026, 7, 4, 12, 0, 0);
+        viewModel.UpdateProcesses(new[]
+        {
+            new ProcessIoSample("chrome", 10, @"C:\Program Files\Chrome\chrome.exe", 100, 200, 10, 20, now)
+        });
+        var seen = ReadSeenAppNames(viewModel);
+        Assert.IsTrue(seen.Contains("chrome"), "前置条件:采样后应记录曾出现应用名");
+
+        viewModel.SetDisabled();
+
+        Assert.AreEqual(0, ReadSeenAppNames(viewModel).Count, "停用采集后 _seenAppNames 应清空");
     }
 
     /// <summary>
@@ -430,5 +496,125 @@ public sealed class ProcessListViewModelTests
         viewModel.CloseProcessDetailCommand.Execute(null);
 
         Assert.IsNull(viewModel.SelectedProcess);
+    }
+
+    [TestMethod]
+    public void GetAccumulatorSnapshot_EvictsExitedAppAfterUpdateProcessesCleanup()
+    {
+        // H-14/L-02 回归:曾有 I/O 的应用退出超过保留窗口后,5 秒周期的 UpdateProcesses
+        // 不得提前删掉它的 _lastSeenTime;先 UpdateProcesses 再 GetAccumulatorSnapshot
+        // 必须能正确淘汰该应用且同步清理 _lastSeenTime,避免 7×24 内存泄漏与全 0 行写入。
+        var viewModel = new ProcessListViewModel();
+        var oldTime = DateTime.Now.AddSeconds(-310);
+
+        viewModel.UpdateProcesses(new[]
+        {
+            new ProcessIoSample("worker", 10, @"C:\Tools\worker.exe", 100, 200, 10, 20, oldTime)
+        });
+        // 第二次采样只剩 other,时间已超过 worker 的最后可见时间 300 秒以上。
+        viewModel.UpdateProcesses(new[]
+        {
+            new ProcessIoSample("other", 20, @"C:\Tools\other.exe", 10, 10, 1, 1, DateTime.Now)
+        });
+
+        Assert.IsTrue(ReadLastSeenTime(viewModel).ContainsKey("worker"),
+            "UpdateProcesses 清理过期条目时必须保留仍在 _accumulators 中的键,供 GetAccumulatorSnapshot 淘汰");
+
+        var snapshot = viewModel.GetAccumulatorSnapshot();
+
+        // R-M11:淘汰当轮仍返回最后一次累计快照供上层消费未落盘增量,随后从内存移除,下一轮不再出现。
+        var evictedRows = snapshot
+            .Where(s => string.Equals(s.AppName, "worker", StringComparison.OrdinalIgnoreCase))
+            .ToList();
+        Assert.AreEqual(1, evictedRows.Count, "淘汰当轮应返回最后一次累计快照供上层落盘");
+        Assert.AreEqual(100L, evictedRows[0].SinceStartRead);
+        Assert.AreEqual(200L, evictedRows[0].SinceStartWrite);
+        Assert.IsTrue(snapshot.Any(s => string.Equals(s.AppName, "other", StringComparison.OrdinalIgnoreCase)),
+            "仍在活跃采样的应用不应被淘汰");
+        Assert.IsFalse(ReadLastSeenTime(viewModel).ContainsKey("worker"),
+            "淘汰后应同步清理 _lastSeenTime,避免字典泄漏");
+        Assert.IsFalse(ReadAccumulators(viewModel).Contains("worker"),
+            "淘汰后应移除 _accumulators 条目");
+        Assert.IsFalse(viewModel.GetAccumulatorSnapshot().Any(s =>
+                string.Equals(s.AppName, "worker", StringComparison.OrdinalIgnoreCase)),
+            "淘汰后的下一轮快照不得再次出现该应用");
+    }
+
+    [TestMethod]
+    public void GetAccumulatorSnapshot_ActiveZeroSpeedApp_IsNotEvicted()
+    {
+        // R-M11:活跃采样但本轮速度恰为 0 的应用,即使累计字节为 0 也不得被误判为死条目淘汰。
+        var viewModel = new ProcessListViewModel();
+        var now = DateTime.Now;
+
+        viewModel.UpdateProcesses(new[]
+        {
+            new ProcessIoSample("idle", 30, @"C:\Tools\idle.exe", 100, 200, 0, 0, now)
+        });
+        // 下一轮仍活跃采样但本轮速度恰为 0:UpdateProcesses 刷新 _lastSeenTime,不得按退出超窗口淘汰。
+        viewModel.UpdateProcesses(new[]
+        {
+            new ProcessIoSample("idle", 30, @"C:\Tools\idle.exe", 0, 0, 0, 0, now.AddSeconds(5))
+        });
+
+        var snapshot = viewModel.GetAccumulatorSnapshot();
+
+        Assert.IsTrue(snapshot.Any(s => string.Equals(s.AppName, "idle", StringComparison.OrdinalIgnoreCase)),
+            "活跃但速度为 0 的应用不得被 GetAccumulatorSnapshot 误淘汰");
+        Assert.IsTrue(ReadAccumulators(viewModel).Contains("idle"),
+            "活跃但速度为 0 的应用应保留在 _accumulators 中");
+    }
+
+    [TestMethod]
+    public void GetAccumulatorSnapshot_ExpiredAppWithIo_ReturnsFinalSnapshotOnlyOnce()
+    {
+        // R-M11:超 300s 退出的有 I/O 应用在淘汰当轮返回最后一次累计快照,下一轮不再出现。
+        var viewModel = new ProcessListViewModel();
+        var oldTime = DateTime.Now.AddSeconds(-310);
+
+        viewModel.UpdateProcesses(new[]
+        {
+            new ProcessIoSample("legacy", 40, @"C:\Tools\legacy.exe", 400, 800, 40, 80, oldTime)
+        });
+        viewModel.UpdateProcesses(new[]
+        {
+            new ProcessIoSample("active", 41, @"C:\Tools\active.exe", 10, 10, 1, 1, DateTime.Now)
+        });
+
+        var first = viewModel.GetAccumulatorSnapshot();
+        var legacyRows = first
+            .Where(s => string.Equals(s.AppName, "legacy", StringComparison.OrdinalIgnoreCase))
+            .ToList();
+        Assert.AreEqual(1, legacyRows.Count, "超 300s 退出的有 I/O 应用在淘汰当轮应返回最后一次快照");
+        Assert.AreEqual(400L, legacyRows[0].SinceStartRead);
+        Assert.AreEqual(800L, legacyRows[0].SinceStartWrite);
+
+        var second = viewModel.GetAccumulatorSnapshot();
+        Assert.IsFalse(second.Any(s => string.Equals(s.AppName, "legacy", StringComparison.OrdinalIgnoreCase)),
+            "淘汰后的下一轮快照不得再出现该应用");
+    }
+
+    private static Dictionary<string, DateTime> ReadLastSeenTime(ProcessListViewModel viewModel)
+    {
+        var field = typeof(ProcessListViewModel).GetField("_lastSeenTime",
+            BindingFlags.NonPublic | BindingFlags.Instance);
+        Assert.IsNotNull(field);
+        return (Dictionary<string, DateTime>)field!.GetValue(viewModel)!;
+    }
+
+    private static HashSet<string> ReadSeenAppNames(ProcessListViewModel viewModel)
+    {
+        var field = typeof(ProcessListViewModel).GetField("_seenAppNames",
+            BindingFlags.NonPublic | BindingFlags.Instance);
+        Assert.IsNotNull(field);
+        return (HashSet<string>)field!.GetValue(viewModel)!;
+    }
+
+    private static System.Collections.IDictionary ReadAccumulators(ProcessListViewModel viewModel)
+    {
+        var field = typeof(ProcessListViewModel).GetField("_accumulators",
+            BindingFlags.NonPublic | BindingFlags.Instance);
+        Assert.IsNotNull(field);
+        return (System.Collections.IDictionary)field!.GetValue(viewModel)!;
     }
 }

@@ -13,8 +13,10 @@ public partial class FeedbackWindow : Window
     private readonly AppSettings _settings;
     private readonly Func<SupportClient?> _clientFactory;
     private readonly Func<DateTimeOffset> _clock;
-    private readonly CancellationToken _cancellation;
+    // 窗口级取消源:关窗时取消在途提交并释放,避免提交完成后对已关闭窗口设置 DialogResult。
+    private readonly CancellationTokenSource _windowCts;
     private bool _sending;
+    private bool _windowClosed;
 
     internal FeedbackWindow(
         AppSettings settings,
@@ -27,7 +29,7 @@ public partial class FeedbackWindow : Window
         _settings = settings;
         _clientFactory = clientFactory ?? SupportClient.TryCreateProduction;
         _clock = clock ?? (() => DateTimeOffset.UtcNow);
-        _cancellation = cancellation;
+        _windowCts = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
 
         foreach (var pair in FeedbackComposer.Categories)
         {
@@ -122,8 +124,9 @@ public partial class FeedbackWindow : Window
                 ErrorLogTruncated = truncated
             };
 
-            var outcome = await client.SendFeedbackAsync(request, _cancellation).ConfigureAwait(true);
-            if (_cancellation.IsCancellationRequested)
+            var token = _windowCts.Token;
+            var outcome = await client.SendFeedbackAsync(request, token).ConfigureAwait(true);
+            if (_windowClosed || token.IsCancellationRequested)
             {
                 return;
             }
@@ -131,7 +134,11 @@ public partial class FeedbackWindow : Window
             {
                 state.LastFeedbackSubmitUtc = UpdateCheckPolicy.FormatUtc(_clock());
                 SupportStateStore.Save(state);
-                DialogResult = true;
+                // 提交期间窗口可能已被关闭,仅在仍打开时设置 DialogResult。
+                if (!_windowClosed)
+                {
+                    DialogResult = true;
+                }
                 return;
             }
 
@@ -140,10 +147,14 @@ public partial class FeedbackWindow : Window
         }
         catch (OperationCanceledException)
         {
-            // 主程序退出时取消,不写账本
+            // 窗口关闭或主程序退出时取消,不写账本
         }
         catch (Exception ex)
         {
+            if (_windowClosed)
+            {
+                return;
+            }
             ErrorLogger.Log(ex, "FeedbackWindow.OnSendClick");
             StatusText.Text = L.Get("Support.Feedback.SendFailed");
             SendButton.IsEnabled = true;
@@ -152,5 +163,19 @@ public partial class FeedbackWindow : Window
         {
             _sending = false;
         }
+    }
+
+    protected override void OnClosed(EventArgs e)
+    {
+        _windowClosed = true;
+        try
+        {
+            _windowCts.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+        _windowCts.Dispose();
+        base.OnClosed(e);
     }
 }

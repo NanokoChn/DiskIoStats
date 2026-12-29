@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.IO;
 using System.Text.RegularExpressions;
 
@@ -18,9 +19,9 @@ public sealed class CsvLogRollingPolicy
     /// <summary>归档文件名前缀,与活动文件区分。</summary>
     private const string ArchivePrefix = "disk-io-";
 
-    /// <summary>归档文件名正则:disk-io-{14位时间戳-8位时间,可带 -N 后缀}.csv。</summary>
+    /// <summary>归档文件名正则:disk-io-{8位日期}-{6位时间}(-N 后缀可选).csv。</summary>
     private static readonly Regex ArchivePattern =
-        new(@"^disk-io-\d{8}-\d{6}(-\d+)?\.csv$", RegexOptions.Compiled);
+        new(@"^disk-io-(\d{8})-(\d{6})(?:-(\d+))?\.csv$", RegexOptions.Compiled);
 
     private readonly string _directory;
     private readonly long _maxFileSizeBytes;
@@ -94,24 +95,75 @@ public sealed class CsvLogRollingPolicy
     }
 
     /// <summary>
-    /// 列出当前目录下所有归档文件(不含活动文件)。按文件创建时间升序排列。
+    /// 列出当前目录下所有归档文件(不含活动文件)。M-4:按文件名解析的时间戳与数字后缀排序,
+    /// 解析失败时回退到 LastWriteTimeUtc + Name;不再使用受 NTFS File System Tunneling
+    /// 影响的 CreationTime(复制/移动文件后创建时间可能被旧归档值污染,导致淘汰错文件)。
     /// </summary>
     private List<FileInfo> ListArchives()
     {
         try
         {
-            return Directory.Exists(_directory)
-                ? Directory.GetFiles(_directory, "disk-io-*.csv")
-                    .Where(p => ArchivePattern.IsMatch(Path.GetFileName(p)))
-                    .Select(p => new FileInfo(p))
-                    .OrderBy(f => f.CreationTime)
-                    .ToList()
-                : new List<FileInfo>();
+            if (!Directory.Exists(_directory))
+            {
+                return new List<FileInfo>();
+            }
+
+            var items = new List<(FileInfo Info, DateTime SortTime, long Suffix)>();
+            foreach (var path in Directory.GetFiles(_directory, "disk-io-*.csv"))
+            {
+                var match = ArchivePattern.Match(Path.GetFileName(path));
+                if (!match.Success) continue;
+                var info = new FileInfo(path);
+                if (TryParseArchiveTimestamp(match, out var timestampUtc))
+                {
+                    items.Add((info, timestampUtc, ParseArchiveSuffix(match)));
+                }
+                else
+                {
+                    // 文件名时间戳非法(如手工改名):回退写入时间(UTC) + 文件名排序
+                    items.Add((info, info.LastWriteTimeUtc, 0));
+                }
+            }
+
+            return items
+                .OrderBy(x => x.SortTime)
+                .ThenBy(x => x.Suffix)
+                .ThenBy(x => x.Info.LastWriteTimeUtc)
+                .ThenBy(x => x.Info.Name, StringComparer.OrdinalIgnoreCase)
+                .Select(x => x.Info)
+                .ToList();
         }
         catch
         {
             return new List<FileInfo>();
         }
+    }
+
+    private static bool TryParseArchiveTimestamp(Match match, out DateTime timestampUtc)
+    {
+        // P2R-M2:归档文件名由本地时间生成,按 AssumeLocal 解析后转 UTC,
+        // 与回退分支的 LastWriteTimeUtc 统一为同一 UTC 基准排序。
+        if (DateTime.TryParseExact(
+                $"{match.Groups[1].Value}-{match.Groups[2].Value}",
+                "yyyyMMdd-HHmmss",
+                CultureInfo.InvariantCulture,
+                DateTimeStyles.AssumeLocal,
+                out var localTime))
+        {
+            timestampUtc = localTime.ToUniversalTime();
+            return true;
+        }
+        timestampUtc = default;
+        return false;
+    }
+
+    /// <summary>解析可选的 -N 数字后缀(无后缀视作 0)。</summary>
+    private static long ParseArchiveSuffix(Match match)
+    {
+        return match.Groups[3].Success
+            && long.TryParse(match.Groups[3].Value, NumberStyles.None, CultureInfo.InvariantCulture, out var suffix)
+            ? suffix
+            : 0;
     }
 
     /// <summary>

@@ -44,6 +44,9 @@ public static class SettingsStore
 
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
 
+    /// <summary>M-6:串行化并发 Save,避免共享 .tmp 文件被交叉覆盖/删除。</summary>
+    private static readonly object _saveGate = new();
+
     /// <summary>
     /// 最近一次 Load 失败时的提示信息(配置损坏/无权限),供启动状态条提示;成功则为 null。
     /// </summary>
@@ -78,6 +81,8 @@ public static class SettingsStore
             // M-10:集中规范化,避免损坏/手工修改的配置值导致启动崩溃。
             // SampleIntervalSeconds 非法时 clamp 到白名单默认值 5。
             settings.SampleIntervalSeconds = NormalizeSampleInterval(settings.SampleIntervalSeconds);
+            // M-6:进程采样周期与 MainViewModel.NormalizeProcessSampleInterval 同口径(5/10/30/60)。
+            settings.ProcessSampleIntervalSeconds = NormalizeProcessSampleInterval(settings.ProcessSampleIntervalSeconds);
             // WP4:Theme 白名单规范化:仅接受 System/Light/Dark,非法/未知值安全回退 System。
             settings.Theme = NormalizeTheme(settings.Theme);
             // i18n(Task 1):Language 白名单规范化:仅接受 System/zh-CN/en-US,非法/未知值安全回退 System。
@@ -113,9 +118,13 @@ public static class SettingsStore
         catch (Exception ex)
         {
             // 损坏/无权限等情况降级为默认配置,不阻断启动,但记录日志并暴露提示供状态条展示
+            // M-6:降级默认配置必须与无文件首次默认一致,补齐 ProcessColumnLayout(否则排行页无布局)。
             ErrorLogger.Log(ex, "SettingsStore.Load");
             LastLoadWarning = L.Get("Settings.LoadFailedWarning");
-            return new AppSettings();
+            return new AppSettings
+            {
+                ProcessColumnLayout = ProcessColumnLayout.CreateDefault(legacy: null)
+            };
         }
     }
 
@@ -228,6 +237,8 @@ public static class SettingsStore
         if (rules.RetentionCount <= 0) rules.RetentionCount = defaults.RetentionCount;
 
         rules.DiskRules ??= new List<DiskAnomalyRuleSettings>();
+        // H-17:剔除损坏配置中的 null 元素,避免后续规范化/运行期访问抛 NullReferenceException。
+        rules.DiskRules.RemoveAll(rule => rule is null);
         var diskDefaults = new DiskAnomalyRuleSettings();
         foreach (var disk in rules.DiskRules)
         {
@@ -237,10 +248,28 @@ public static class SettingsStore
         }
 
         rules.ApplicationRules ??= new List<ApplicationAnomalyRuleSettings>();
+        rules.ApplicationRules.RemoveAll(rule => rule is null);
         var appDefaults = new ApplicationAnomalyRuleSettings();
         foreach (var app in rules.ApplicationRules)
         {
+            // R-M6:先去首尾空白再参与去重,避免带空白规则绕过规范化键比较而保留失效重复项。
+            app.ProcessName = app.ProcessName?.Trim() ?? string.Empty;
+            app.ExecutablePath = app.ExecutablePath?.Trim();
             if (app.SustainedMinutes <= 0) app.SustainedMinutes = appDefaults.SustainedMinutes;
+        }
+
+        // H-17:对规范化键相同的重复启用应用规则保留最后一条,移除同键较早的启用项,
+        // 与 AnomalyDetector 的状态键口径一致,避免 UpdateSettings/运行期按重复键产生歧义。
+        // 停用规则不参与去重(保留用户配置),倒序遍历便于原地移除较早项。
+        var seenActiveApplicationKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        for (var i = rules.ApplicationRules.Count - 1; i >= 0; i--)
+        {
+            var app = rules.ApplicationRules[i];
+            if (!app.Enabled || string.IsNullOrWhiteSpace(app.ProcessName)) continue;
+            if (!seenActiveApplicationKeys.Add(AnomalyDetector.GetApplicationStateKey(app)))
+            {
+                rules.ApplicationRules.RemoveAt(i);
+            }
         }
     }
 
@@ -252,6 +281,22 @@ public static class SettingsStore
     public static int NormalizeSampleInterval(int value)
     {
         return value is 1 or 5 or 10 or 30 ? value : 5;
+    }
+
+    /// <summary>
+    /// M-6:规范化进程采集周期,与 MainViewModel.NormalizeProcessSampleInterval 同口径:
+    /// 合法档位 {5,10,30,60};非法值按档位向上归并(&lt;5→5,&lt;10→10,&lt;30→30,其余→60)。
+    /// </summary>
+    public static int NormalizeProcessSampleInterval(int value)
+    {
+        return value switch
+        {
+            5 or 10 or 30 or 60 => value,
+            < 5 => 5,
+            < 10 => 10,
+            < 30 => 30,
+            _ => 60
+        };
     }
 
     /// <summary>
@@ -296,22 +341,43 @@ public static class SettingsStore
     /// <summary>WP4:保存到指定路径+目录,供测试临时目录使用。复用 Save 原子写逻辑。</summary>
     internal static bool SaveToPath(AppSettings settings, string settingsDir, string settingsFilePath)
     {
-        try
+        lock (_saveGate)
         {
-            Directory.CreateDirectory(settingsDir);
-            var json = JsonSerializer.Serialize(settings, JsonOptions);
-            // 原子性优先:先写临时文件再原子替换,避免半写损坏。
-            // File.Move 在 NTFS 同卷下使用 MoveFileEx(MOVEFILE_REPLACE_EXISTING),是原子操作。
-            var tmp = settingsFilePath + ".tmp";
-            File.WriteAllText(tmp, json);
-            File.Move(tmp, settingsFilePath, overwrite: true);
-            return true;
-        }
-        catch (Exception ex)
-        {
-            // A3:不再静默吞,记录到 error.log 供诊断;返回 false 让调用方弹框提示用户
-            ErrorLogger.Log(ex, "SettingsStore.Save");
-            return false;
+            // M-6:每次保存使用唯一 GUID 临时文件名,避免并发 Save 共享同一 .tmp 相互覆盖;
+            // 锁保证同进程 Save 串行,finally 尽力清理失败残留的临时文件。
+            string? tmp = null;
+            try
+            {
+                Directory.CreateDirectory(settingsDir);
+                var json = JsonSerializer.Serialize(settings, JsonOptions);
+                // 原子性优先:先写临时文件再原子替换,避免半写损坏。
+                // File.Move 在 NTFS 同卷下使用 MoveFileEx(MOVEFILE_REPLACE_EXISTING),是原子操作。
+                tmp = $"{settingsFilePath}.{Guid.NewGuid():N}.tmp";
+                File.WriteAllText(tmp, json);
+                File.Move(tmp, settingsFilePath, overwrite: true);
+                tmp = null; // 已移动到目标路径,无需清理
+                return true;
+            }
+            catch (Exception ex)
+            {
+                // A3:不再静默吞,记录到 error.log 供诊断;返回 false 让调用方弹框提示用户
+                ErrorLogger.Log(ex, "SettingsStore.Save");
+                return false;
+            }
+            finally
+            {
+                if (tmp is not null)
+                {
+                    try
+                    {
+                        if (File.Exists(tmp)) File.Delete(tmp);
+                    }
+                    catch
+                    {
+                        // 清理临时文件为 best-effort,不覆盖保存结果
+                    }
+                }
+            }
         }
     }
 }

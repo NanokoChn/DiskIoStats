@@ -683,6 +683,57 @@ public class HistoryStoreTests
     }
 
     [TestMethod]
+    public void GenerateDailySummary_CaseVariantAppNames_SumsAnomalyCountWithoutDoubling()
+    {
+        // M-6:daily_summary 主键区分大小写,同日可并存 "Chrome" 与 "chrome" 两行;
+        // 每条异常事件只能归属唯一目标行,回填必须精确按主键单行更新,
+        // 否则合并总计会同时写入两行导致 SUM(anomaly_count) 翻倍。
+        using var store = new HistoryStore(_tempDir);
+        var day = new DateTime(2026, 7, 8);
+        store.UpsertMinuteStat(new AppMinuteStat { AppName = "Chrome", MinuteStart = day.AddHours(10), ReadBytes = 100, WriteBytes = 200, PeakReadBps = 10, PeakWriteBps = 20 });
+        store.UpsertMinuteStat(new AppMinuteStat { AppName = "chrome", MinuteStart = day.AddHours(11), ReadBytes = 300, WriteBytes = 400, PeakReadBps = 30, PeakWriteBps = 40 });
+
+        void AddAnomaly(string id, string processName, int hour)
+        {
+            store.UpsertAnomalyEvent(new AnomalyEvent
+            {
+                Id = id,
+                DiskId = "C:",
+                Type = AnomalyType.Burst,
+                Direction = AnomalyDirection.Write,
+                Severity = AnomalySeverity.Warning,
+                Status = AnomalyStatus.Recovered,
+                StartedAt = day.AddHours(hour),
+                PeakBytesPerSec = 1,
+                TotalReadBytes = 0,
+                TotalWriteBytes = 0,
+                RuleSummary = "case variant regression",
+                SuspectedProcesses = new List<AnomalySuspect>
+                {
+                    new(processName, "1234", null, "1MB/s", "80MB/s", 1024, 80L * 1024 * 1024)
+                }
+            });
+        }
+
+        AddAnomaly("case-exact-upper", "Chrome", 10); // 精确命中 "Chrome"
+        AddAnomaly("case-exact-lower", "chrome", 11); // 精确命中 "chrome"
+        AddAnomaly("case-folded", "CHROME", 12);      // 无精确匹配,只归属唯一选定行
+
+        var affected = store.GenerateDailySummary(day);
+        Assert.AreEqual(2, affected, "大小写变体应聚合出 Chrome 与 chrome 两行");
+
+        var summaries = store.QueryDailySummaries(day, day);
+        Assert.AreEqual(2, summaries.Count);
+        var totalAnomalyCount = summaries.Sum(s => s.AnomalyCount);
+        Assert.AreEqual(3, totalAnomalyCount,
+            "SUM(anomaly_count) 必须严格等于当天命中的 3 条异常事件,不得因 NOCASE 回填翻倍");
+        Assert.AreEqual(2, summaries.Single(s => s.AppName == "Chrome").AnomalyCount,
+            "精确匹配 1 条 + 忽略大小写归属首行 1 条应计入 \"Chrome\" 行");
+        Assert.AreEqual(1, summaries.Single(s => s.AppName == "chrome").AnomalyCount,
+            "精确匹配的 \"chrome\" 事件只计入本行");
+    }
+
+    [TestMethod]
     public void HasDailySummary_ReturnsFalseBeforeGeneration()
     {
         using var store = new HistoryStore(_tempDir);
@@ -1817,6 +1868,43 @@ public class HistoryStoreTests
         Assert.AreEqual(15L, merged[0].AvgReadBps);
     }
 
+    // ===== R-H4:同键行连续 SampleCount=0 冲突更新不得除零返回 NULL =====
+
+    [TestMethod]
+    public void UpsertDiskMinuteStats_SameKeyZeroSampleCount_DoesNotDivideByZero()
+    {
+        using var store = new HistoryStore(_tempDir);
+        var sessionId = store.BeginSession();
+        var minute = new DateTime(2026, 9, 22, 10, 30, 0);
+        DiskMinuteStat BuildStat() => new()
+        {
+            SessionId = sessionId,
+            DiskId = "C:",
+            MinuteStart = minute,
+            ReadBytes = 100,
+            WriteBytes = 200,
+            PeakReadBps = 10,
+            PeakWriteBps = 20,
+            // 故意提供非零均值,验证 SampleCount=0 时写侧与冲突更新均兜底为 0。
+            AvgReadBps = 999,
+            AvgWriteBps = 888,
+            SampleCount = 0
+        };
+
+        Assert.IsTrue(store.UpsertDiskMinuteStats(new[] { BuildStat() }),
+            "首次写入 SampleCount=0 同键行应成功");
+        Assert.IsTrue(store.UpsertDiskMinuteStats(new[] { BuildStat() }),
+            "第二次写入 SampleCount=0 同键行不得因除零返回 NULL 导致事务失败");
+
+        var trend = store.QueryDiskMinuteTrend(sessionId, "C:");
+        Assert.AreEqual(1, trend.Count, "同键行应合并为 1 条");
+        Assert.AreEqual(0, trend[0].AvgReadBps, "样本总数为 0 时平均读速应兜底为 0");
+        Assert.AreEqual(0, trend[0].AvgWriteBps, "样本总数为 0 时平均写速应兜底为 0");
+        Assert.AreEqual(0, trend[0].SampleCount);
+        Assert.AreEqual(200L, trend[0].ReadBytes, "字节计数仍正常累加");
+        Assert.AreEqual(400L, trend[0].WriteBytes, "字节计数仍正常累加");
+    }
+
     [TestMethod]
     public void QueryTimeSlotSamples_EmptyStore_ReturnsEmpty()
     {
@@ -1842,5 +1930,477 @@ public class HistoryStoreTests
         Assert.AreEqual(1, apps.Count);
         Assert.AreEqual("chrome", apps[0].AppName);
         Assert.AreEqual(20L, apps[0].WriteBytes);
+    }
+
+    // ===== H-10:写/维护路径在锁前并发 Dispose 后应安全失败,不抛未捕获异常 =====
+
+    [TestMethod]
+    public void WritePaths_WhenDisposedBeforeLock_DegradeSafelyWithoutThrowing()
+    {
+        var minute = new DateTime(2026, 9, 2, 12, 0, 0);
+
+        var eventsJsonPath = Path.Combine(_tempDir, "race-events.json");
+        File.WriteAllText(eventsJsonPath, JsonSerializer.Serialize(new List<AnomalyEvent>
+        {
+            new() { Id = "race-evt", DiskId = "C:", StartedAt = minute, RuleSummary = "race" }
+        }));
+        var rulesJsonPath = Path.Combine(_tempDir, "race-rules.json");
+        File.WriteAllText(rulesJsonPath, JsonSerializer.Serialize(new List<SuppressionRule>
+        {
+            new() { Id = "race-rule", TargetType = "Disk", TargetValue = "C:", CreatedAt = minute }
+        }));
+
+        // 每个写/维护路径单独使用新实例,确保都在"锁外检查通过 -> 获锁前 Dispose"的真实 TOCTOU 窗口执行。
+        void RunRace(string caseName, Action<HistoryStore, List<string>> act)
+        {
+            var subDir = Path.Combine(_tempDir, "race-" + caseName);
+            Directory.CreateDirectory(subDir);
+            var loggedSources = new List<string>();
+            using var store = new HistoryStore(subDir, (_, source) => loggedSources.Add(source));
+            store.BeforeHistoryStoreLockForTesting = store.Dispose;
+            act(store, loggedSources);
+        }
+
+        RunRace("upsert-minute", (store, logged) =>
+        {
+            store.UpsertMinuteStat(new AppMinuteStat
+            {
+                AppName = "app", MinuteStart = minute, ReadBytes = 1, WriteBytes = 1
+            });
+            Assert.IsNotNull(store.LastWriteWarning);
+            CollectionAssert.Contains(logged, "HistoryStore.UpsertMinuteStat");
+        });
+
+        RunRace("upsert-minutes", (store, logged) =>
+        {
+            store.UpsertMinuteStats(new[]
+            {
+                new AppMinuteStat { AppName = "app", MinuteStart = minute, ReadBytes = 1, WriteBytes = 1 }
+            });
+            Assert.IsNotNull(store.LastWriteWarning);
+            CollectionAssert.Contains(logged, "HistoryStore.UpsertMinuteStats");
+        });
+
+        RunRace("upsert-disk", (store, logged) =>
+        {
+            var diskOk = store.UpsertDiskMinuteStats(new[]
+            {
+                new DiskMinuteStat
+                {
+                    SessionId = 1, DiskId = "C:", MinuteStart = minute,
+                    ReadBytes = 1, WriteBytes = 1, SampleCount = 1
+                }
+            });
+            Assert.IsFalse(diskOk, "磁盘分钟写入在连接关闭后应返回失败");
+            Assert.IsNotNull(store.LastWriteWarning);
+            CollectionAssert.Contains(logged, "HistoryStore.UpsertDiskMinuteStats");
+        });
+
+        RunRace("upsert-physical", (store, logged) =>
+        {
+            var physicalOk = store.TryUpsertPhysicalDiskMinutes(new[]
+            {
+                new PhysicalDiskMinuteStat(1, "disk-0", "Disk 0", minute, 1, 1, 1, 1, 1)
+            });
+            Assert.IsFalse(physicalOk, "物理盘分钟写入在连接关闭后应返回失败");
+            Assert.IsNotNull(store.LastWriteWarning);
+            CollectionAssert.Contains(logged, "HistoryStore.TryUpsertPhysicalDiskMinutes");
+        });
+
+        RunRace("upsert-app-disk", (store, logged) =>
+        {
+            store.UpsertAppDiskMinuteStats(new[]
+            {
+                new AppDiskMinuteStat
+                {
+                    SessionId = 1, AppName = "app", DiskId = "C:", MinuteStart = minute,
+                    ReadBytes = 1, WriteBytes = 1, SampleCount = 1
+                }
+            });
+            Assert.IsNotNull(store.LastWriteWarning);
+            CollectionAssert.Contains(logged, "HistoryStore.UpsertAppDiskMinuteStats");
+        });
+
+        RunRace("upsert-anomaly", (store, logged) =>
+        {
+            store.UpsertAnomalyEvent(new AnomalyEvent
+            {
+                Id = "race-single", DiskId = "C:", StartedAt = minute, RuleSummary = "race"
+            });
+            CollectionAssert.Contains(logged, "HistoryStore.UpsertAnomalyEvent");
+        });
+
+        RunRace("upsert-anomalies", (store, logged) =>
+        {
+            store.UpsertAnomalyEvents(new[]
+            {
+                new AnomalyEvent { Id = "race-batch", DiskId = "C:", StartedAt = minute, RuleSummary = "race" }
+            });
+            CollectionAssert.Contains(logged, "HistoryStore.UpsertAnomalyEvents");
+        });
+
+        RunRace("migrate-events", (store, logged) =>
+        {
+            var migratedEvents = store.MigrateAnomalyEventsFromJson(eventsJsonPath);
+            Assert.AreEqual(0, migratedEvents, "异常事件迁移在连接关闭后应返回 0");
+            CollectionAssert.Contains(logged, "HistoryStore.MigrateAnomalyEventsFromJson");
+        });
+
+        RunRace("migrate-rules", (store, _) =>
+        {
+            var migratedRules = store.MigrateSuppressionsFromJson(rulesJsonPath);
+            Assert.AreEqual(0, migratedRules, "抑制规则迁移在连接关闭后应返回 0");
+        });
+
+        RunRace("upsert-suppression-rules", (store, logged) =>
+        {
+            store.UpsertSuppressionRules(new[]
+            {
+                new SuppressionRule
+                {
+                    Id = "race-rule-list", TargetType = "Disk", TargetValue = "C:", CreatedAt = minute
+                }
+            });
+            CollectionAssert.Contains(logged, "HistoryStore.UpsertSuppressionRules");
+        });
+
+        RunRace("upsert-suppression-rule", (store, logged) =>
+        {
+            var ruleOk = store.UpsertSuppressionRule(new SuppressionRule
+            {
+                Id = "race-rule-single", TargetType = "Disk", TargetValue = "C:", CreatedAt = minute
+            });
+            Assert.IsFalse(ruleOk, "单条抑制规则写入在连接关闭后应返回失败");
+            CollectionAssert.Contains(logged, "HistoryStore.UpsertSuppressionRule");
+        });
+
+        RunRace("upsert-suppression-rule-dedup", (store, logged) =>
+        {
+            var ruleOk = store.UpsertSuppressionRuleWithDedup(
+                new SuppressionRule
+                {
+                    Id = "race-rule-dedup", TargetType = "Disk", TargetValue = "C:", CreatedAt = minute
+                },
+                out var replaced);
+            Assert.IsFalse(ruleOk, "去重抑制规则写入在连接关闭后应返回失败");
+            Assert.AreEqual(0, replaced.Count, "失败时不得返回已替换规则");
+            CollectionAssert.Contains(logged, "HistoryStore.UpsertSuppressionRuleWithDedup");
+        });
+
+        RunRace("restore-suppression-rule", (store, logged) =>
+        {
+            var restoredOk = store.RestoreSuppressionRuleReplacement(
+                new SuppressionRule
+                {
+                    Id = "race-rule-restore", TargetType = "Disk", TargetValue = "C:", CreatedAt = minute
+                },
+                Array.Empty<SuppressionRule>());
+            Assert.IsFalse(restoredOk, "恢复抑制规则替换在连接关闭后应返回失败");
+            CollectionAssert.Contains(logged, "HistoryStore.RestoreSuppressionRuleReplacement");
+        });
+
+        RunRace("begin-session", (store, logged) =>
+        {
+            var sessionId = store.BeginSession();
+            Assert.AreEqual(-1, sessionId, "BeginSession 在连接关闭后应返回失败哨兵");
+            CollectionAssert.Contains(logged, "HistoryStore.BeginSession");
+        });
+
+        RunRace("end-session", (store, _) => store.EndSession());
+
+        RunRace("generate-daily", (store, _) =>
+        {
+            var generated = store.GenerateDailySummary(minute);
+            Assert.AreEqual(0, generated, "日报生成在连接关闭后应返回 0");
+        });
+
+        RunRace("purge-old", (store, _) =>
+        {
+            var purged = store.PurgeOldData(90);
+            Assert.AreEqual(0, purged, "PurgeOldData 在连接关闭后应返回 0");
+        });
+
+        RunRace("smart-snapshots", (store, logged) =>
+        {
+            var snapshotsOk = store.TryUpsertSmartSnapshots(new[]
+            {
+                new SmartSnapshotRecord
+                {
+                    PhysicalSerial = "SN-RACE", CapturedAt = minute, Transport = "NVMe", Model = "M"
+                }
+            });
+            Assert.IsFalse(snapshotsOk, "SMART 快照写入在连接关闭后应返回失败");
+            CollectionAssert.Contains(logged, "HistoryStore.UpsertSmartSnapshots");
+        });
+
+        RunRace("reconcile", (store, logged) =>
+        {
+            var reconcileOk = store.TryUpsertReconciliations(new[]
+            {
+                new ReconciliationRecord
+                {
+                    PhysicalSerial = "SN-RACE", WindowFrom = minute, WindowTo = minute.AddHours(1),
+                    Transport = "NVMe", State = ReconcileState.WithinTolerance
+                }
+            });
+            Assert.IsFalse(reconcileOk, "对账结果写入在连接关闭后应返回失败");
+            CollectionAssert.Contains(logged, "HistoryStore.UpsertReconciliations");
+        });
+
+        RunRace("smart-alerts", (store, logged) =>
+        {
+            var alertsOk = store.TryUpsertSmartAlerts(new[]
+            {
+                new SmartAlertRecord
+                {
+                    Id = "race-alert", PhysicalSerial = "SN-RACE", WearPercent = 82,
+                    Severity = 1, Status = SmartAlertStatus.Active, DetectedAt = minute
+                }
+            });
+            Assert.IsFalse(alertsOk, "SMART 告警写入在连接关闭后应返回失败");
+            CollectionAssert.Contains(logged, "HistoryStore.TryUpsertSmartAlerts");
+        });
+
+        RunRace("smart-notified", (store, _) =>
+        {
+            var notifiedOk = store.TryMarkSmartAlertsNotified(new[] { "race-alert" }, minute);
+            Assert.IsFalse(notifiedOk, "告警通知时间更新在连接关闭后应返回失败");
+        });
+
+        RunRace("purge-smart", (store, _) =>
+        {
+            var smartPurged = store.PurgeSmartData(365);
+            Assert.AreEqual(0, smartPurged, "PurgeSmartData 在连接关闭后应返回 0");
+        });
+    }
+
+    // ===== H-12:BeginSession 一次闭合全部遗留开放会话,并参考物理盘最大分钟时间 =====
+
+    [TestMethod]
+    public void BeginSession_ClosesAllOpenSessions_AndUsesPhysicalDiskMaxMinute()
+    {
+        // 物理盘分钟账本使用 UTC Unix 秒,取本地未来 10 分钟作为三表最大分钟时间。
+        var physicalLocal = DateTime.Now.AddMinutes(10);
+        physicalLocal = new DateTime(physicalLocal.Year, physicalLocal.Month, physicalLocal.Day,
+            physicalLocal.Hour, physicalLocal.Minute, 0, DateTimeKind.Local);
+
+        using (var store = new HistoryStore(_tempDir))
+        {
+            Assert.IsTrue(store.TryUpsertPhysicalDiskMinutes(new[]
+            {
+                new PhysicalDiskMinuteStat(
+                    1, "disk-0", "Disk 0", physicalLocal.ToUniversalTime(), 1, 1, 1, 1, 1)
+            }));
+
+            // 直接构造 2 条遗留的 ended_at IS NULL 会话(模拟历史异常残留)。
+            var started1 = DateTime.Now.AddHours(-3).ToString("yyyy-MM-ddTHH:mm:ss");
+            var started2 = DateTime.Now.AddHours(-2).ToString("yyyy-MM-ddTHH:mm:ss");
+            using var conn = new SqliteConnection(
+                $"Data Source={Path.Combine(_tempDir, "history.db")};Pooling=False");
+            conn.Open();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = """
+                INSERT INTO sessions (id, started_at, ended_at) VALUES
+                    (100, @start1, NULL),
+                    (101, @start2, NULL);
+                """;
+            cmd.Parameters.AddWithValue("@start1", started1);
+            cmd.Parameters.AddWithValue("@start2", started2);
+            cmd.ExecuteNonQuery();
+        }
+
+        using var reopened = new HistoryStore(_tempDir);
+        Assert.AreEqual(2, reopened.CountOpenSessions(), "准备阶段应有 2 条遗留开放会话");
+
+        var newSessionId = reopened.BeginSession();
+        Assert.IsTrue(newSessionId > 0, "BeginSession 应插入新会话");
+        Assert.AreEqual(1, reopened.CountOpenSessions(), "遗留开放会话应全部闭合,仅剩本次新会话");
+
+        using var conn2 = new SqliteConnection(
+            $"Data Source={Path.Combine(_tempDir, "history.db")};Pooling=False");
+        conn2.Open();
+        using var readCmd = conn2.CreateCommand();
+        readCmd.CommandText = "SELECT id, started_at, ended_at FROM sessions WHERE id IN (100, 101) ORDER BY id;";
+        using var reader = readCmd.ExecuteReader();
+        var closed = 0;
+        while (reader.Read())
+        {
+            closed++;
+            var id = reader.GetInt64(0);
+            var started = DateTime.ParseExact(reader.GetString(1), "yyyy-MM-ddTHH:mm:ss", null);
+            Assert.IsFalse(reader.IsDBNull(2), "遗留会话 ended_at 必须被补全为非 NULL");
+            var ended = DateTime.ParseExact(reader.GetString(2), "yyyy-MM-ddTHH:mm:ss", null);
+            Assert.IsTrue(ended >= started, $"session {id} ended_at({ended}) 不应早于 started_at({started})");
+            if (id == 101)
+            {
+                Assert.AreEqual(physicalLocal, ended,
+                    "最新一条开放会话 ended_at 应取三表(含 physical_disk_minute_stats)最大分钟时间");
+            }
+            else
+            {
+                Assert.AreEqual(started, ended,
+                    "更早遗留开放会话无自身统计时应回退为自身 started_at,不得被全局最新分钟拉长");
+            }
+        }
+        Assert.AreEqual(2, closed, "两条遗留开放会话都应被闭合");
+    }
+
+    // ===== R-H1:更早遗留开放会话按自身统计闭合且受下一条会话起点截断 =====
+
+    [TestMethod]
+    public void BeginSession_OlderOpenSession_IsBoundedByOwnStatsOrNextSession()
+    {
+        var now = DateTime.Now;
+        var todayMinute = new DateTime(now.Year, now.Month, now.Day, now.Hour, now.Minute, 0, DateTimeKind.Local);
+        var oldStart = todayMinute.AddDays(-30);
+        var secondStart = todayMinute.AddDays(-25);
+        var thirdStart = todayMinute.AddDays(-10);
+        var latestStart = todayMinute.AddDays(-1);
+        var ownPhysicalLocal = todayMinute.AddDays(-20);
+        var ownDiskLocal = todayMinute.AddHours(-2);
+
+        using (var store = new HistoryStore(_tempDir))
+        {
+            // 今天的全局最新分钟数据(仅最新开放会话可使用)。
+            store.UpsertMinuteStat(new AppMinuteStat
+            {
+                AppName = "app", MinuteStart = todayMinute, ReadBytes = 1, WriteBytes = 1, SampleCount = 1
+            });
+            // session 101 自身物理盘分钟最大时间(早于下一条会话起点,不触发截断)。
+            Assert.IsTrue(store.TryUpsertPhysicalDiskMinutes(new[]
+            {
+                new PhysicalDiskMinuteStat(
+                    101, "disk-0", "Disk 0", ownPhysicalLocal.ToUniversalTime(), 1, 1, 1, 1, 1)
+            }));
+            // session 102 自身逻辑盘分钟晚于下一条会话起点(应被下一条 started_at 截断)。
+            Assert.IsTrue(store.UpsertDiskMinuteStats(new[]
+            {
+                new DiskMinuteStat
+                {
+                    SessionId = 102, DiskId = "C:", MinuteStart = ownDiskLocal,
+                    ReadBytes = 1, WriteBytes = 1, SampleCount = 1
+                }
+            }));
+
+            using var conn = new SqliteConnection(
+                $"Data Source={Path.Combine(_tempDir, "history.db")};Pooling=False");
+            conn.Open();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = """
+                INSERT INTO sessions (id, started_at, ended_at) VALUES
+                    (100, @s100, NULL),
+                    (101, @s101, NULL),
+                    (102, @s102, NULL),
+                    (103, @s103, NULL);
+                """;
+            cmd.Parameters.AddWithValue("@s100", oldStart.ToString("yyyy-MM-ddTHH:mm:ss"));
+            cmd.Parameters.AddWithValue("@s101", secondStart.ToString("yyyy-MM-ddTHH:mm:ss"));
+            cmd.Parameters.AddWithValue("@s102", thirdStart.ToString("yyyy-MM-ddTHH:mm:ss"));
+            cmd.Parameters.AddWithValue("@s103", latestStart.ToString("yyyy-MM-ddTHH:mm:ss"));
+            cmd.ExecuteNonQuery();
+        }
+
+        using var reopened = new HistoryStore(_tempDir);
+        Assert.AreEqual(4, reopened.CountOpenSessions(), "准备阶段应有 4 条遗留开放会话");
+        Assert.IsTrue(reopened.BeginSession() > 0, "BeginSession 应插入新会话");
+        Assert.AreEqual(1, reopened.CountOpenSessions(), "遗留开放会话应全部闭合,仅剩本次新会话");
+
+        var s100 = reopened.GetSessionById(100);
+        var s101 = reopened.GetSessionById(101);
+        var s102 = reopened.GetSessionById(102);
+        var s103 = reopened.GetSessionById(103);
+        Assert.IsNotNull(s100);
+        Assert.IsNotNull(s101);
+        Assert.IsNotNull(s102);
+        Assert.IsNotNull(s103);
+
+        Assert.AreEqual(oldStart, s100.EndedAt,
+            "1 个月前旧崩溃会话无自身统计时应回退为自身 started_at,不得被拉长到今天");
+        Assert.IsTrue(s100.EndedAt < latestStart, "旧会话不得跨到后续会话/今天形成幽灵覆盖");
+        Assert.AreEqual(ownPhysicalLocal, s101.EndedAt,
+            "更早开放会话应使用自身 physical_disk_minute_stats 的最大分钟时间");
+        Assert.AreEqual(latestStart, s102.EndedAt,
+            "更早开放会话自身分钟晚于下一条会话起点时应被上界截断到下一条 started_at");
+        Assert.AreEqual(todayMinute, s103.EndedAt,
+            "只有最新一条开放会话使用全局最大分钟时间闭合");
+    }
+
+    // ===== R-H1:QueryOsWindowSample 合并重叠会话区间,不重复累计覆盖秒数 =====
+
+    [TestMethod]
+    public void QueryOsWindowSample_OverlappingSessions_DoesNotDoubleCountCoveredSeconds()
+    {
+        using var store = new HistoryStore(_tempDir);
+        var from = new DateTime(2026, 9, 21, 10, 0, 0);
+        var to = from.AddHours(1);
+
+        using (var conn = new SqliteConnection(
+            $"Data Source={Path.Combine(_tempDir, "history.db")};Pooling=False"))
+        {
+            conn.Open();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = """
+                INSERT INTO sessions (id, started_at, ended_at) VALUES
+                    (300, @s1, @e1),
+                    (301, @s2, @e2);
+                """;
+            cmd.Parameters.AddWithValue("@s1", "2026-09-21T10:05:00");
+            cmd.Parameters.AddWithValue("@e1", "2026-09-21T10:35:00");
+            cmd.Parameters.AddWithValue("@s2", "2026-09-21T10:25:00");
+            cmd.Parameters.AddWithValue("@e2", "2026-09-21T10:55:00");
+            cmd.ExecuteNonQuery();
+        }
+
+        var sample = store.QueryOsWindowSample(new[] { "C:" }, from, to);
+        Assert.IsTrue(sample.Available, "已归一化磁盘窗口查询应可用");
+        Assert.AreEqual(2, sample.IntersectingSessionCount, "两条相交会话均应计数");
+        Assert.AreEqual(3000d, sample.CoveredSeconds, 0.01,
+            "重叠会话 [10:05,10:35] 与 [10:25,10:55] 合并后覆盖 50 分钟(3000 秒),不得双计为 3600 秒");
+        Assert.IsTrue(sample.CoveredSeconds <= (to - from).TotalSeconds,
+            "merged CoveredSeconds must not exceed window length");
+    }
+
+    // ===== H-11:UpsertAnomalyEvents 单行失败时整批事务回滚并记录日志 =====
+
+    [TestMethod]
+    public void UpsertAnomalyEvents_WhenSecondRowFails_RollsBackWholeBatchAndLogs()
+    {
+        var loggedSources = new List<string>();
+        using var store = new HistoryStore(_tempDir, (_, source) => loggedSources.Add(source));
+        var start = new DateTime(2026, 9, 3, 10, 0, 0);
+
+        using (var conn = new SqliteConnection(
+            $"Data Source={Path.Combine(_tempDir, "history.db")};Pooling=False"))
+        {
+            conn.Open();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = """
+                CREATE TRIGGER fail_second_anomaly_event
+                BEFORE INSERT ON anomaly_events
+                WHEN NEW.id = 'evt-fail'
+                BEGIN
+                    SELECT RAISE(ABORT, 'simulated insert failure');
+                END;
+                """;
+            cmd.ExecuteNonQuery();
+        }
+
+        store.UpsertAnomalyEvents(new[]
+        {
+            new AnomalyEvent
+            {
+                Id = "evt-ok", DiskId = "C:", StartedAt = start, RuleSummary = "ok"
+            },
+            new AnomalyEvent
+            {
+                Id = "evt-fail", DiskId = "C:", StartedAt = start, RuleSummary = "fail"
+            }
+        });
+
+        CollectionAssert.AreEqual(
+            new[] { "HistoryStore.UpsertAnomalyEvents" }, loggedSources,
+            "单行失败应使外层事务 catch 记录一次日志");
+        var stored = store.QueryAnomalyEvents(start.AddMinutes(-1), start.AddMinutes(1));
+        Assert.AreEqual(0, stored.Count, "事务回滚后第 1 行也不应提交,不得出现半截提交");
     }
 }

@@ -44,8 +44,9 @@ public sealed class SmartWearDetector
     /// <summary>
     /// 计算一轮快照的告警变化。只返回变化不提交内存状态;参数非法时抛 <see cref="ArgumentException"/>。
     /// 快照按 CapturedAt 升序处理、同时间按输入顺序,保证批量补拉时结果确定。
-    /// 输入校验:空/空白序列号、Error 非空、WearPercent 为 null 或不在 0-100 时跳过该快照
-    /// (不依赖 Transport 判断 HDD/SSD,WearPercent == null 即不检测)。
+    /// 输入校验:空/空白序列号、Error 非空、WearPercent 为 null 或不在 0-255 时跳过该快照
+    /// (NVMe Percentage Used 规范允许超过 100 的累计值,0..255 均合法;
+    /// 不依赖 Transport 判断 HDD/SSD,WearPercent == null 即不检测)。
     /// </summary>
     /// <param name="snapshots">本轮已落库的 SMART 快照(调用方保证已持久化)。</param>
     /// <param name="suppressions">抑制规则深快照(检测器不修改该列表,也不读 DB)。</param>
@@ -91,10 +92,10 @@ public sealed class SmartWearDetector
             if (string.IsNullOrWhiteSpace(serial)) continue;          // 空/空白序列号跳过
             if (!string.IsNullOrWhiteSpace(snapshot.Error)) continue; // 读取失败快照跳过
             var wear = snapshot.WearPercent;
-            if (wear is null || wear < 0 || wear > 100) continue;     // 无磨损属性(HDD)/非法值跳过
+            if (wear is null || wear < 0 || wear > 255) continue;     // 无磨损属性(HDD)/非法值跳过(NVMe 允许 0..255)
 
             var key = serial.Trim();
-            var suppressed = IsSuppressed(suppressions, serial);
+            var suppressed = IsSuppressed(suppressions, serial, snapshot.CapturedAt);
 
             if (suppressed)
             {
@@ -299,13 +300,17 @@ public sealed class SmartWearDetector
         _states.Clear();
     }
 
-    private static bool IsSuppressed(IReadOnlyList<SuppressionRule> suppressions, string serial)
+    private static bool IsSuppressed(IReadOnlyList<SuppressionRule> suppressions, string serial, DateTime now)
     {
+        var normalizedSerial = serial.Trim();
         foreach (var rule in suppressions)
         {
             if (rule is null) continue;
+            // M-2:已过期规则不得继续抑制;带 Type 或 Direction 的规则属于磁盘/应用异常事件类型,
+            // 不适用于 SMART 磨损告警(仅 Type 与 Direction 均为 null 的 Disk 级抑制规则生效)。
+            if (rule.IsExpired(now) || rule.Type is not null || rule.Direction is not null) continue;
             if (string.Equals(rule.TargetType, "Disk", StringComparison.OrdinalIgnoreCase)
-                && string.Equals(rule.TargetValue, serial, StringComparison.OrdinalIgnoreCase))
+                && string.Equals(rule.TargetValue?.Trim(), normalizedSerial, StringComparison.OrdinalIgnoreCase))
             {
                 return true;
             }

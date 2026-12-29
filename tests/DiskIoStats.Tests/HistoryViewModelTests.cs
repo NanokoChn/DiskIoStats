@@ -1064,7 +1064,8 @@ public class HistoryViewModelTests
         WriteStat(_store!, "appX", today.AddHours(12), rb: 1000, wb: 2000, pr: 100, pw: 200);
 
         // 第一次查询:生成今天的中间态行
-        await vm.QueryReportAsync(today, today, 1);
+        var v1 = vm.AdvanceReportQueryVersionForTesting();
+        await vm.QueryReportAsync(today, today, v1);
         var first = _store!.QueryDailySummaries(today, today);
         Assert.AreEqual(1, first.Count);
         Assert.AreEqual(2000L, first[0].TotalWrite, "首次查询应聚合已写入数据");
@@ -1073,7 +1074,8 @@ public class HistoryViewModelTests
         WriteStat(_store!, "appX", today.AddHours(13), rb: 500, wb: 800, pr: 50, pw: 60);
 
         // 第二次查询:今天已有行,但仍应重算(B2)
-        await vm.QueryReportAsync(today, today, 2);
+        var v2 = vm.AdvanceReportQueryVersionForTesting();
+        await vm.QueryReportAsync(today, today, v2);
         var second = _store!.QueryDailySummaries(today, today);
         Assert.AreEqual(1, second.Count);
         Assert.AreEqual(2800L, second[0].TotalWrite, "今日日报应随运行期新增数据更新(2000+800)");
@@ -1681,5 +1683,308 @@ public class HistoryViewModelTests
         Assert.AreEqual(2, dispatchCount, "回调返回 false 时不应触发刷新查询");
         Assert.IsFalse(vm.IsQueryingSmartAlerts, "无刷新查询,加载状态应保持 false");
         Assert.AreEqual("活跃", vm.SmartAlerts[0].StatusText, "列表应保持原样");
+    }
+
+    // ============== H-21:异常历史环比前序窗口 ==============
+
+    private static AnomalyEvent SeedAnomaly(string id, DateTime startedAt)
+    {
+        return new AnomalyEvent
+        {
+            Id = id, DiskId = "C:", StartedAt = startedAt,
+            Type = AnomalyType.Burst, Direction = AnomalyDirection.Write,
+            Severity = AnomalySeverity.Warning, Status = AnomalyStatus.Recovered,
+            PeakBytesPerSec = 100, TotalReadBytes = 0, TotalWriteBytes = 0,
+            RuleSummary = "h-21 test",
+            SuspectedProcesses = new List<AnomalySuspect>()
+        };
+    }
+
+    /// <summary>
+    /// H-21:24 小时环比前序窗口应与当前区间等长且紧邻 from 之前。
+    /// 原实现 from.AddDays(-1)~from.AddDays(-1) 起止相等,前序恒为空窗(环比恒为「—」)。
+    /// </summary>
+    [TestMethod]
+    public void ComputePrevAnomalyWindow_24h_CoversFullDayBeforeFrom_WithoutOverlap()
+    {
+        var to = new DateTime(2026, 12, 20, 10, 0, 0);
+        var from = to.AddHours(-24);
+
+        var window = HistoryViewModel.ComputePrevAnomalyWindow(from, to);
+
+        Assert.IsNotNull(window, "24 小时区间应有前序窗口");
+        Assert.AreEqual(from.AddSeconds(-1), window.Value.PrevTo,
+            "前序上界应为 from 前 1 秒(QueryAnomalyEvents 为闭区间),不与当前窗口重叠");
+        Assert.AreEqual(from.AddHours(-24), window.Value.PrevFrom,
+            "前序下界应回退完整 24 小时,覆盖紧邻 from 前的整个区间");
+        Assert.IsTrue(window.Value.PrevFrom <= window.Value.PrevTo, "前序窗口起止不得反转");
+        Assert.AreEqual(to - from, window.Value.PrevTo - window.Value.PrevFrom + TimeSpan.FromSeconds(1),
+            "按秒精度闭区间计,前序窗口采样覆盖时长应与当前区间等长");
+    }
+
+    /// <summary>
+    /// H-21:7 天环比前序窗口应覆盖 from-14d ~ from-1s,
+    /// 不再漏掉紧邻 from 前的 24 小时(原 from.AddDays(-7)~from.AddDays(-1) 固定漏掉)。
+    /// </summary>
+    [TestMethod]
+    public void ComputePrevAnomalyWindow_7d_IncludesFinalDayBeforeFrom()
+    {
+        var to = new DateTime(2026, 12, 20, 10, 0, 0);
+        var from = to.AddDays(-7);
+
+        var window = HistoryViewModel.ComputePrevAnomalyWindow(from, to);
+
+        Assert.IsNotNull(window, "7 天区间应有前序窗口");
+        Assert.AreEqual(from.AddSeconds(-1), window.Value.PrevTo,
+            "前序上界应为 from 前 1 秒,不与当前窗口重叠");
+        Assert.AreEqual(from.AddDays(-7), window.Value.PrevFrom,
+            "前序下界应为 from 回退完整 7 天");
+        Assert.IsTrue(window.Value.PrevFrom <= window.Value.PrevTo, "前序窗口起止不得反转");
+        Assert.IsTrue(window.Value.PrevFrom <= from.AddDays(-1) && from.AddDays(-1) <= window.Value.PrevTo,
+            "紧邻 from 前的 24 小时必须落在环比前序窗口内");
+    }
+
+    /// <summary>
+    /// H-21 端到端:24 小时窗口内前序样本应计入环比,
+    /// prevCount=3、cur=1 → (1-3)/3 = -66.7%(旧实现恒为空窗显示「—」)。
+    /// </summary>
+    [TestMethod]
+    public async Task AnomalyCountDelta_24hWindow_UsesImmediatelyPrecedingDayAsBaseline()
+    {
+        var queryDone = new TaskCompletionSource();
+        var dispatchCount = 0;
+        var vm = CreateViewModel(action =>
+        {
+            action();
+            // 结果应用 + finally 复位两次 dispatch 后视为查询完成
+            if (Interlocked.Increment(ref dispatchCount) >= 2) queryDone.TrySetResult();
+        });
+        var to = new DateTime(2026, 12, 20, 10, 0, 0);
+        var from = to.AddHours(-24);
+        _store!.UpsertAnomalyEvent(SeedAnomaly("cur-1", from.AddHours(1)));
+        _store.UpsertAnomalyEvent(SeedAnomaly("prev-1", from.AddSeconds(-1)));
+        _store.UpsertAnomalyEvent(SeedAnomaly("prev-2", from.AddHours(-12)));
+        _store.UpsertAnomalyEvent(SeedAnomaly("prev-3", from.AddHours(-23).AddMinutes(-59)));
+
+        vm.AnomalyFrom = from;
+        vm.AnomalyTo = to;
+        vm.QueryAnomalyHistory();
+        await queryDone.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.AreEqual(1, vm.AnomalyHistory.Count, "当前 24 小时窗口应只命中 1 条事件");
+        Assert.AreEqual("-66.7%", vm.AnomalyCountDeltaText,
+            "24 小时环比应覆盖紧邻 from 前的完整 24 小时,而不是空窗回退为「—」");
+    }
+
+    /// <summary>
+    /// H-21 端到端:7 天窗口内紧邻 from 前的 24 小时样本应计入环比,
+    /// prevCount=2、cur=1 → (1-2)/2 = -50.0%。
+    /// </summary>
+    [TestMethod]
+    public async Task AnomalyCountDelta_7dWindow_IncludesLastDayBeforeFrom()
+    {
+        var queryDone = new TaskCompletionSource();
+        var dispatchCount = 0;
+        var vm = CreateViewModel(action =>
+        {
+            action();
+            if (Interlocked.Increment(ref dispatchCount) >= 2) queryDone.TrySetResult();
+        });
+        var to = new DateTime(2026, 12, 20, 10, 0, 0);
+        var from = to.AddDays(-7);
+        _store!.UpsertAnomalyEvent(SeedAnomaly("cur-1", from.AddDays(1)));
+        // 紧邻 from 前的 24 小时(旧实现 from.AddDays(-7)~from.AddDays(-1) 固定漏掉这段)
+        _store.UpsertAnomalyEvent(SeedAnomaly("prev-adjacent", from.AddHours(-2)));
+        _store.UpsertAnomalyEvent(SeedAnomaly("prev-far", from.AddDays(-6)));
+
+        vm.AnomalyFrom = from;
+        vm.AnomalyTo = to;
+        vm.QueryAnomalyHistory();
+        await queryDone.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.AreEqual(1, vm.AnomalyHistory.Count, "当前 7 天窗口应只命中 1 条事件");
+        Assert.AreEqual("-50.0%", vm.AnomalyCountDeltaText,
+            "7 天环比前序窗口应包含紧邻 from 前的 24 小时");
+    }
+
+    [TestMethod]
+    public void ComputePrevAnomalyWindow_NearMinValue_ClampsWithoutOverflow()
+    {
+        // Low:from 贴近 DateTime.MinValue 时不得因 AddSeconds(-1)/(from - span) 下溢抛异常。
+        Assert.IsNull(HistoryViewModel.ComputePrevAnomalyWindow(
+            DateTime.MinValue, DateTime.MinValue.AddDays(1)), "from=MinValue 应返回 null");
+        Assert.IsNull(HistoryViewModel.ComputePrevAnomalyWindow(
+            DateTime.MinValue.AddSeconds(1), DateTime.MinValue.AddDays(1)), "from=MinValue+1s 应返回 null");
+
+        var from = DateTime.MinValue.AddHours(1);
+        var window = HistoryViewModel.ComputePrevAnomalyWindow(from, from.AddDays(1));
+        Assert.IsNotNull(window, "稍高于边界的 from 应得到有效前序窗口");
+        Assert.AreEqual(DateTime.MinValue, window.Value.PrevFrom,
+            "from 之前不足 span 时长时前序下界应夹逼到 DateTime.MinValue");
+        Assert.AreEqual(from.AddSeconds(-1), window.Value.PrevTo);
+    }
+
+    [TestMethod]
+    public async Task EnsureSmartDataAsync_ConcurrentDoubleCall_ReusesInFlightTask()
+    {
+        // R-M9:SelectSmartTab + OnPageActivatedAsync 等双触发应复用同一在途任务,只加载一次 SMART 数据。
+        using var enteredDispatch = new ManualResetEventSlim(false);
+        using var releaseDispatch = new ManualResetEventSlim(false);
+        var queryDone = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var dispatchCount = 0;
+        var vm = CreateViewModel(action =>
+        {
+            enteredDispatch.Set();
+            releaseDispatch.Wait(TimeSpan.FromSeconds(5));
+            action();
+            // 序列号应用 + 告警结果应用 + 告警状态复位共 3 次 dispatch 后视为整条加载链完成。
+            if (Interlocked.Increment(ref dispatchCount) >= 3)
+            {
+                queryDone.TrySetResult();
+            }
+        });
+
+        var first = vm.EnsureSmartDataAsync();
+        Assert.IsTrue(enteredDispatch.Wait(TimeSpan.FromSeconds(5)), "首次加载应进入后台调度阶段");
+        var second = vm.EnsureSmartDataAsync();
+        Assert.AreSame(first, second, "在途期间再次调用应复用同一任务,不得发起第二次查询");
+
+        releaseDispatch.Set();
+        await Task.WhenAll(first, second).WaitAsync(TimeSpan.FromSeconds(5));
+        await queryDone.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        var versionField = typeof(HistoryViewModel).GetField("_smartSerialsRefreshVersion",
+            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+        Assert.IsNotNull(versionField);
+        Assert.AreEqual(1, (int)versionField!.GetValue(vm)!,
+            "并发双调只应发起一次 SMART 序列号加载");
+    }
+
+    [TestMethod]
+    public void DailySummaryRow_ZeroAnomaly_UsesEmDashPlaceholder()
+    {
+        var row = new DailySummaryRow(new DailySummary
+        {
+            Day = new DateTime(2026, 12, 20),
+            AppName = "chrome",
+            AnomalyCount = 0
+        });
+
+        Assert.AreEqual("—", row.AnomalyCountText,
+            "零异常行应统一使用全角破折号占位,避免命中告警色 DataTrigger");
+    }
+
+    [TestMethod]
+    public void StepReplay_MultiStepOffset_PreservesExactMinuteWithoutClamping()
+    {
+        using var vm = CreateViewModel();
+        vm.ReplayDate = new DateTime(2026, 12, 20);
+        vm.ReplayMinuteOfDay = 23 * 60 + 50;
+
+        // 正向跨日多步(120 分钟:23:50 + 120m = 次日 01:50 = 110 分钟)不得被旧逻辑夹到次日 00:00。
+        vm.StepReplay(120);
+        Assert.AreEqual(new DateTime(2026, 12, 21), vm.ReplayDate, "跨日应落到次日");
+        Assert.AreEqual(110, vm.ReplayMinuteOfDay, "应保留跨日后的剩余偏移分钟数");
+        Assert.AreEqual(new DateTime(2026, 12, 21, 1, 50, 0), vm.ReplayMinuteStart,
+            "多步前进后的分钟起点应与初始起点严格相差 120 分钟");
+
+        vm.StepReplay(30);
+        Assert.AreEqual(new DateTime(2026, 12, 21, 2, 20, 0), vm.ReplayMinuteStart,
+            "次日继续前进应保持线性偏移");
+
+        // 反向跨日(-150 分钟:02:20 - 150m = 前一日 23:50)同样按精确偏移回退。
+        vm.StepReplay(-150);
+        Assert.AreEqual(new DateTime(2026, 12, 20), vm.ReplayDate, "反向跨日应回到前一日");
+        Assert.AreEqual(23 * 60 + 50, vm.ReplayMinuteOfDay, "反向跨日应回退到精确分钟");
+    }
+
+    [TestMethod]
+    public void StepReplay_DateTimeBoundaries_ClampsWithoutThrowing()
+    {
+        using var vm = CreateViewModel();
+
+        // DateTime.MinValue 负步进:应钳制在 DateTime.MinValue 00:00,不得抛 ArgumentOutOfRangeException。
+        vm.ReplayDate = DateTime.MinValue;
+        vm.ReplayMinuteOfDay = 0;
+        vm.StepReplay(-10);
+        Assert.AreEqual(DateTime.MinValue, vm.ReplayDate, "下边界负步进应钳制在 DateTime.MinValue");
+        Assert.AreEqual(0, vm.ReplayMinuteOfDay);
+
+        // DateTime.MaxValue.Date 的 23:59 正步进:应钳制在 9999-12-31 23:59,不得抛异常。
+        vm.ReplayDate = DateTime.MaxValue.Date;
+        vm.ReplayMinuteOfDay = 23 * 60 + 59;
+        vm.StepReplay(10);
+        Assert.AreEqual(new DateTime(9999, 12, 31), vm.ReplayDate, "上边界正步进应钳制在 9999-12-31");
+        Assert.AreEqual(23 * 60 + 59, vm.ReplayMinuteOfDay, "上边界正步进应钳制在 23:59");
+    }
+
+    [TestMethod]
+    public void SmartDiskOption_FromSnapshot_WearPercent125_IsAlertNotNotApplicable()
+    {
+        // NVMe Percentage Used 允许超过 100:125 应判 Critical(Alert),而不是落入"不适用"。
+        var snapshot = new SmartSnapshotRecord
+        {
+            PhysicalSerial = "SN-OPTION-125",
+            CapturedAt = new DateTime(2026, 12, 20, 10, 0, 0),
+            Transport = "NVMe",
+            Model = "NVMe Test Disk",
+            WearPercent = 125
+        };
+
+        var option = SmartDiskOption.FromSnapshot(snapshot, wearWarningPercent: 80, wearCriticalPercent: 95);
+
+        Assert.AreEqual(MonitoringStatusLightState.Alert, option.HealthState,
+            "125 >= critical 95 应显示 Alert/Critical,而不是不适用");
+        Assert.IsTrue(option.IsWearSupported, "101..255 属于合法磨损值,应判定为支持磨损展示");
+        Assert.IsTrue(option.HealthValueText.Contains("125", StringComparison.Ordinal),
+            $"寿命数值说明应保留真实值 125,实际: {option.HealthValueText}");
+        Assert.AreNotEqual(DiskIoStats.Localization.L.Get("History.Smart.Disk.NotApplicable"), option.HealthStatusText,
+            "125 不应显示“不适用”状态");
+    }
+
+    [TestMethod]
+    public void SmartDiskOption_FromSnapshot_WearPercent255_IsAlertNotNotApplicable()
+    {
+        var snapshot = new SmartSnapshotRecord
+        {
+            PhysicalSerial = "SN-OPTION-255",
+            CapturedAt = new DateTime(2026, 12, 20, 10, 0, 0),
+            Transport = "NVMe",
+            Model = "NVMe Test Disk",
+            WearPercent = 255
+        };
+
+        var option = SmartDiskOption.FromSnapshot(snapshot, wearWarningPercent: 80, wearCriticalPercent: 95);
+
+        Assert.AreEqual(MonitoringStatusLightState.Alert, option.HealthState,
+            "255 >= critical 95 应显示 Alert/Critical");
+        Assert.IsTrue(option.IsWearSupported);
+        Assert.IsTrue(option.HealthValueText.Contains("255", StringComparison.Ordinal));
+    }
+
+    [TestMethod]
+    public async Task ExportFileNames_UseLastSuccessfulQueryRangeSnapshot()
+    {
+        using var vm = CreateViewModel();
+        var anomalyFrom = new DateTime(2026, 12, 10, 8, 0, 0);
+        var anomalyTo = new DateTime(2026, 12, 10, 9, 30, 0);
+        await vm.QueryAnomalyHistoryAsync(anomalyFrom, anomalyTo, null, myVersion: 0);
+        // 用户改动表单范围但未重新查询时,导出文件名仍应反映上次成功查询的范围。
+        vm.AnomalyFrom = new DateTime(2026, 12, 25, 0, 0, 0);
+        vm.AnomalyTo = new DateTime(2026, 12, 26, 0, 0, 0);
+        var anomalyFile = vm.BuildAnomalyExportFileName();
+        Assert.IsTrue(anomalyFile.Contains("20261210_0800"), "异常导出文件名应取上次成功查询的起始时间");
+        Assert.IsTrue(anomalyFile.Contains("20261210_0930"), "异常导出文件名应取上次成功查询的结束时间");
+        Assert.IsFalse(anomalyFile.Contains("20261225"), "未重新查询的表单改动不得影响导出文件名");
+
+        var reportFrom = new DateTime(2026, 12, 10);
+        var reportTo = new DateTime(2026, 12, 12);
+        await vm.QueryReportAsync(reportFrom, reportTo, vm.AdvanceReportQueryVersionForTesting());
+        vm.ReportFrom = new DateTime(2026, 12, 25);
+        vm.ReportTo = new DateTime(2026, 12, 26);
+        var reportFile = vm.BuildReportExportFileName();
+        Assert.IsTrue(reportFile.Contains("20261210"), "日报导出文件名应取上次成功查询的起始日期");
+        Assert.IsTrue(reportFile.Contains("20261212"), "日报导出文件名应取上次成功查询的结束日期");
+        Assert.IsFalse(reportFile.Contains("20261225"), "未重新查询的表单改动不得影响日报导出文件名");
     }
 }

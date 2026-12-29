@@ -1,10 +1,13 @@
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using System.Security.Principal;
+using System.Text;
 using DiskIoStats.Attribution.Contracts;
 using Microsoft.Diagnostics.Tracing;
 using Microsoft.Diagnostics.Tracing.Parsers;
 using Microsoft.Diagnostics.Tracing.Parsers.Kernel;
 using Microsoft.Diagnostics.Tracing.Session;
+using Microsoft.Win32.SafeHandles;
 
 namespace DiskIoStats.Attribution.Core;
 
@@ -68,6 +71,16 @@ public sealed class EtwDiskIoAttributor : IDisposable
     // "Stop/Dispose 触发的正常返回"(不重启)与"意外自然返回"(应触发重启)。
     // 原实现仅靠 _running 判断,但 Stop/Dispose 与 finally 都写 _running,无法可靠区分两种来源。
     private volatile bool _stopping;
+    // H-2: 每次实际创建 "NT Kernel Logger" 会话(主会话或 Rundown 会话)时递增的代次。
+    // 延迟清理线程(EtwRundown-Cleanup / EtwSession-Cleanup)执行 Stop() 前核对代次,
+    // 若已有更新一代会话启动,绝不可按全局会话名 Stop(会误杀新会话)。
+    private long _kernelSessionGeneration;
+    // H-2: 保护"读取代次 + Stop 会话"与"递增代次 + 创建新会话"之间的短临界区。
+    // 锁顺序:_gate -> _kernelControlGate;绝不在本锁内执行 Thread.Sleep/Join,避免死锁。
+    private readonly object _kernelControlGate = new();
+    // H-2: 当前主会话 _session 对应的内核会话代次,供 Stop/Dispose 摘取后传给清理逻辑。
+    // 受 _gate 保护(Start 写入,Stop/Dispose/CleanupSession 读取)。
+    private long _sessionGeneration;
 
     // 测试 seam(P1-3):设为 true 后 Snapshot() 抛异常,用于测试 TraceHostEngine 的快照异常边界。
     // 生产代码不使用;仅 DiskIoStats.Tests 通过 InternalsVisibleTo 访问。
@@ -101,6 +114,10 @@ public sealed class EtwDiskIoAttributor : IDisposable
 
     // WP8-3: 已删除 _processInfoCache。原缓存因 (pid, startTime) 键设计无法在查询前命中,
     // 实际每次仍需调用 Process.GetProcessById,无加速效果。改为直接解析。
+
+    // M-10: 盘符映射低频刷新间隔(热插拔新盘最终可映射),避免每个快照都调用 QueryDosDevice。
+    private static readonly long DriveRefreshIntervalTicks = TimeSpan.TicksPerHour;
+    private long _lastDriveRefreshUtcTicks;
 
     /// <summary>
     /// WP8-6: 当 ProcessingLoop 意外退出(非 Stop/Dispose 触发)时回调。
@@ -187,6 +204,7 @@ public sealed class EtwDiskIoAttributor : IDisposable
         {
             // WP8-1: 锁外执行 Rundown(含 Sleep 2s + Join 3s,不阻塞 Stop/Dispose)
             _driveResolver.Refresh();
+            Interlocked.Exchange(ref _lastDriveRefreshUtcTicks, DateTime.UtcNow.Ticks);
             CollectRundownMappings();
 
             // WP8-1: 重新进入锁,检查是否在 Rundown 期间被 Stop/Dispose
@@ -206,12 +224,21 @@ public sealed class EtwDiskIoAttributor : IDisposable
 
                 try
                 {
-                    _session = new TraceEventSession(_sessionName)
+                    // H-2: 递增内核会话代次并创建新会话必须在 _kernelControlGate 内原子完成,
+                    // 确保旧会话的延迟清理线程看到代次不匹配后不会按全局名误杀新会话。
+                    // 先初始化以满足 catch 中的明确赋值要求(实际在 lock 内立即赋值)。
+                    long sessionGeneration = 0;
+                    lock (_kernelControlGate)
                     {
-                        StopOnDispose = true,
-                        // WP8-4: BufferSizeMB 加上限 128MB,防止高核机器(128核->256MB)过度分配
-                        BufferSizeMB = ComputeBufferSizeMB(Environment.ProcessorCount)
-                    };
+                        sessionGeneration = Interlocked.Increment(ref _kernelSessionGeneration);
+                        _sessionGeneration = sessionGeneration;
+                        _session = new TraceEventSession(_sessionName)
+                        {
+                            StopOnDispose = true,
+                            // WP8-4: BufferSizeMB 加上限 128MB,防止高核机器(128核->256MB)过度分配
+                            BufferSizeMB = ComputeBufferSizeMB(Environment.ProcessorCount)
+                        };
+                    }
                     // 启用 DiskIO | DiskFileIO | FileIOInit：
                     // - DiskFileIO(0x200): FileIo_Name(建立 FileKey->盘符映射)
                     //   微软文档明确:"you must also enable EVENT_TRACE_FLAG_DISK_IO"
@@ -237,7 +264,11 @@ public sealed class EtwDiskIoAttributor : IDisposable
                     {
                         _status.State = EtwAttributionState.Failed;
                         _status.ErrorMessage = $"EnableKernelProvider(DiskIO|DiskFileIO|FileIOInit) 失败: {ex.Message}";
-                        _session.Dispose();
+                        // H-2: 经代次守卫停止/释放,避免按全局会话名误杀其他会话
+                        if (_session is not null)
+                        {
+                            StopAndDisposeSessionGuarded(_session, sessionGeneration, "Shutdown");
+                        }
                         _session = null;
                         _starting = false;
                         Monitor.PulseAll(_gate); // WP8-P1d
@@ -323,6 +354,7 @@ public sealed class EtwDiskIoAttributor : IDisposable
         TraceEventSession? session;
         ETWTraceEventSource? source;
         Thread? thread;
+        long sessionGeneration;
         lock (_gate)
         {
             // WP8-P1d(返工二): 若 Start 正在进行(_starting=true,Rundown 锁外执行中),循环等待它完成。
@@ -347,13 +379,14 @@ public sealed class EtwDiskIoAttributor : IDisposable
             session = _session;
             source = _source;
             thread = _processingThread;
+            sessionGeneration = _sessionGeneration;
             _session = null;
             _source = null;
             _processingThread = null;
         }
 
         // 阶段2:锁外停止资源(耗时:Stop/Dispose/Join)
-        if (CleanupResources(session, source, thread))
+        if (CleanupResources(session, source, thread, sessionGeneration))
         {
             _aggregator.Reset();
         }
@@ -420,6 +453,9 @@ public sealed class EtwDiskIoAttributor : IDisposable
         // 测试 seam(P1-3):挂起点,让测试控制快照完成时机以验证单飞保护
         SnapshotGateForTest?.Invoke();
 
+        // M-10: 低频(每小时)刷新盘符映射,使热插拔新盘最终可映射
+        MaybeRefreshDriveMap();
+
         var now = DateTime.Now;
         var raw = _aggregator.Snapshot(now, _topN);
         if (raw.Count == 0)
@@ -436,9 +472,16 @@ public sealed class EtwDiskIoAttributor : IDisposable
         }
 
         var enriched = new List<ProcessDiskIoSample>(raw.Count);
+        // M-8: 单窗口内按 PID 去重,多盘同 PID 只解析一次
+        var pidCache = new Dictionary<int, (string? exePath, string? processName)>();
         foreach (var s in raw)
         {
-            var (exePath, processName) = ResolveProcessInfo(s.Pid);
+            if (!pidCache.TryGetValue(s.Pid, out var processInfo))
+            {
+                processInfo = ResolveProcessInfo(s.Pid);
+                pidCache[s.Pid] = processInfo;
+            }
+            var (exePath, processName) = processInfo;
             // 补充进程名:ETW data.ProcessName 对已运行进程可能为空或 "PID:xxx",
             // 用 Process.GetProcessById 查询的名称替换。
             // 统一去 .exe 后缀:ETW 内核进程名通常带 .exe(如 "chrome.exe"),
@@ -470,7 +513,7 @@ public sealed class EtwDiskIoAttributor : IDisposable
             _status.BackfilledEvents = _aggregator.BackfilledEvents;
             _status.PendingEventCount = _aggregator.PendingEventCount;
             _status.UnresolvedNames = _aggregator.UnresolvedNames;
-            _status.EventsLost = _session?.EventsLost ?? 0;
+            _status.EventsLost = TryReadEventsLost(_session, _status.EventsLost);
             _status.EvictedMappings = _aggregator.EvictedMappings;
             _status.FileKeyMapSize = _aggregator.FileKeyMapSize;
             _status.FileObjectMapSize = _aggregator.FileObjectMapSize;
@@ -499,7 +542,7 @@ public sealed class EtwDiskIoAttributor : IDisposable
             _status.BackfilledEvents = _aggregator.BackfilledEvents;
             _status.PendingEventCount = _aggregator.PendingEventCount;
             _status.UnresolvedNames = _aggregator.UnresolvedNames;
-            _status.EventsLost = _session?.EventsLost ?? 0;
+            _status.EventsLost = TryReadEventsLost(_session, _status.EventsLost);
             _status.EvictedMappings = _aggregator.EvictedMappings;
             _status.FileKeyMapSize = _aggregator.FileKeyMapSize;
             _status.FileObjectMapSize = _aggregator.FileObjectMapSize;
@@ -555,14 +598,22 @@ public sealed class EtwDiskIoAttributor : IDisposable
         // 改为追踪 rundownThread 引用,异常路径检查线程是否已退出后再决定。
         Thread? rundownThread = null;
         var canDisposeSession = false;
+        // H-2: Rundown 会话代次与是否已成功 Stop 标记
+        long rundownGeneration = 0;
+        var rundownStopped = false;
         try
         {
-            rundownSession = new TraceEventSession(rundownSessionName)
+            // H-2: 与主会话一致,递增代次并创建会话在 _kernelControlGate 内原子完成
+            lock (_kernelControlGate)
             {
-                StopOnDispose = true,
-                // WP8-4: 与主会话一致,BufferSizeMB 加上限 128MB
-                BufferSizeMB = ComputeBufferSizeMB(Environment.ProcessorCount)
-            };
+                rundownGeneration = Interlocked.Increment(ref _kernelSessionGeneration);
+                rundownSession = new TraceEventSession(rundownSessionName)
+                {
+                    StopOnDispose = true,
+                    // WP8-4: 与主会话一致,BufferSizeMB 加上限 128MB
+                    BufferSizeMB = ComputeBufferSizeMB(Environment.ProcessorCount)
+                };
+            }
 
             var rundownKeywords = KernelTraceEventParser.Keywords.DiskIO
                 | KernelTraceEventParser.Keywords.DiskFileIO;
@@ -613,7 +664,16 @@ public sealed class EtwDiskIoAttributor : IDisposable
             // 等待 2 秒让 Rundown 事件收集,然后停止会话
             // Stop() 触发 FileRundown 事件(内核枚举已打开文件),Process() 会处理这些事件后返回
             Thread.Sleep(2000);
-            try { rundownSession.Stop(); } catch (Exception ex) { _status.RecordFailure("Rundown", ex); }
+            try
+            {
+                rundownSession.Stop();
+                // H-2: Stop 已成功完成,先关闭 StopOnDispose 再置 stopped 标记:
+                // 若关闭失败(异常)则不标记已停止,由 finally 的代次守卫路径兜底,
+                // 避免后续 Dispose 再次按全局会话名 Stop 误杀新会话。
+                rundownSession.StopOnDispose = false;
+                rundownStopped = true;
+            }
+            catch (Exception ex) { _status.RecordFailure("Rundown", ex); }
             // 修复(第二轮验证 P2):检查 Join 返回值,超时计入失败
             try
             {
@@ -649,7 +709,17 @@ public sealed class EtwDiskIoAttributor : IDisposable
             // 异常可能发生在处理线程启动后、正常 Stop 之前（例如调用线程被 Interrupt）。
             // 必须先请求事件循环和会话停止，再由 finally 的清理线程等待并释放。
             try { rundownSource?.StopProcessing(); } catch { }
-            try { rundownSession?.Stop(); } catch { }
+            try
+            {
+                if (rundownSession is not null)
+                {
+                    rundownSession.Stop();
+                    // H-2: 先关闭 StopOnDispose 再置 stopped 标记(理由同上)
+                    rundownSession.StopOnDispose = false;
+                    rundownStopped = true;
+                }
+            }
+            catch { }
             canDisposeSession = rundownThread is null || !rundownThread.IsAlive;
         }
         finally
@@ -659,7 +729,19 @@ public sealed class EtwDiskIoAttributor : IDisposable
             // finally 再做一次防御性检查:rundownThread 可能仍存活(Join 超时或异常路径)。
             if (canDisposeSession && (rundownThread is null || !rundownThread.IsAlive))
             {
-                try { rundownSession?.Dispose(); } catch (Exception ex) { _status.RecordFailure("Rundown", ex); }
+                if (rundownSession is not null)
+                {
+                    if (rundownStopped)
+                    {
+                        // H-2: 已成功 Stop 且 StopOnDispose=false,Dispose 不会再按全局会话名触发 Stop
+                        try { rundownSession.Dispose(); } catch (Exception ex) { _status.RecordFailure("Rundown", ex); }
+                    }
+                    else
+                    {
+                        // 尚未成功停止(如 EnableKernelProvider 失败):经代次守卫停止/释放
+                        StopAndDisposeSessionGuarded(rundownSession, rundownGeneration, "Rundown");
+                    }
+                }
             }
             else if (rundownSession is not null && rundownThread is not null && rundownThread.IsAlive)
             {
@@ -671,7 +753,16 @@ public sealed class EtwDiskIoAttributor : IDisposable
                     try
                     {
                         rundownThread.Join();
-                        try { rundownSession.Dispose(); } catch (Exception ex) { _status.RecordFailure("Rundown", ex); }
+                        if (rundownStopped)
+                        {
+                            // H-2: 已成功 Stop 且 StopOnDispose=false,直接 Dispose 不会按全局名 Stop
+                            try { rundownSession.Dispose(); } catch (Exception ex) { _status.RecordFailure("Rundown", ex); }
+                        }
+                        else
+                        {
+                            // H-2: 代次守卫:若主会话已以新代次启动,仅 Disable Stop + Dispose,不 Stop 新会话
+                            StopAndDisposeSessionGuarded(rundownSession, rundownGeneration, "Rundown");
+                        }
                     }
                     catch (Exception ex)
                     {
@@ -785,24 +876,103 @@ public sealed class EtwDiskIoAttributor : IDisposable
     }
 
     /// <summary>
-    /// WP8-3: 解析 PID->(可执行路径, 进程名)。已删除无效缓存。
-    /// 进程退出或权限不足时返回 (null, null)。
+    /// M-10: 距上次盘符刷新超过 1 小时时调用一次 resolver.Refresh()(低频、开销可忽略)。
+    /// CompareExchange 抢占刷新权,避免并发 Snapshot 重复刷新;刷新异常不影响快照。
     /// </summary>
-    internal (string? exePath, string? processName) ResolveProcessInfo(int pid)
+    private void MaybeRefreshDriveMap()
     {
+        var nowTicks = DateTime.UtcNow.Ticks;
+        var lastTicks = Interlocked.Read(ref _lastDriveRefreshUtcTicks);
+        if (lastTicks != 0 && nowTicks - lastTicks < DriveRefreshIntervalTicks)
+        {
+            return;
+        }
+
+        if (Interlocked.CompareExchange(ref _lastDriveRefreshUtcTicks, nowTicks, lastTicks) != lastTicks)
+        {
+            return;
+        }
+
         try
         {
-            using var p = Process.GetProcessById(pid);
-            var path = p.MainModule?.FileName;
-            var name = p.ProcessName;
-            return (path, name);
+            _driveResolver.Refresh();
         }
         catch
         {
-            // 进程已退出 / 权限不足 / MainModule 不可访问 -> (null, null)
-            return (null, null);
+            // 盘符刷新失败保留旧映射,不阻断快照
         }
     }
+
+    /// <summary>
+    /// WP8-3 / M-8: 解析 PID->(可执行路径, 进程名)。
+    /// 先在独立 try 中读取 ProcessName,再在独立 try 中查询可执行路径:
+    /// PPL/System/Defender 等受保护进程的路径查询可能拒绝访问,但仍应保留进程名。
+    /// 进程退出时返回 (null, null)。
+    /// </summary>
+    internal (string? exePath, string? processName) ResolveProcessInfo(int pid)
+    {
+        string? processName = null;
+        try
+        {
+            using var p = Process.GetProcessById(pid);
+            processName = p.ProcessName;
+        }
+        catch
+        {
+            // 进程已退出 / 权限不足 -> 保留 null,继续尝试路径解析(通常同样失败)
+        }
+
+        string? exePath = null;
+        try
+        {
+            exePath = TryQueryFullProcessImagePath(pid);
+        }
+        catch
+        {
+            // 路径查询失败(受保护进程 / 进程已退出):忽略,至少保留 ProcessName
+        }
+
+        return (exePath, processName);
+    }
+
+    /// <summary>
+    /// 通过 OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION) + QueryFullProcessImageNameW 获取可执行路径。
+    /// 相比 Process.MainModule,对部分受保护进程更宽容;失败返回 null。
+    /// </summary>
+    private static string? TryQueryFullProcessImagePath(int pid)
+    {
+        if (pid <= 0) return null;
+
+        using var handle = new SafeProcessHandle(
+            OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, (uint)pid),
+            ownsHandle: true);
+        if (handle.IsInvalid) return null;
+
+        var builder = new StringBuilder(1024);
+        var size = (uint)builder.Capacity;
+        if (!QueryFullProcessImageNameW(handle, 0, builder, ref size))
+        {
+            return null;
+        }
+
+        return size > 0 ? builder.ToString(0, (int)size) : null;
+    }
+
+    private const uint PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern IntPtr OpenProcess(
+        uint dwDesiredAccess,
+        [MarshalAs(UnmanagedType.Bool)] bool bInheritHandle,
+        uint dwProcessId);
+
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool QueryFullProcessImageNameW(
+        SafeProcessHandle hProcess,
+        uint dwFlags,
+        StringBuilder lpExeName,
+        ref uint lpdwSize);
 
     private static bool IsAdministrator()
     {
@@ -815,6 +985,73 @@ public sealed class EtwDiskIoAttributor : IDisposable
         catch
         {
             return false;
+        }
+    }
+
+    /// <summary>
+    /// H-1: 安全读取 ETW 会话的 EventsLost。
+    /// ETW 内核会话被外部抢占、停止或处于关闭竞态时,TraceEventSession.EventsLost 内部调用
+    /// ControlTrace 可能抛出 COMException(0x80071069 ERROR_WMI_INSTANCE_NOT_FOUND) /
+    /// ObjectDisposedException / InvalidOperationException。此处统一保护,避免 Snapshot/GetStatus 崩溃。
+    /// 会话为 null 时返回 0;读取抛异常时保留上次已知值 fallbackValue。
+    /// </summary>
+    internal static long TryReadEventsLost(TraceEventSession? session, long fallbackValue)
+    {
+        if (session is null) return 0;
+        return TryReadEventsLostCore(() => session.EventsLost, fallbackValue);
+    }
+
+    /// <summary>
+    /// H-1 测试 seam:注入 EventsLost 读取委托,验证异常时不抛出且保留回退值。
+    /// 返回/回退值使用 long,避免 EventsLost 由 int 截断。
+    /// </summary>
+    internal static long TryReadEventsLostCore(Func<long>? readEventsLost, long fallbackValue)
+    {
+        if (readEventsLost is null) return 0;
+        try
+        {
+            return readEventsLost();
+        }
+        catch (COMException)
+        {
+            // 会话已停止/关闭(如 0x80071069 ERROR_WMI_INSTANCE_NOT_FOUND):保留上次已知值
+            return fallbackValue;
+        }
+        catch (ObjectDisposedException)
+        {
+            return fallbackValue;
+        }
+        catch (InvalidOperationException)
+        {
+            return fallbackValue;
+        }
+    }
+
+    /// <summary>
+    /// H-2: 判断已捕获代次的会话是否仍为当前一代。
+    /// 仅代次匹配时才允许按全局会话名 Stop;不匹配说明已有新会话启动,Stop 会误杀新会话。
+    /// </summary>
+    internal static bool ShouldStopSessionForGeneration(long capturedGeneration, long currentGeneration)
+        => capturedGeneration == currentGeneration;
+
+    /// <summary>
+    /// H-2: 带代次守卫的 Stop + Dispose。
+    /// 在 _kernelControlGate 内原子核对代次并执行 Stop,避免"检查通过 -> 新会话启动 -> Stop"竞态;
+    /// 代次不匹配时绝不调用 Stop,先将 StopOnDispose 置 false 再 Dispose,仅释放当前句柄不按全局名停止新会话。
+    /// 锁内仅执行 ControlTrace/Dispose 等短操作,不执行 Sleep/Join,避免死锁。
+    /// </summary>
+    private void StopAndDisposeSessionGuarded(TraceEventSession session, long capturedGeneration, string failureStage)
+    {
+        lock (_kernelControlGate)
+        {
+            if (ShouldStopSessionForGeneration(capturedGeneration, Volatile.Read(ref _kernelSessionGeneration)))
+            {
+                try { session.Stop(); } catch (Exception ex) { _status.RecordFailure(failureStage, ex); }
+            }
+            // 无论是否真正 Stop,均关闭 StopOnDispose:
+            // 防止后续 Dispose 再次按全局会话名 ControlTrace(STOP) 误杀已启动的新会话。
+            try { session.StopOnDispose = false; } catch (Exception ex) { _status.RecordFailure(failureStage, ex); }
+            try { session.Dispose(); } catch (Exception ex) { _status.RecordFailure(failureStage, ex); }
         }
     }
 
@@ -855,7 +1092,7 @@ public sealed class EtwDiskIoAttributor : IDisposable
     /// 修复:超时分支启动专用清理线程,持续 Join(无超时)等待处理线程真正退出,退出后再 Stop/Dispose session。
     /// 清理线程是后台线程,不阻塞调用方(Stop/Dispose 已返回),且确保 session 最终被释放。
     /// </remarks>
-    private bool CleanupResources(TraceEventSession? session, ETWTraceEventSource? source, Thread? thread)
+    private bool CleanupResources(TraceEventSession? session, ETWTraceEventSource? source, Thread? thread, long sessionGeneration)
     {
         // 阶段1:先请求 source 停止处理,让 ProcessingLoop 线程的 Process() 退出
         if (source is not null)
@@ -887,8 +1124,8 @@ public sealed class EtwDiskIoAttributor : IDisposable
         {
             if (threadExited)
             {
-                try { session.Stop(); } catch (Exception ex) { _status.RecordFailure("Shutdown", ex); /* 已停止或停止失败 */ }
-                try { session.Dispose(); } catch (Exception ex) { _status.RecordFailure("Shutdown", ex); }
+                // H-2: 经代次守卫 Stop/Dispose,若已有更新一代会话启动则跳过 Stop,避免误杀新会话
+                StopAndDisposeSessionGuarded(session, sessionGeneration, "Shutdown");
             }
             else
             {
@@ -904,8 +1141,8 @@ public sealed class EtwDiskIoAttributor : IDisposable
                         // (ETW 事件循环在 StopProcessing 后必然返回)。
                         thread?.Join();
                         UnsubscribeSource(source);
-                        try { session.Stop(); } catch (Exception ex) { _status.RecordFailure("Shutdown", ex); }
-                        try { session.Dispose(); } catch (Exception ex) { _status.RecordFailure("Shutdown", ex); }
+                        // H-2: 经代次守卫 Stop/Dispose;等待期间若新主会话已启动,仅释放旧会话句柄不按名 Stop
+                        StopAndDisposeSessionGuarded(session, sessionGeneration, "Shutdown");
                     }
                     catch (Exception ex)
                     {
@@ -946,7 +1183,7 @@ public sealed class EtwDiskIoAttributor : IDisposable
     /// <summary>Start() 异常路径的清理(锁内调用,用当前字段)。</summary>
     private void CleanupSession()
     {
-        CleanupResources(_session, _source, _processingThread);
+        CleanupResources(_session, _source, _processingThread, _sessionGeneration);
         _session = null;
         _source = null;
         _processingThread = null;
@@ -958,6 +1195,7 @@ public sealed class EtwDiskIoAttributor : IDisposable
         TraceEventSession? session;
         ETWTraceEventSource? source;
         Thread? thread;
+        long sessionGeneration;
         lock (_gate)
         {
             if (_disposed) return;
@@ -982,6 +1220,7 @@ public sealed class EtwDiskIoAttributor : IDisposable
             session = _session;
             source = _source;
             thread = _processingThread;
+            sessionGeneration = _sessionGeneration;
             _session = null;
             _source = null;
             _processingThread = null;
@@ -989,7 +1228,7 @@ public sealed class EtwDiskIoAttributor : IDisposable
         }
 
         // 阶段2:锁外停止资源
-        if (CleanupResources(session, source, thread))
+        if (CleanupResources(session, source, thread, sessionGeneration))
         {
             _aggregator.Reset();
         }

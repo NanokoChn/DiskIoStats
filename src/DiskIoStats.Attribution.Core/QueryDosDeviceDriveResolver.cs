@@ -27,45 +27,104 @@ public sealed class QueryDosDeviceDriveResolver : ILogicalDriveResolver
         Refresh();
     }
 
+    /// <summary>
+    /// 测试专用构造:直接注入 NT 设备前缀 → 盘符映射(跳过 QueryDosDevice 调用)。
+    /// 仅 DiskIoStats.Tests 通过 InternalsVisibleTo 使用,生产环境使用无参构造。
+    /// </summary>
+    internal QueryDosDeviceDriveResolver(IEnumerable<KeyValuePair<string, string>> prefixMap)
+    {
+        var map = new List<KeyValuePair<string, string>>(prefixMap);
+        // 与 Refresh 一致:按 NT 路径长度降序排序,确保最长前缀优先匹配
+        map.Sort((a, b) => b.Key.Length.CompareTo(a.Key.Length));
+        _prefixMap = map.ToArray();
+    }
+
     public void Refresh()
+    {
+        ApplyRefreshedMap(QueryAllDriveMappings());
+    }
+
+    /// <summary>
+    /// 测试 seam:用自定义映射来源执行一次刷新。
+    /// provider 抛异常或返回空集合等价于枚举失败,用于验证"失败保留旧映射"。
+    /// </summary>
+    internal void RefreshFromProvider(Func<IReadOnlyList<KeyValuePair<string, string>>> provider)
+    {
+        List<KeyValuePair<string, string>> map;
+        try
+        {
+            var provided = provider() ?? Array.Empty<KeyValuePair<string, string>>();
+            map = new List<KeyValuePair<string, string>>(provided);
+        }
+        catch
+        {
+            map = new List<KeyValuePair<string, string>>();
+        }
+        ApplyRefreshedMap(map);
+    }
+
+    /// <summary>
+    /// 逐盘枚举 NT 设备映射:Environment.GetLogicalDrives() 发现盘符,
+    /// 逐个调用 QueryDosDevice(driveLetter, ...) 查询(避免无界 QueryDosDevice(null) 超出 32K 缓冲)。
+    /// 任一步失败只跳过该项;整轮异常返回空列表,由 ApplyRefreshedMap 决定是否保留旧映射。
+    /// </summary>
+    private static List<KeyValuePair<string, string>> QueryAllDriveMappings()
     {
         var map = new List<KeyValuePair<string, string>>();
         var buffer = new char[MaxPathChars];
 
-        // 1. 获取所有 MS-DOS 设备名(含盘符 C:\ D:\ 等)
-        uint charsWritten = QueryDosDevice(null, buffer, buffer.Length);
-        if (charsWritten == 0)
+        try
         {
-            // QueryDosDevice 失败(极少见):保留空映射,所有路径归 Unknown
-            _prefixMap = map.ToArray();
-            return;
-        }
-
-        var deviceNames = ParseNullSeparatedStrings(buffer, (int)charsWritten);
-
-        // 2. 对每个盘符(形如 "C:"),查询其 NT 设备路径
-        foreach (var name in deviceNames)
-        {
-            // 只处理盘符(字母+冒号),忽略 NUL/AUX/CON 等保留设备名
-            if (name.Length < 2 || name[1] != ':') continue;
-            var drive = name.Substring(0, 2); // "C:"(去掉可能的尾部反斜杠)
-
-            uint pathChars = QueryDosDevice(drive, buffer, buffer.Length);
-            if (pathChars == 0) continue;
-
-            var ntPaths = ParseNullSeparatedStrings(buffer, (int)pathChars);
-            foreach (var ntPath in ntPaths)
+            var drives = Environment.GetLogicalDrives();
+            foreach (var rawDrive in drives)
             {
-                if (!string.IsNullOrEmpty(ntPath))
+                if (string.IsNullOrWhiteSpace(rawDrive)) continue;
+
+                // GetLogicalDrives 返回 "C:\" 形式,去掉尾部反斜杠得到 "C:"
+                var drive = rawDrive.TrimEnd('\\', '/');
+                if (drive.Length != 2 || drive[1] != ':') continue;
+                drive = char.ToUpperInvariant(drive[0]) + ":";
+
+                uint pathChars;
+                try
                 {
-                    map.Add(new(ntPath, drive));
+                    pathChars = QueryDosDevice(drive, buffer, buffer.Length);
+                }
+                catch
+                {
+                    continue;
+                }
+                if (pathChars == 0) continue;
+
+                var ntPaths = ParseNullSeparatedStrings(buffer, (int)pathChars);
+                foreach (var ntPath in ntPaths)
+                {
+                    if (!string.IsNullOrEmpty(ntPath))
+                    {
+                        map.Add(new(ntPath, drive));
+                    }
                 }
             }
         }
+        catch
+        {
+            // 盘符枚举失败:返回空列表(由 ApplyRefreshedMap 保留既有映射)
+        }
 
-        // 3. 按 NT 路径长度降序排序:最长前缀优先匹配
-        //    场景:\Device\HarddiskVolume3 比 \Device\HarddiskVolume3ShadowCopy1 短,
-        //    若短前缀在前会误匹配。降序确保最长匹配。
+        return map;
+    }
+
+    private void ApplyRefreshedMap(List<KeyValuePair<string, string>> map)
+    {
+        // 整轮枚举失败或结果为空且已有非空 _prefixMap:保留旧映射,不清空
+        if (map.Count == 0 && _prefixMap.Length > 0)
+        {
+            return;
+        }
+
+        // 按 NT 路径长度降序排序:最长前缀优先匹配
+        // 场景:\Device\HarddiskVolume3 比 \Device\HarddiskVolume3ShadowCopy1 短,
+        // 若短前缀在前会误匹配。降序确保最长匹配。
         map.Sort((a, b) => b.Key.Length.CompareTo(a.Key.Length));
         _prefixMap = map.ToArray();
     }
@@ -100,7 +159,7 @@ public sealed class QueryDosDeviceDriveResolver : ILogicalDriveResolver
         var map = _prefixMap;
         foreach (var kv in map)
         {
-            if (path.StartsWith(kv.Key, StringComparison.OrdinalIgnoreCase))
+            if (MatchesDevicePrefix(path, kv.Key))
             {
                 return DriveResolution.Resolved(kv.Value);
             }
@@ -141,7 +200,7 @@ public sealed class QueryDosDeviceDriveResolver : ILogicalDriveResolver
         var map = _prefixMap;
         foreach (var kv in map)
         {
-            if (path.StartsWith(kv.Key, StringComparison.OrdinalIgnoreCase))
+            if (MatchesDevicePrefix(path, kv.Key))
             {
                 var remainder = path[kv.Key.Length..];
                 // 确保替换后路径格式正确: \Device\HarddiskVolume3\Users\... → C:\Users\...
@@ -192,7 +251,7 @@ public sealed class QueryDosDeviceDriveResolver : ILogicalDriveResolver
         var map = _prefixMap;
         foreach (var kv in map)
         {
-            if (path.StartsWith(kv.Key, StringComparison.OrdinalIgnoreCase))
+            if (MatchesDevicePrefix(path, kv.Key))
             {
                 var remainder = path[kv.Key.Length..];
                 string dosPath;
@@ -208,6 +267,22 @@ public sealed class QueryDosDeviceDriveResolver : ILogicalDriveResolver
 
         // 无法解析:resolution=Unknown, dosPath=去前缀后的原始路径
         return (DriveResolution.Unknown, path);
+    }
+
+    /// <summary>
+    /// H-8: 设备前缀匹配必须带路径分隔符边界校验。
+    /// 仅检查 StartsWith 时,\Device\HarddiskVolume1 会误匹配 \Device\HarddiskVolume10\... 或
+    /// \Device\HarddiskVolume1ShadowCopy1\...(并拼出伪造 DOS 路径 C:\0\...、C:\ShadowCopy1\...)。
+    /// 要求前缀之后为字符串结尾或 \ / 分隔符;前缀本身以分隔符结尾时边界已自带,直接放行。
+    /// </summary>
+    private static bool MatchesDevicePrefix(string path, string devicePrefix)
+    {
+        if (devicePrefix.Length == 0 || path.Length < devicePrefix.Length) return false;
+        if (!path.StartsWith(devicePrefix, StringComparison.OrdinalIgnoreCase)) return false;
+        if (devicePrefix.EndsWith('\\') || devicePrefix.EndsWith('/')) return true;
+        return path.Length == devicePrefix.Length
+            || path[devicePrefix.Length] == '\\'
+            || path[devicePrefix.Length] == '/';
     }
 
     /// <summary>

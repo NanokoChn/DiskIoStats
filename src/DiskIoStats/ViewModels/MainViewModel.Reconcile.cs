@@ -63,6 +63,8 @@ public partial class MainViewModel
     /// 盘符 → 该盘要显示的校验文本与 ToolTip(启动 hydrate 一次,之后随对账轮同步维护)。
     /// 文本与 ToolTip 同键同生共死,用一个记录承载,不再维护两个平行字典。
     /// </summary>
+    private readonly object _verificationGate = new();
+
     private readonly Dictionary<string, (string Text, string Info)> _verificationByDisk =
         new(StringComparer.OrdinalIgnoreCase);
 
@@ -96,24 +98,35 @@ public partial class MainViewModel
             var rows = IsSmartEnabled
                 ? _historyStore.QueryReconciliations(null, DateTime.Now.AddHours(-VerificationFreshnessHours))
                 : new List<History.ReconciliationRecord>();
-            _verificationByDisk.Clear();
+            var nextVerification = new Dictionary<string, (string Text, string Info)>(StringComparer.OrdinalIgnoreCase);
             foreach (var pair in LatestVerificationPerDisk(rows))
             {
                 var row = pair.Value;
                 var text = DiskViewModel.DescribeVerification(row.State, row.ReadRatio, row.WriteRatio);
                 if (string.IsNullOrEmpty(text)) continue;
-                _verificationByDisk[pair.Key] = (
+                nextVerification[pair.Key] = (
                     text,
                     DiskViewModel.DescribeVerificationInfo(row.State, row.WindowFrom, row.WindowTo));
             }
-            foreach (var disk in Disks)
+            lock (_verificationGate)
             {
-                disk.DeviceVerificationText =
-                    _verificationByDisk.TryGetValue(disk.DiskId, out var verification)
-                        ? verification.Text : string.Empty;
-                disk.DeviceVerificationInfo =
-                    _verificationByDisk.TryGetValue(disk.DiskId, out var withInfo)
-                        ? withInfo.Info : DiskViewModel.VerificationToolTipBase;
+                _verificationByDisk.Clear();
+                foreach (var pair in nextVerification)
+                {
+                    _verificationByDisk[pair.Key] = pair.Value;
+                }
+            }
+            var disksSnapshot = dispatcher is null ? Disks.ToArray() : (IReadOnlyList<DiskViewModel>)Disks;
+            foreach (var disk in disksSnapshot)
+            {
+                (string Text, string Info) verification;
+                bool found;
+                lock (_verificationGate)
+                {
+                    found = _verificationByDisk.TryGetValue(disk.DiskId, out verification);
+                }
+                disk.DeviceVerificationText = found ? verification.Text : string.Empty;
+                disk.DeviceVerificationInfo = found ? verification.Info : DiskViewModel.VerificationToolTipBase;
             }
         }
         catch (Exception ex)

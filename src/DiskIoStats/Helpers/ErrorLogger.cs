@@ -55,6 +55,9 @@ public static class ErrorLogger
     /// <summary>是否已执行过迁移(进程内只迁移一次,避免每次 Log 都检查)。</summary>
     private static bool _migrationDone;
 
+    /// <summary>上次执行过期日志清理的本地日期;跨日写日志时再次清理,避免常驻进程无限累积。</summary>
+    private static DateTime _lastPurgeDate;
+
     /// <summary>
     /// 追加一条异常记录。source 标注来源(Dispatcher / AppDomain / TaskScheduler)便于排查。
     /// </summary>
@@ -65,12 +68,20 @@ public static class ErrorLogger
             try
             {
                 Directory.CreateDirectory(LogDir);
+                var today = DateTime.Now.Date;
                 // 首次调用时迁移旧日志并清理过期文件(进程内只执行一次)
                 if (!_migrationDone)
                 {
                     MigrateLegacyLogs();
                     PurgeExpiredLogs();
+                    _lastPurgeDate = today;
                     _migrationDone = true;
+                }
+                else if (_lastPurgeDate != today)
+                {
+                    // 跨日再次清理:长期常驻进程无需重启也能淘汰超过保留天数的日志
+                    PurgeExpiredLogs();
+                    _lastPurgeDate = today;
                 }
 
                 var logPath = Path.Combine(LogDir, $"error-{DateTime.Now:yyyy-MM-dd}.log");

@@ -132,6 +132,102 @@ public sealed class SupportFeatureTests
     }
 
     [TestMethod]
+    public void SupportStateStore_Load_ReturnsDefensiveCopy()
+    {
+        var first = SupportStateStore.Load();
+        first.LastSuccessfulUpdateCheckUtc = "2026-08-01T00:00:00Z";
+        first.FailedUpdateStreak = 99;
+
+        var second = SupportStateStore.Load();
+        Assert.AreNotSame(first, second, "Load 应返回独立副本,不暴露共享可变缓存");
+        Assert.IsNull(second.LastSuccessfulUpdateCheckUtc, "外部就地改写不应影响后续 Load 结果");
+        Assert.AreEqual(0, second.FailedUpdateStreak);
+    }
+
+    [TestMethod]
+    public void SupportStateStore_Load_NormalizesNegativeGitHubFailedUpdateStreak()
+    {
+        File.WriteAllText(
+            SupportStateStore.CurrentFilePath,
+            """{"InstallId":"11111111-1111-1111-1111-111111111111","GitHubFailedUpdateStreak":-3}""");
+        SupportStateStore.ResetCache();
+
+        var state = SupportStateStore.Load();
+        Assert.AreEqual(0, state.GitHubFailedUpdateStreak);
+
+        SupportStateStore.ResetCache();
+        Assert.AreEqual(0, SupportStateStore.Load().GitHubFailedUpdateStreak);
+        var json = File.ReadAllText(SupportStateStore.CurrentFilePath);
+        StringAssert.Contains(json, "\"GitHubFailedUpdateStreak\": 0");
+    }
+
+    [TestMethod]
+    public void SupportUrlOpener_TryOpen_OnlyAllowsCleanHttpsUrl()
+    {
+        var opened = new List<string>();
+        SupportUrlOpener.OverrideForTests = opened.Add;
+
+        Assert.IsFalse(SupportUrlOpener.TryOpen("file:///C:/Windows/System32/calc.exe"));
+        Assert.IsFalse(SupportUrlOpener.TryOpen("http://github.com/NanokoChn/DiskIoStats/releases"));
+        Assert.IsFalse(SupportUrlOpener.TryOpen("https://user:pass@github.com/NanokoChn/DiskIoStats/releases"));
+        Assert.IsFalse(SupportUrlOpener.TryOpen(""));
+        Assert.AreEqual(0, opened.Count, "被拒绝的 URL 不应到达打开出口");
+
+        Assert.IsTrue(SupportUrlOpener.TryOpen(" https://github.com/NanokoChn/DiskIoStats/releases "));
+        CollectionAssert.AreEqual(
+            new[] { "https://github.com/NanokoChn/DiskIoStats/releases" },
+            opened);
+    }
+
+    /// <summary>
+    /// P2R-M3 回归:TryOpen 拒绝控制字符、内部空白、反斜杠与空凭据/空 Host 绕过,
+    /// 放行合法 HTTPS 并向出口传入规范化后的 AbsoluteUri。
+    /// </summary>
+    [TestMethod]
+    public void SupportUrlOpener_TryOpen_RejectsUnsafeVariants_AndPassesNormalizedAbsoluteUri()
+    {
+        var opened = new List<string>();
+        SupportUrlOpener.OverrideForTests = opened.Add;
+
+        foreach (var rejected in new[]
+                 {
+                     "https://@github.com/a",
+                     "https://github.com/a\r\nb",
+                     "https://github.com/a\tb",
+                     "https://github.com/a b",
+                     "https:\\\\github.com/a"
+                 })
+        {
+            Assert.IsFalse(SupportUrlOpener.TryOpen(rejected), $"应拒绝不安全 URL:{rejected}");
+        }
+        Assert.AreEqual(0, opened.Count, "被拒绝的 URL 不应到达打开出口");
+
+        Assert.IsTrue(SupportUrlOpener.TryOpen("HTTPS://GitHub.com"));
+        CollectionAssert.AreEqual(new[] { "https://github.com/" }, opened,
+            "应传规范化后的 AbsoluteUri");
+    }
+
+    /// <summary>
+    /// P2R-M3 回归:TryOpenFolder 对非根目录去掉尾部反斜杠/正斜杠,不存在目录返回 false。
+    /// </summary>
+    [TestMethod]
+    public void SupportUrlOpener_TryOpenFolder_NormalizesTrailingSeparator_AndRejectsMissingDirectory()
+    {
+        var opened = new List<string>();
+        SupportUrlOpener.OverrideForTests = opened.Add;
+        var directory = Path.Combine(_tempDir, "My Dir");
+        Directory.CreateDirectory(directory);
+
+        Assert.IsTrue(SupportUrlOpener.TryOpenFolder(directory + "\\"));
+        Assert.AreEqual(1, opened.Count);
+        Assert.AreEqual(Path.GetFullPath(directory), opened[0]);
+        Assert.IsFalse(opened[0].EndsWith("\\"), "非根目录不应保留尾部反斜杠");
+
+        Assert.IsFalse(SupportUrlOpener.TryOpenFolder(Path.Combine(_tempDir, "missing-dir")));
+        Assert.AreEqual(1, opened.Count, "不存在的目录不应到达打开出口");
+    }
+
+    [TestMethod]
     public void ApplyDefaultsTo_ResetsUpdateSwitch_DoesNotTouchSupportState()
     {
         var state = SupportStateStore.Load();

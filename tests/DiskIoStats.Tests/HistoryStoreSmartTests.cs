@@ -194,6 +194,27 @@ public class HistoryStoreSmartTests
     }
 
     [TestMethod]
+    public void QuerySmartSnapshots_ThrowOnError_AfterDispose_Throws()
+    {
+        // M-13:库不可用时 throwOnError=true 必须抛出,与其余支持该参数的查询语义一致。
+        var store = new HistoryStore(_tempDir);
+        var captured = new DateTime(2026, 8, 8, 10, 0, 0);
+        store.UpsertSmartSnapshots(new[]
+        {
+            new SmartSnapshotRecord { PhysicalSerial = "SN-A", CapturedAt = captured, Transport = "NVMe", Model = "A" }
+        });
+        store.Dispose();
+
+        Assert.ThrowsException<InvalidOperationException>(() =>
+                store.QuerySmartSnapshots("SN-A", captured.AddMinutes(-1), captured.AddMinutes(1), throwOnError: true),
+            "库不可用且 throwOnError=true 时应抛出 InvalidOperationException");
+        Assert.AreEqual(0,
+            store.QuerySmartSnapshots("SN-A", captured.AddMinutes(-1), captured.AddMinutes(1)).Count,
+            "throwOnError=false 仍按空集降级");
+        store.Dispose();
+    }
+
+    [TestMethod]
     public void ListSmartSerials_ReturnsDistinctSorted()
     {
         using var store = new HistoryStore(_tempDir);

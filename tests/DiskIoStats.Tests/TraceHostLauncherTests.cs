@@ -7,8 +7,8 @@ namespace DiskIoStats.Tests;
 /// WP-G TraceHostLauncher 单元测试。
 ///
 /// 覆盖 ADR §六 + 文档 §12.3:
-/// - 构造:ParentPid/PipeName/Nonce 字段设置与格式
-/// - 管道名格式:\\.\pipe\DiskIoStats-TraceHost-{WpfPid}-{nonce}(ADR §六)
+/// - 构造:ParentPid/PipeName/Nonce/StopEventName 字段设置与格式
+/// - 管道名格式:裸管道名 DiskIoStats-TraceHost-{WpfPid}-{随机 32 位十六进制}(C-1:不含 Nonce、无 \\.\pipe\ 前缀)
 /// - nonce 格式:32 位十六进制(Guid N 格式)
 /// - Start 不存在路径返回 false(不触发真实 UAC)
 /// - IsHostRunning/Stop/Dispose 在未启动状态下的安全行为
@@ -48,31 +48,82 @@ public sealed class TraceHostLauncherTests
         Assert.IsFalse(string.IsNullOrEmpty(launcher.PipeName), "PipeName 不应为空");
     }
 
-    // ===== 管道名格式(ADR §六) =====
+    // ===== 管道名格式(C-1 安全格式:裸名 + 与 nonce 解耦) =====
 
     [TestMethod]
-    public void Constructor_PipeNameFollowsAdrFormat()
+    public void Constructor_PipeNameFollowsSecureBareFormat()
     {
         var pid = 67890;
         var launcher = new TraceHostLauncher(pid);
 
-        // ADR §六:管道名格式 \\.\pipe\DiskIoStats-TraceHost-{WpfPid}-{nonce}
-        var expectedPrefix = $@"\\.\pipe\DiskIoStats-TraceHost-{pid}-";
-        Assert.IsTrue(launcher.PipeName.StartsWith(expectedPrefix, StringComparison.Ordinal),
-            $"PipeName 应以 '{expectedPrefix}' 开头,实际:{launcher.PipeName}");
-        Assert.IsTrue(launcher.PipeName.EndsWith(launcher.Nonce, StringComparison.Ordinal),
-            $"PipeName 应以 nonce 结尾,实际:{launcher.PipeName}, nonce:{launcher.Nonce}");
+        // C-1:裸管道名(.NET 期望的形式,不带 \\.\pipe\ 前缀,否则会被规范化为 \\.\pipe\pipe\...)
+        Assert.IsFalse(launcher.PipeName.StartsWith(@"\\.\pipe\", StringComparison.Ordinal),
+            $"PipeName 不应带 \\\\.\\pipe\\ 前缀,实际:{launcher.PipeName}");
+
+        var prefix = $"DiskIoStats-TraceHost-{pid}-";
+        Assert.IsTrue(launcher.PipeName.StartsWith(prefix, StringComparison.Ordinal),
+            $"PipeName 应以 '{prefix}' 开头,实际:{launcher.PipeName}");
+
+        var suffix = launcher.PipeName[prefix.Length..];
+        Assert.IsTrue(Regex.IsMatch(suffix, @"^[0-9a-f]{32}$"),
+            $"PipeName 后缀应为 32 位小写十六进制,实际:{suffix}");
     }
 
     [TestMethod]
-    public void Constructor_PipeNameContainsPidAndNonce()
+    public void Constructor_PipeNameIsDecoupledFromNonce()
     {
         var pid = 11111;
         var launcher = new TraceHostLauncher(pid);
 
-        // 完整格式校验:前缀 + pid + nonce
-        var expected = $@"\\.\pipe\DiskIoStats-TraceHost-{pid}-{launcher.Nonce}";
-        Assert.AreEqual(expected, launcher.PipeName, "PipeName 应严格匹配 ADR 格式");
+        // C-1:握手秘钥(nonce)不得出现在管道名中
+        Assert.IsFalse(launcher.PipeName.Contains(launcher.Nonce, StringComparison.Ordinal),
+            $"PipeName 不得包含 Nonce。PipeName={launcher.PipeName}, Nonce={launcher.Nonce}");
+        Assert.IsFalse(launcher.StopEventName.Contains(launcher.Nonce, StringComparison.Ordinal),
+            "StopEventName 也不得包含 Nonce");
+    }
+
+    [TestMethod]
+    public void Constructor_MultipleInstances_SamePid_GenerateUniquePipeNames()
+    {
+        // 同一 PID 多实例(重启/多宿主)的管道名也应唯一
+        var pid = 11111;
+        var names = new HashSet<string>();
+        for (var i = 0; i < 10; i++)
+        {
+            var launcher = new TraceHostLauncher(pid);
+            Assert.IsTrue(names.Add(launcher.PipeName), $"第 {i} 个实例的 PipeName 与之前重复:{launcher.PipeName}");
+        }
+    }
+
+    [TestMethod]
+    public void Constructor_StopEventNameUsesLocalScopeAndPid()
+    {
+        var pid = 24680;
+        var launcher = new TraceHostLauncher(pid);
+
+        var prefix = $@"Local\DiskIoStats-TraceHost-Stop-{pid}-";
+        Assert.IsTrue(launcher.StopEventName.StartsWith(prefix, StringComparison.Ordinal),
+            $"StopEventName 应以 '{prefix}' 开头,实际:{launcher.StopEventName}");
+        var suffix = launcher.StopEventName[prefix.Length..];
+        Assert.IsTrue(Regex.IsMatch(suffix, @"^[0-9a-f]{32}$"),
+            $"StopEventName 后缀应为 32 位小写十六进制,实际:{suffix}");
+    }
+
+    [TestMethod]
+    public void BuildCommandLineArgs_ForwardsPipeNameAndStopEvent()
+    {
+        var launcher = new TraceHostLauncher(12345);
+        var method = typeof(TraceHostLauncher).GetMethod(
+            "BuildCommandLineArgs",
+            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+        Assert.IsNotNull(method, "应存在 BuildCommandLineArgs 私有方法");
+
+        var args = (string)method!.Invoke(launcher, new object[] { 5, 300, 20, true, false, 3600 })!;
+
+        StringAssert.Contains(args, $"--pipe-name \"{launcher.PipeName}\"");
+        StringAssert.Contains(args, $"--nonce {launcher.Nonce}");
+        StringAssert.Contains(args, $"--stop-event \"{launcher.StopEventName}\"");
+        Assert.IsFalse(args.Contains(@"\\.\pipe\"), "命令行不得再传递带 \\\\.\\pipe\\ 前缀的旧管道名");
     }
 
     // ===== nonce 格式(32 位十六进制) =====
@@ -158,6 +209,57 @@ public sealed class TraceHostLauncherTests
         launcher.Stop();  // 重复 Stop 安全
 
         Assert.IsFalse(launcher.IsHostRunning);
+    }
+
+    [TestMethod]
+    public async Task StopAsync_WhenNotStarted_AndRepeatedCalls_AreSafe()
+    {
+        var launcher = new TraceHostLauncher(12345);
+
+        await launcher.StopAsync(gracefulStopAcknowledged: false);
+        await launcher.StopAsync(gracefulStopAcknowledged: true, gracefulExitTimeoutMs: 100);
+        launcher.Stop();   // 与 StopAsync 混用重复关闭安全
+        await launcher.StopAsync(gracefulStopAcknowledged: false);
+
+        Assert.IsFalse(launcher.IsHostRunning);
+        launcher.Dispose();
+    }
+
+    // ===== R-M3: Start 失败释放事件 & 再次 Start 轮换事件名 =====
+
+    [TestMethod]
+    public void Start_Failure_ReleasesStopEvent_AndRotatesEventNameOnRetry()
+    {
+        var launcher = new TraceHostLauncher(12345);
+        var firstName = launcher.StopEventName;
+
+        // 不存在路径:创建停止事件后 Process.Start 抛 Win32Exception → 失败路径必须释放事件
+        Assert.IsFalse(launcher.Start(traceHostPath: @"Z:\nonexistent\DiskIoStats.TraceHost.exe"));
+        Assert.IsNotNull(launcher.LastError, "失败应设置 LastError");
+        Assert.IsNull(GetStopEvent(launcher), "Start 失败路径应释放已创建的停止事件");
+        Assert.IsFalse(launcher.IsHostRunning);
+
+        // 再次 Start 必须轮换停止事件名,避免复用上一次的旧事件名
+        Assert.IsFalse(launcher.Start(traceHostPath: @"Z:\nonexistent\DiskIoStats.TraceHost.exe"));
+        var secondName = launcher.StopEventName;
+        Assert.AreNotEqual(firstName, secondName, "再次 Start 应轮换停止事件名");
+        var prefix = $@"Local\DiskIoStats-TraceHost-Stop-{launcher.ParentPid}-";
+        Assert.IsTrue(secondName.StartsWith(prefix, StringComparison.Ordinal),
+            $"轮换后的事件名应保持 Local\\ 作用域与 PID 前缀,实际:{secondName}");
+        Assert.IsNull(GetStopEvent(launcher), "第二次 Start 失败后也不得泄漏停止事件");
+
+        launcher.Stop();
+        launcher.Stop();
+        launcher.Dispose();
+    }
+
+    private static EventWaitHandle? GetStopEvent(TraceHostLauncher launcher)
+    {
+        var field = typeof(TraceHostLauncher).GetField(
+            "_stopEvent",
+            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+        Assert.IsNotNull(field, "应存在 _stopEvent 私有字段");
+        return (EventWaitHandle?)field!.GetValue(launcher);
     }
 
     [TestMethod]

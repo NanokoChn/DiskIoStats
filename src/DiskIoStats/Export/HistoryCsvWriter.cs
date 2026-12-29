@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.IO;
 using System.Text;
 using DiskIoStats.Helpers;
@@ -54,11 +55,54 @@ public static class HistoryCsvWriter
         };
     }
 
-    /// <summary>CSV 字段转义:包含逗号、引号、换行时用双引号包裹,内部双引号翻倍。</summary>
+    /// <summary>
+    /// CSV 字段转义:包含逗号、引号、换行时用双引号包裹,内部双引号翻倍;
+    /// M-5:字符串以公式起始字符开头时前置单引号中和,防 CSV 公式注入(CWE-1236)。
+    /// </summary>
     public static string EscapeCsv(string field)
     {
         if (string.IsNullOrEmpty(field)) return string.Empty;
-        if (field.IndexOfAny(new[] { ',', '"', '\r', '\n' }) < 0) return field;
-        return "\"" + field.Replace("\"", "\"\"") + "\"";
+        var neutralized = NeutralizeFormulaInjection(field);
+        if (neutralized.IndexOfAny(new[] { ',', '"', '\r', '\n' }) < 0) return neutralized;
+        return "\"" + neutralized.Replace("\"", "\"\"") + "\"";
+    }
+
+    /// <summary>
+    /// 防 CSV 公式注入(CWE-1236),P2R-M1:收紧中和规则并作为单一共享实现。
+    /// 首字符为 Tab/CR/LF 时直接前置单引号(不走数字豁免);
+    /// 去前导空白后的首字符为 = + - @ 时,仅放行原串不 Trim 且以 '-' 开头的严格有限数值;
+    /// 合法负数(含 -1e-3)、时间戳(2026-...)与正常盘符(C:)保持原样。
+    /// </summary>
+    internal static string NeutralizeFormulaInjection(string field)
+    {
+        if (string.IsNullOrEmpty(field))
+        {
+            return field;
+        }
+        if (field[0] is '\t' or '\r' or '\n')
+        {
+            return "'" + field;
+        }
+        var trimmedStart = field.TrimStart();
+        if (trimmedStart.Length == 0)
+        {
+            return field;
+        }
+        if (trimmedStart[0] is '=' or '+' or '-' or '@')
+        {
+            // 仅当原串本身(不做 Trim)以 '-' 开头且为严格有限数值(无空白、无非有限值)时放行。
+            if (field[0] == '-'
+                && double.TryParse(
+                    field,
+                    NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint | NumberStyles.AllowExponent,
+                    CultureInfo.InvariantCulture,
+                    out var number)
+                && double.IsFinite(number))
+            {
+                return field;
+            }
+            return "'" + field;
+        }
+        return field;
     }
 }

@@ -118,11 +118,20 @@ public partial class ProcessListView : UserControl
                 return scrollViewer;
             }
 
-            current = VisualTreeHelper.GetParent(current);
+            current = GetSafeParent(current);
         }
 
         return null;
     }
+
+    /// <summary>
+    /// 向上取父元素:Visual/Visual3D 走视觉树,Run/Hyperlink 等 ContentElement 走逻辑树,
+    /// 避免对非 Visual 元素调用 VisualTreeHelper.GetParent 抛 InvalidOperationException。
+    /// </summary>
+    private static DependencyObject? GetSafeParent(DependencyObject current)
+        => current is Visual or System.Windows.Media.Media3D.Visual3D
+            ? VisualTreeHelper.GetParent(current)
+            : LogicalTreeHelper.GetParent(current);
 
 
     private void OnLoaded(object sender, RoutedEventArgs e)
@@ -133,15 +142,21 @@ public partial class ProcessListView : UserControl
         ApplyFocusColumnHeaders();
         AttachViewModel(DataContext as ProcessListViewModel);
 
-        // 默认按总速度降序(与 UpdateProcesses 中的插入排序一致),显示箭头指示器
-        _sortColumn = TotalSpeedColumn;
-        _sortDirection = ListSortDirection.Descending;
-        UpdateColumnHeaderArrows();
+        // 仅在首次初始化时应用默认总速度降序(与 UpdateProcesses 中的插入排序一致)。
+        // 切页返回会再次触发 Loaded,此时必须保留用户已选的排序列/方向与 SortDescriptions。
+        if (_sortColumn is null)
+        {
+            _sortColumn = TotalSpeedColumn;
+            _sortDirection = ListSortDirection.Descending;
 
-        // 设置默认 SortDescription,使 CollectionViewSource 在数据到达前就有正确的排序规则。
-        // 否则首帧数据按物理顺序显示,与箭头指示不一致(排序混乱根因之一)。
-        var view = CollectionViewSource.GetDefaultView(ProcessList.ItemsSource);
-        LiveSortHelper.ConfigureLiveSort(view, nameof(ProcessItemViewModel.FocusTotalBytes), ListSortDirection.Descending);
+            // 设置默认 SortDescription,使 CollectionViewSource 在数据到达前就有正确的排序规则。
+            // 否则首帧数据按物理顺序显示,与箭头指示不一致(排序混乱根因之一)。
+            var view = CollectionViewSource.GetDefaultView(ProcessList.ItemsSource);
+            LiveSortHelper.ConfigureLiveSort(view, nameof(ProcessItemViewModel.FocusTotalBytes), ListSortDirection.Descending);
+        }
+
+        // 首次初始化与切页返回都只按当前排序列/方向刷新表头箭头。
+        UpdateColumnHeaderArrows();
     }
 
     private void OnDataContextChanged(object sender, DependencyPropertyChangedEventArgs e)
@@ -431,12 +446,12 @@ public partial class ProcessListView : UserControl
     }
 
     /// <summary>向上查找指定类型的祖先元素。</summary>
-    private static T? FindAncestor<T>(DependencyObject current) where T : DependencyObject
+    private static T? FindAncestor<T>(DependencyObject? current) where T : DependencyObject
     {
         while (current is not null)
         {
             if (current is T target) return target;
-            current = System.Windows.Media.VisualTreeHelper.GetParent(current);
+            current = GetSafeParent(current);
         }
         return null;
     }

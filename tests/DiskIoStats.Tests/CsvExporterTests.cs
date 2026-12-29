@@ -1,3 +1,4 @@
+using System.Text;
 using DiskIoStats.Export;
 using DiskIoStats.Models;
 using DiskIoStats.Stats;
@@ -52,6 +53,319 @@ public sealed class CsvExporterTests
 
             Assert.IsFalse(File.Exists(active));
             Assert.AreEqual(1, Directory.GetFiles(directory, "disk-io-*.csv").Length);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    /// <summary>
+    /// M-3 回归:OpenWriter 写表头失败时必须释放刚创建的 writer/stream(不泄漏文件句柄),
+    /// 且不把半初始化 writer 留给 _writer;后续退避到期可正常重开并写出表头与数据。
+    /// </summary>
+    [TestMethod]
+    public void OpenWriter_HeaderWriteFailure_DisposesHandleAndAllowsReopen()
+    {
+        var directory = CreateTempDirectory();
+        try
+        {
+            var attempts = 0;
+            var activePath = Path.Combine(directory, CsvLogRollingPolicy.ActiveFileName);
+            var exporter = new CsvExporter(
+                directory,
+                flushInterval: 1,
+                maxFileSizeBytes: 1024 * 1024,
+                maxArchiveCount: 5,
+                writerFactory: stream =>
+                {
+                    attempts++;
+                    if (attempts == 1)
+                    {
+                        // 新文件首次打开需要写表头,WriteLine 抛异常模拟表头写入失败
+                        return new ThrowingStreamWriter(stream);
+                    }
+                    return new StreamWriter(stream, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false))
+                    {
+                        AutoFlush = false
+                    };
+                });
+            var accumulator = CreateAccumulator();
+            var writerField = typeof(CsvExporter).GetField("_writer",
+                System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
+            var lastFailureTimeField = typeof(CsvExporter).GetField("_lastFailureTime",
+                System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
+
+            exporter.Append(new DiskSample("C:", 1, 1, new DateTime(2026, 7, 4, 12, 0, 0)), accumulator);
+
+            Assert.IsNull(writerField.GetValue(exporter), "表头写入失败后 _writer 必须为 null");
+            // 若 writer/stream 未释放,这里以 FileShare.None 打开会抛 IOException(句柄泄漏)
+            using (var exclusive = new FileStream(activePath, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            {
+                Assert.IsTrue(exclusive.Length >= 0);
+            }
+
+            // 越过退避窗口后下一次 Append 应成功重开并写入完整数据
+            lastFailureTimeField.SetValue(exporter, DateTime.MinValue);
+            exporter.Append(new DiskSample("C:", 100, 200, new DateTime(2026, 7, 4, 12, 0, 1)), accumulator);
+            exporter.Dispose();
+
+            var lines = File.ReadAllLines(activePath);
+            Assert.AreEqual(CsvExporter.HeaderLine, lines[0], "重开后应正常写入表头");
+            StringAssert.Contains(lines[1], "C:");
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    /// <summary>
+    /// M-3 回归:未写入任何样本就 Dispose 不应重开 writer 创建空的活动文件。
+    /// </summary>
+    [TestMethod]
+    public void Dispose_WithoutWrite_DoesNotCreateActiveFile()
+    {
+        var directory = CreateTempDirectory();
+        try
+        {
+            var exporter = new CsvExporter(directory, flushInterval: 1, maxFileSizeBytes: 1024 * 1024, maxArchiveCount: 5);
+            exporter.Dispose();
+
+            Assert.IsFalse(File.Exists(Path.Combine(directory, CsvLogRollingPolicy.ActiveFileName)),
+                "未写入即 Dispose 不得重开 writer 创建空文件");
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    /// <summary>
+    /// M-4 回归:归档淘汰按文件名时间戳 + 数字后缀排序,而非受 NTFS File System Tunneling
+    /// 影响的 CreationTime。故意逆序创建文件,验证最旧归档被删除、同秒带 -2 后缀者保留。
+    /// </summary>
+    [TestMethod]
+    public void RollingPolicy_PrunesArchivesByFileNameTimestampAndSuffix()
+    {
+        var directory = CreateTempDirectory();
+        try
+        {
+            // 逆序创建:文件名越新创建越早,使旧实现(CreationTime 升序)会淘汰错文件
+            var names = new[]
+            {
+                "disk-io-20250401-000000.csv",
+                "disk-io-20250301-000000.csv",
+                "disk-io-20250201-000000-2.csv",
+                "disk-io-20250201-000000.csv",
+                "disk-io-20250101-000000.csv"
+            };
+            foreach (var name in names)
+            {
+                File.WriteAllText(Path.Combine(directory, name), "old");
+                Thread.Sleep(15);
+            }
+            var active = Path.Combine(directory, CsvLogRollingPolicy.ActiveFileName);
+            File.WriteAllText(active, "new");
+
+            var policy = new CsvLogRollingPolicy(directory, maxFileSizeBytes: 1024, maxArchiveCount: 4);
+            policy.Roll(active);
+
+            var remaining = Directory.GetFiles(directory, "disk-io-*.csv")
+                .Select(Path.GetFileName)
+                .OrderBy(n => n, StringComparer.Ordinal)
+                .ToList();
+            // Roll 新增 1 个最新归档(当前时间),共 6 个;保留最新 4 个:
+            // Roll 新归档、20250401、20250301、20250201-2
+            Assert.AreEqual(4, remaining.Count);
+            Assert.IsFalse(remaining.Contains("disk-io-20250101-000000.csv"), "最旧时间戳归档应被淘汰");
+            Assert.IsFalse(remaining.Contains("disk-io-20250201-000000.csv"),
+                "同秒无后缀(视作 0)应早于 -2 被淘汰");
+            Assert.IsTrue(remaining.Contains("disk-io-20250201-000000-2.csv"), "同秒 -2 后缀应晚于无后缀保留");
+            Assert.IsTrue(remaining.Contains("disk-io-20250301-000000.csv"));
+            Assert.IsTrue(remaining.Contains("disk-io-20250401-000000.csv"));
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    /// <summary>
+    /// M-5 + P2R-M1 回归:CSV 公式注入(CWE-1236)文本被前置单引号中和,纯数字/负数/时间戳/盘符不变。
+    /// </summary>
+    [TestMethod]
+    public void EscapeCsv_NeutralizesFormulaInjection_KeepsNumbersAndNormalText()
+    {
+        Assert.AreEqual("'=cmd|' /C calc'!A0", HistoryCsvWriter.EscapeCsv("=cmd|' /C calc'!A0"));
+        Assert.AreEqual("'+1+1", HistoryCsvWriter.EscapeCsv("+1+1"));
+        Assert.AreEqual("'-foo", HistoryCsvWriter.EscapeCsv("-foo"));
+        Assert.AreEqual("'@SUM(A1)", HistoryCsvWriter.EscapeCsv("@SUM(A1)"));
+        Assert.AreEqual("\"'  =SUM(1,2)\"", HistoryCsvWriter.EscapeCsv("  =SUM(1,2)"));
+        Assert.AreEqual("\"'\t=1,2\"", HistoryCsvWriter.EscapeCsv("\t=1,2"));
+        // 纯数字/合法负数/时间戳/正常盘符不受影响
+        Assert.AreEqual("-123", HistoryCsvWriter.EscapeCsv("-123"));
+        Assert.AreEqual("2026-12-29 10:00:00", HistoryCsvWriter.EscapeCsv("2026-12-29 10:00:00"));
+        Assert.AreEqual("C:", HistoryCsvWriter.EscapeCsv("C:"));
+        Assert.AreEqual("normal", HistoryCsvWriter.EscapeCsv("normal"));
+    }
+
+    /// <summary>
+    /// P2R-M1 回归:首字符 Tab/CR/LF 直接中和不走数字豁免;仅放行原串不 Trim 且以 '-' 开头的严格有限数值;
+    /// "+1"、"+1.5"、"-1 "、"-1\r\n"、"-Infinity"、"+1e999" 等全部前置单引号。
+    /// </summary>
+    [TestMethod]
+    public void EscapeCsv_P2R_M1_TightensFormulaNeutralization()
+    {
+        // 前导控制字符:绝不走数字豁免
+        Assert.AreEqual("'\t1", HistoryCsvWriter.EscapeCsv("\t1"));
+        Assert.AreEqual("\"'\r+1\"", HistoryCsvWriter.EscapeCsv("\r+1"));
+        Assert.AreEqual("\"'\n+1\"", HistoryCsvWriter.EscapeCsv("\n+1"));
+        Assert.AreEqual("\"'\n=1\"", HistoryCsvWriter.EscapeCsv("\n=1"));
+        // 正号/前导空白/尾随空白/非有限值/溢出指数:全部中和
+        Assert.AreEqual("'+1", HistoryCsvWriter.EscapeCsv("+1"));
+        Assert.AreEqual("'+1.5", HistoryCsvWriter.EscapeCsv("+1.5"));
+        Assert.AreEqual("\"'-1\r\n\"", HistoryCsvWriter.EscapeCsv("-1\r\n"));
+        Assert.AreEqual("'-1 ", HistoryCsvWriter.EscapeCsv("-1 "));
+        Assert.AreEqual("'-Infinity", HistoryCsvWriter.EscapeCsv("-Infinity"));
+        Assert.AreEqual("'+1e999", HistoryCsvWriter.EscapeCsv("+1e999"));
+        Assert.AreEqual("'-1e999", HistoryCsvWriter.EscapeCsv("-1e999"));
+        Assert.AreEqual("' =1", HistoryCsvWriter.EscapeCsv(" =1"));
+        // 合法负数/数值/时间戳/盘符保持原样
+        Assert.AreEqual("-1", HistoryCsvWriter.EscapeCsv("-1"));
+        Assert.AreEqual("-1.5", HistoryCsvWriter.EscapeCsv("-1.5"));
+        Assert.AreEqual("-0", HistoryCsvWriter.EscapeCsv("-0"));
+        Assert.AreEqual("-1e-3", HistoryCsvWriter.EscapeCsv("-1e-3"));
+        Assert.AreEqual("2026-12-29T12:00:00", HistoryCsvWriter.EscapeCsv("2026-12-29T12:00:00"));
+        Assert.AreEqual("C:", HistoryCsvWriter.EscapeCsv("C:"));
+        // 组合引号/逗号/换行
+        Assert.AreEqual("\"'=cmd,\"\"x\"\"\n\"", HistoryCsvWriter.EscapeCsv("=cmd,\"x\"\n"));
+        Assert.AreEqual("\"'-1,2\"", HistoryCsvWriter.EscapeCsv("-1,2"));
+    }
+
+    [TestMethod]
+    public void CsvExporter_EscapeField_NeutralizesFormulaInjection()
+    {
+        var method = typeof(CsvExporter).GetMethod("EscapeField",
+            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!;
+        string Escape(string value) => (string)method.Invoke(null, new object[] { value })!;
+
+        Assert.AreEqual("'=cmd|' /C calc'!A0", Escape("=cmd|' /C calc'!A0"));
+        Assert.AreEqual("'+1+1", Escape("+1+1"));
+        Assert.AreEqual("'-foo", Escape("-foo"));
+        Assert.AreEqual("'@SUM", Escape("@SUM"));
+        Assert.AreEqual("-123", Escape("-123"));
+        Assert.AreEqual("2026-12-29 10:00:00", Escape("2026-12-29 10:00:00"));
+        Assert.AreEqual("C:", Escape("C:"));
+        // P2R-M1:与 HistoryCsvWriter 共享同一收紧规则
+        Assert.AreEqual("'\t1", Escape("\t1"));
+        Assert.AreEqual("\"'\r+1\"", Escape("\r+1"));
+        Assert.AreEqual("\"'\n+1\"", Escape("\n+1"));
+        Assert.AreEqual("\"'\n=1\"", Escape("\n=1"));
+        Assert.AreEqual("'+1", Escape("+1"));
+        Assert.AreEqual("'+1.5", Escape("+1.5"));
+        Assert.AreEqual("\"'-1\r\n\"", Escape("-1\r\n"));
+        Assert.AreEqual("'-1 ", Escape("-1 "));
+        Assert.AreEqual("'-Infinity", Escape("-Infinity"));
+        Assert.AreEqual("'+1e999", Escape("+1e999"));
+        Assert.AreEqual("'-1e999", Escape("-1e999"));
+        Assert.AreEqual("-1", Escape("-1"));
+        Assert.AreEqual("-1.5", Escape("-1.5"));
+        Assert.AreEqual("-0", Escape("-0"));
+        Assert.AreEqual("-1e-3", Escape("-1e-3"));
+        Assert.AreEqual("2026-12-29T12:00:00", Escape("2026-12-29T12:00:00"));
+        Assert.AreEqual("C:", Escape("C:"));
+        Assert.AreEqual("\"'=cmd,\"\"x\"\"\n\"", Escape("=cmd,\"x\"\n"));
+        Assert.AreEqual(string.Empty, Escape(""));
+    }
+
+    /// <summary>
+    /// P2R-M1 写入链路:磁盘 ID 含公式起始字符、引号、逗号、换行时,经 CsvExporter 落盘仍正确中和并引号包裹。
+    /// </summary>
+    [TestMethod]
+    public void CsvExporter_Write_NeutralizesAndQuotesSpecialDiskId()
+    {
+        var directory = CreateTempDirectory();
+        try
+        {
+            using (var exporter = new CsvExporter(directory, flushInterval: 1, maxFileSizeBytes: 1024 * 1024, maxArchiveCount: 5))
+            {
+                exporter.Append(
+                    new DiskSample("=1,\"q\"\n", 1, 2, new DateTime(2026, 7, 4, 12, 0, 0)),
+                    CreateAccumulator());
+            }
+
+            var content = File.ReadAllText(Path.Combine(directory, CsvLogRollingPolicy.ActiveFileName));
+            StringAssert.Contains(content, "\"'=1,\"\"q\"\"\n\"");
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    /// <summary>
+    /// P2R-M2 回归:档案时间戳解析统一为 UTC 基准(AssumeLocal 后 ToUniversalTime),
+    /// 与非法时间戳回退的 LastWriteTimeUtc 可直接比较,避免本地时区偏移导致淘汰错最新归档。
+    /// </summary>
+    [TestMethod]
+    public void RollingPolicy_PrunesArchivesUsingUnifiedUtcSorting()
+    {
+        var directory = CreateTempDirectory();
+        try
+        {
+            var validLocal = new DateTime(2020, 5, 1, 12, 0, 0, DateTimeKind.Unspecified);
+            var offset = TimeZoneInfo.Local.GetUtcOffset(validLocal);
+            var validUtc = DateTime.SpecifyKind(validLocal - offset, DateTimeKind.Utc);
+
+            // 合法时间戳归档:文件名时间戳按本地时间解析后转 UTC
+            var validName = "disk-io-20200501-120000.csv";
+            var validPath = Path.Combine(directory, validName);
+            File.WriteAllText(validPath, "valid");
+
+            // 手工改名的非法时间戳归档(0 月/25 时):解析失败,回退 LastWriteTimeUtc
+            var invalidName = "disk-io-20200000-250000.csv";
+            var invalidPath = Path.Combine(directory, invalidName);
+            File.WriteAllText(invalidPath, "invalid");
+
+            DateTime invalidWriteUtc;
+            bool expectValidPruned;
+            if (offset > TimeSpan.Zero)
+            {
+                // 正偏移:合法归档的真实 UTC 比 invalid 更早,但本地墙上时间更晚;
+                // 旧实现(None 直接比较)会误判顺序导致淘汰 invalid 而非 valid。
+                invalidWriteUtc = validUtc.AddMinutes(30);
+                expectValidPruned = true;
+            }
+            else if (offset < TimeSpan.Zero)
+            {
+                invalidWriteUtc = validUtc.AddMinutes(-30);
+                expectValidPruned = false;
+            }
+            else
+            {
+                invalidWriteUtc = validUtc.AddHours(1);
+                expectValidPruned = true;
+            }
+            File.SetLastWriteTimeUtc(invalidPath, invalidWriteUtc);
+
+            var active = Path.Combine(directory, CsvLogRollingPolicy.ActiveFileName);
+            File.WriteAllText(active, "new");
+            var policy = new CsvLogRollingPolicy(directory, maxFileSizeBytes: 1024, maxArchiveCount: 2);
+            policy.Roll(active);
+
+            // Roll 新增 1 个当前时间归档,共 3 个,保留最新 2 个 => 淘汰最旧 1 个
+            Assert.AreEqual(2, Directory.GetFiles(directory, "disk-io-*.csv").Length);
+            if (expectValidPruned)
+            {
+                Assert.IsFalse(File.Exists(validPath), "按统一 UTC 基准,合法时间戳归档更旧应被淘汰");
+                Assert.IsTrue(File.Exists(invalidPath), "非法时间戳归档按 LastWriteTimeUtc 较新应保留");
+            }
+            else
+            {
+                Assert.IsTrue(File.Exists(validPath), "按统一 UTC 基准,合法时间戳归档较新应保留");
+                Assert.IsFalse(File.Exists(invalidPath), "非法时间戳归档按 LastWriteTimeUtc 更旧应被淘汰");
+            }
         }
         finally
         {

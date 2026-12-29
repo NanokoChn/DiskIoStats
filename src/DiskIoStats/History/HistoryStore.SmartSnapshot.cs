@@ -16,12 +16,11 @@ public sealed partial class HistoryStore
     {
         if (_dbFailed || snapshots is null) return false;
         if (snapshots.Count == 0) return true;
+        BeforeHistoryStoreLockForTesting?.Invoke();
         lock (_gate)
         {
-            SqliteTransaction? tx = null;
-            try
+            return TryExecuteInTransaction(tx =>
             {
-                tx = _connection.BeginTransaction();
                 using var cmd = _connection.CreateCommand();
                 cmd.Transaction = tx;
                 cmd.CommandText = """
@@ -66,15 +65,7 @@ public sealed partial class HistoryStore
                     pError.Value = string.IsNullOrEmpty(s.Error) ? DBNull.Value : s.Error;
                     cmd.ExecuteNonQuery();
                 }
-                tx.Commit();
-                return true;
-            }
-            catch (Exception ex)
-            {
-                try { tx?.Rollback(); } catch { /* 回滚失败已无法恢复,忽略 */ }
-                _logError(ex, "HistoryStore.UpsertSmartSnapshots");
-                return false;
-            }
+            }, ex => _logError(ex, "HistoryStore.UpsertSmartSnapshots"));
         }
     }
 
@@ -95,9 +86,15 @@ public sealed partial class HistoryStore
     {
         var result = new List<SmartSnapshotRecord>();
         if (string.IsNullOrWhiteSpace(physicalSerial)) return result;
+        BeforeHistoryStoreLockForTesting?.Invoke();
         lock (_gate)
         {
-            if (IsDbUnavailable()) return result;
+            // M-13:与其余支持 throwOnError 的查询对齐,库不可用时也遵守调用方的异常语义。
+            if (IsDbUnavailable())
+            {
+                if (throwOnError) throw new InvalidOperationException("HistoryStore 数据库不可用");
+                return result;
+            }
             try
             {
                 using var cmd = _connection.CreateCommand();
@@ -178,12 +175,11 @@ public sealed partial class HistoryStore
         if (_dbFailed || retentionDays <= 0) return 0;
         var cutoff = FormatDateTime(DateTime.Now.AddDays(-retentionDays));
         var total = 0;
+        BeforeHistoryStoreLockForTesting?.Invoke();
         lock (_gate)
         {
-            SqliteTransaction? tx = null;
-            try
+            var ok = TryExecuteInTransaction(tx =>
             {
-                tx = _connection.BeginTransaction();
                 using (var cmd = _connection.CreateCommand())
                 {
                     cmd.Transaction = tx;
@@ -222,15 +218,9 @@ public sealed partial class HistoryStore
                     cmd.Parameters.AddWithValue("@cutoff", cutoff);
                     total += cmd.ExecuteNonQuery();
                 }
-                tx.Commit();
-            }
-            catch
-            {
-                try { tx?.Rollback(); } catch { /* 回滚失败已无法恢复,忽略 */ }
-                return 0;
-            }
+            }, ex => _logError(ex, "HistoryStore.PurgeSmartData"));
+            return ok ? total : 0;
         }
-        return total;
     }
 
     // ============== 物理盘 ↔ 逻辑盘映射辅助(Phase 2 SMART 佐证) ==============

@@ -478,14 +478,13 @@ public partial class SettingsWindow : Window
     }
 
     /// <summary>
-    /// WP9.7:把 _settings.AnomalyRules 的阈值字段重新读回到所有阈值 TextBox/CheckBox。
-    /// 供"快速预设 -> 应用"后刷新控件显示。复用构造函数的加载逻辑,避免两处漂移。
+    /// WP9.7:把预设实际修改的阈值字段重新读回到对应 TextBox。
+    /// 仅刷新阈值预设覆盖的字段(累计阈值+短时偏高阈值+全局/默认应用阈值),
+    /// 不覆写未保存的常规/告警下拉与勾选框(如保留天数、时段基线、启用开关)。
     /// </summary>
     private void ReloadAnomalyControlsFromSettings()
     {
-        AnomalyEnabledCheckBox.IsChecked = _settings.AnomalyRules.Enabled;
         ReloadCautionThresholdControlsFromSettings();
-        LoadRoadmapControlsFromSettings();
         BurstWriteGbTextBox.Text = FormatNumber(_settings.AnomalyRules.BurstWriteBytes / BytesPerGigabyte);
         BurstReadGbTextBox.Text = FormatNumber(_settings.AnomalyRules.BurstReadBytes / BytesPerGigabyte);
         BurstWindowMinutesTextBox.Text = _settings.AnomalyRules.BurstWindowMinutes.ToString(CultureInfo.CurrentCulture);
@@ -497,7 +496,6 @@ public partial class SettingsWindow : Window
         LowSustainedMinutesTextBox.Text = _settings.AnomalyRules.LowSustainedMinutes.ToString(CultureInfo.CurrentCulture);
         LowSustainedWriteMinGbTextBox.Text = FormatNumber(_settings.AnomalyRules.LowSustainedWriteMinimumBytes / BytesPerGigabyte);
         LowSustainedReadMinGbTextBox.Text = FormatNumber(_settings.AnomalyRules.LowSustainedReadMinimumBytes / BytesPerGigabyte);
-        DefaultApplicationRulesEnabledCheckBox.IsChecked = _settings.AnomalyRules.DefaultApplicationRulesEnabled;
         DefaultApplicationWriteMbpsTextBox.Text = FormatNumber(_settings.AnomalyRules.DefaultApplicationWriteBytesPerSecLimit / BytesPerMegabyte);
         DefaultApplicationReadMbpsTextBox.Text = FormatNumber(_settings.AnomalyRules.DefaultApplicationReadBytesPerSecLimit / BytesPerMegabyte);
         DefaultApplicationSustainedMinutesTextBox.Text = _settings.AnomalyRules.DefaultApplicationSustainedMinutes.ToString(CultureInfo.CurrentCulture);
@@ -670,7 +668,17 @@ public partial class SettingsWindow : Window
             return;
         }
 
-        _settings.AnomalyRules.ApplicationRules[selected.Index] = window.Rule.Clone();
+        var editedRule = window.Rule.Clone();
+        // H-17:编辑后的启用规则若与列表内其他启用规则规范化键冲突则拒收,
+        // 防止重复键在运行期/保存时产生歧义或异常。
+        var conflict = FindConflictingEnabledApplicationRule(editedRule, selected.Index);
+        if (conflict is not null)
+        {
+            ShowDuplicateApplicationRuleConflict(conflict);
+            return;
+        }
+
+        _settings.AnomalyRules.ApplicationRules[selected.Index] = editedRule;
         RefreshApplicationRulesList(selected.Index);
         ApplicationRuleStatusTextBlock.Text = L.Get("Settings.Status.EditedPendingOk");
     }
@@ -683,11 +691,67 @@ public partial class SettingsWindow : Window
             return;
         }
 
+        if (!selected.Rule.Enabled)
+        {
+            // R-M7:停用规则切回启用前同样校验重复启用键,与编辑路径共用冲突检测与提示。
+            var candidate = selected.Rule.Clone();
+            candidate.Enabled = true;
+            var conflict = FindConflictingEnabledApplicationRule(candidate, selected.Index);
+            if (conflict is not null)
+            {
+                ShowDuplicateApplicationRuleConflict(conflict);
+                return;
+            }
+        }
+
         selected.Rule.Enabled = !selected.Rule.Enabled;
         RefreshApplicationRulesList(selected.Index);
         ApplicationRuleStatusTextBlock.Text = selected.Rule.Enabled
             ? L.Get("Settings.Status.EnabledPendingOk")
             : L.Get("Settings.Status.DisabledPendingOk");
+    }
+
+    /// <summary>
+    /// 查找与候选规则规范化键冲突的其他启用规则;非启用/空规则名返回 null。
+    /// excludeIndex 为当前被编辑或切换的行索引,避免与自身冲突。
+    /// </summary>
+    private ApplicationAnomalyRuleSettings? FindConflictingEnabledApplicationRule(
+        ApplicationAnomalyRuleSettings candidate,
+        int excludeIndex)
+    {
+        if (!candidate.Enabled || string.IsNullOrWhiteSpace(candidate.ProcessName))
+        {
+            return null;
+        }
+
+        var candidateKey = AnomalyDetector.GetApplicationStateKey(candidate);
+        var rules = _settings.AnomalyRules.ApplicationRules;
+        for (var i = 0; i < rules.Count; i++)
+        {
+            if (i == excludeIndex) continue;
+            var other = rules[i];
+            if (other is null || !other.Enabled || string.IsNullOrWhiteSpace(other.ProcessName)) continue;
+            if (string.Equals(AnomalyDetector.GetApplicationStateKey(other), candidateKey, StringComparison.OrdinalIgnoreCase))
+            {
+                return other;
+            }
+        }
+        return null;
+    }
+
+    private void ShowDuplicateApplicationRuleConflict(ApplicationAnomalyRuleSettings conflict)
+    {
+        // 语言包暂无重复规则专用键,不新增语言键(避免漏键护栏失败),直接给出提示并拒收。
+        var message = L.IsEnglish
+            ? $"An enabled rule for \"{conflict.ProcessName}\" already exists. Disable or delete the duplicate rule first."
+            : $"已存在相同应用的启用规则“{conflict.ProcessName}”，请先停用或删除重复规则。";
+        ApplicationRuleStatusTextBlock.Text = message;
+        MessageBox.Show(
+            this,
+            message,
+            L.Get("AppRule.Title"),
+            MessageBoxButton.OK,
+            MessageBoxImage.Warning);
     }
 
     private void OnDeleteApplicationRuleClick(object sender, RoutedEventArgs e)
@@ -904,22 +968,34 @@ public partial class SettingsWindow : Window
                 automatic: false,
                 startupCheckEnabled: _settings.CheckForUpdatesOnStartup,
                 localBuild: AppVersionInfo.Build,
-                cancellationToken: _updateCancellation).ConfigureAwait(true);
+                cancellationToken: _settingsUpdateCts.Token).ConfigureAwait(true);
+            // 窗口已关闭时不得写回已销毁的控件。
+            if (_windowClosed)
+            {
+                return;
+            }
             AboutStatusText.Text = FeedbackComposer.FormatManualCheckStatus(outcome, AppVersionInfo.Build);
         }
         catch (OperationCanceledException)
         {
-            // 窗口随主程序退出
+            // 窗口关闭或主程序退出取消更新检查。
         }
         catch (Exception ex)
         {
+            if (_windowClosed)
+            {
+                return;
+            }
             ErrorLogger.Log(ex, "SettingsWindow.OnCheckForUpdatesClick");
             AboutStatusText.Text = L.Get("Support.Update.CheckFailed");
         }
         finally
         {
             _checkingUpdates = false;
-            CheckForUpdatesButton.IsEnabled = true;
+            if (!_windowClosed)
+            {
+                CheckForUpdatesButton.IsEnabled = true;
+            }
         }
     }
 
@@ -956,6 +1032,11 @@ public partial class SettingsWindow : Window
                 automatic: false,
                 startupCheckEnabled: _settings.CheckGitHubUpdatesOnStartup,
                 cancellationToken: _settingsUpdateCts.Token).ConfigureAwait(true);
+            // P2R-M12:窗口已关闭时不得写回已销毁的控件。
+            if (_windowClosed)
+            {
+                return;
+            }
 
             if (outcome.Succeeded && outcome.HasUpdate && outcome.Release is not null)
             {
@@ -993,6 +1074,10 @@ public partial class SettingsWindow : Window
         }
         catch (Exception ex)
         {
+            if (_windowClosed)
+            {
+                return;
+            }
             ErrorLogger.Log(ex, "SettingsWindow.OnCheckGitHubUpdatesClick");
             AboutStatusText.Text = L.Get("Support.GitHub.CheckFailed");
         }
@@ -1000,7 +1085,10 @@ public partial class SettingsWindow : Window
         {
             temporaryCoordinator?.Dispose();
             _checkingGitHubUpdates = false;
-            CheckGitHubUpdatesButton.IsEnabled = true;
+            if (!_windowClosed)
+            {
+                CheckGitHubUpdatesButton.IsEnabled = true;
+            }
         }
     }
 
@@ -1125,7 +1213,9 @@ public partial class SettingsWindow : Window
                 Path.Combine(stagingDir, "backup"),
                 exePath!,
                 "DiskIoStats.exe",
-                Path.Combine(stagingDir, "update.log"),
+                // M-18:日志固定写 %TEMP% 根目录,与单次 stagingDir 解耦;
+                // 脚本成功后会删除 stagingDir,若日志仍在其中会立刻重建遗留目录
+                Path.Combine(Path.GetTempPath(), "DiskIoStats-update.log"),
                 stagingDir,
                 WaitTimeoutSeconds: 30);
             var launched = App.RequestExitForUpdate(() => UpdateInstaller.PrepareAndLaunch(plan));
@@ -1142,16 +1232,22 @@ public partial class SettingsWindow : Window
         {
             downloadCompleted = true;
             TryDeleteDirectory(stagingDir);
-            RestoreDownloadControls();
+            if (!_windowClosed)
+            {
+                RestoreDownloadControls();
+            }
         }
         catch (Exception ex)
         {
             downloadCompleted = true;
             ErrorLogger.Log(ex, "SettingsWindow.OnDownloadAndInstallClick");
             TryDeleteDirectory(stagingDir);
-            AboutStatusText.Text = L.Get("Support.GitHub.DownloadFailed") + "\n"
-                                   + L.Get("Settings.About.FallbackManualDownload");
-            RestoreDownloadControls();
+            if (!_windowClosed)
+            {
+                AboutStatusText.Text = L.Get("Support.GitHub.DownloadFailed") + "\n"
+                                       + L.Get("Settings.About.FallbackManualDownload");
+                RestoreDownloadControls();
+            }
         }
     }
 

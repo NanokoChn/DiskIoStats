@@ -27,10 +27,10 @@ public sealed partial class HistoryStore
             return false;
         }
 
+        BeforeHistoryStoreLockForTesting?.Invoke();
         lock (_gate)
         {
-            using var tx = _connection.BeginTransaction();
-            try
+            var ok = TryExecuteInTransaction(tx =>
             {
                 using var cmd = _connection.CreateCommand();
                 cmd.Transaction = tx;
@@ -71,17 +71,10 @@ public sealed partial class HistoryStore
                     pSc.Value = row.SampleCount;
                     cmd.ExecuteNonQuery();
                 }
-
-                tx.Commit();
-                ClearWriteWarning();
-                return true;
-            }
-            catch (Exception ex)
-            {
-                tx.Rollback();
-                LogWriteFailure(ex, "HistoryStore.TryUpsertPhysicalDiskMinutes");
-                return false;
-            }
+            }, ex => LogWriteFailure(ex, "HistoryStore.TryUpsertPhysicalDiskMinutes"));
+            if (!ok) return false;
+            ClearWriteWarning();
+            return true;
         }
     }
 
@@ -138,6 +131,8 @@ public sealed partial class HistoryStore
                 {
                     // 同一设备在整个范围内可能出现多个显示名;标签取范围内最近一条,
                     // 但分组始终使用稳定键,不能按标签本身分组。
+                    // M-14:观测分钟数按不同 minute_start_utc 去重(与日报口径一致,同分钟跨会话重启不重复计次);
+                    // 同分钟多会话时标签固定取 session_id 较大的那条,保证结果确定。
                     var whereForGroup = BuildPhysicalWhere(cmd, "g", fromSeconds, toSeconds, sessionId);
                     var whereForLabel = BuildPhysicalWhere(cmd, "l", fromSeconds, toSeconds, sessionId);
                     cmd.CommandText = $"""
@@ -146,10 +141,10 @@ public sealed partial class HistoryStore
                                SUM(g.write_bytes)     AS wb,
                                MAX(g.peak_read_bps)   AS pr,
                                MAX(g.peak_write_bps)  AS pw,
-                               COUNT(*)               AS observed,
+                               COUNT(DISTINCT g.minute_start_utc) AS observed,
                                (SELECT l.label FROM physical_disk_minute_stats l
                                 WHERE l.device_key = g.device_key AND {whereForLabel}
-                                ORDER BY l.minute_start_utc DESC LIMIT 1) AS label
+                                ORDER BY l.minute_start_utc DESC, l.session_id DESC LIMIT 1) AS label
                         FROM physical_disk_minute_stats g
                         WHERE {whereForGroup}
                         GROUP BY g.device_key

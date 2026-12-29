@@ -4,7 +4,7 @@ namespace DiskIoStats.TraceHost;
 /// TraceHost 命令行参数(ADR §六:WPF 启动 TraceHost 时传入)。
 ///
 /// 标准启动命令:
-/// <code>DiskIoStats.TraceHost.exe --parent-pid &lt;WpfPid&gt; --pipe-name &lt;完整管道名&gt; --nonce &lt;guid&gt; [--snapshot-interval 5] [--retention-seconds 300] [--top-per-drive 20]</code>
+/// <code>DiskIoStats.TraceHost.exe --parent-pid &lt;WpfPid&gt; --pipe-name &lt;裸管道名&gt; --nonce &lt;guid&gt; [--stop-event &lt;事件名&gt;] [--snapshot-interval 5] [--retention-seconds 300] [--top-per-drive 20]</code>
 ///
 /// WP-E 阶段:--pipe-name 和 --nonce 可选(WP-F 实现 IPC 时必需);--parent-pid 必需(孤儿退出检测)。
 /// </summary>
@@ -13,11 +13,18 @@ public sealed class TraceHostOptions
     /// <summary>父 WPF 进程 PID。TraceHost 轮询此 PID,父进程退出时 TraceHost 自动退出。</summary>
     public int ParentPid { get; init; }
 
-    /// <summary>命名管道完整名(WP-F 使用)。格式:\\.\pipe\DiskIoStats-TraceHost-{WpfPid}-{nonce}</summary>
+    /// <summary>命名管道裸名(WP-F 使用,不带 \\.\pipe\ 前缀)。格式:DiskIoStats-TraceHost-{WpfPid}-{随机 Guid}</summary>
     public string? PipeName { get; init; }
 
     /// <summary>会话 nonce(WP-F 使用)。WPF 启动时生成的 Guid,用于管道握手校验。</summary>
     public string? Nonce { get; init; }
+
+    /// <summary>
+    /// H-4:跨完整性级别优雅停止事件名(可选)。Launcher 预先创建本地命名事件,
+    /// TraceHost 打开后等待置位以主动优雅退出(Medium IL 无法 Kill High IL 进程)。
+    /// 不传保持 null,降级为父 PID 轮询。
+    /// </summary>
+    public string? StopEventName { get; init; }
 
     /// <summary>快照生成间隔(秒)。默认 5s,复用 ProcessSampleIntervalSeconds 语义。</summary>
     public int SnapshotIntervalSeconds { get; init; } = 5;
@@ -134,6 +141,7 @@ public sealed class TraceHostOptions
             ParentPid = pid,
             PipeName = options.GetValueOrDefault("pipe-name"),
             Nonce = options.GetValueOrDefault("nonce"),
+            StopEventName = options.GetValueOrDefault("stop-event"),
             SnapshotIntervalSeconds = snapshotInterval,
             RetentionSeconds = retention,
             TopProcessesPerDrive = topN,
@@ -155,8 +163,9 @@ public sealed class TraceHostOptions
           --parent-pid <int>          父 WPF 进程 PID(孤儿退出检测)
 
         可选参数:
-          --pipe-name <string>        命名管道完整名(WP-F IPC 使用)
+          --pipe-name <string>        命名管道裸名(不带 \\.\pipe\ 前缀)
           --nonce <guid>              会话 nonce(WP-F 管道握手校验)
+          --stop-event <string>       跨完整性级别优雅停止事件名(可选)
           --snapshot-interval <int>   快照生成间隔秒数(默认 5)
           --retention-seconds <int>   映射 TTL 秒数(默认 300)
           --top-per-drive <int>       每盘 Top-N 进程数(默认 20)

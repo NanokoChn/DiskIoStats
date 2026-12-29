@@ -107,10 +107,10 @@ public sealed partial class HistoryStore
         var nowStr = FormatDateTime(DateTime.Now);
 
         var total = 0;
+        BeforeHistoryStoreLockForTesting?.Invoke();
         lock (_gate)
         {
-            using var tx = _connection.BeginTransaction();
-            try
+            var ok = TryExecuteInTransaction(tx =>
             {
                 using (var cmd = _connection.CreateCommand())
                 {
@@ -161,13 +161,8 @@ public sealed partial class HistoryStore
                     cmd.Parameters.AddWithValue("@now", nowStr);
                     total += cmd.ExecuteNonQuery();
                 }
-                tx.Commit();
-            }
-            catch
-            {
-                tx.Rollback();
-                return 0;
-            }
+            }, ex => _logError(ex, "HistoryStore.PurgeOldData"));
+            if (!ok) return 0;
 
             // 技术债:运行期 WAL 体积控制。大删除(如 90 天清理)后 WAL 中残留大量
             // 已删除页,若不 checkpoint 会持续膨胀(当前仅 Dispose 时 TRUNCATE)。

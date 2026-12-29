@@ -503,6 +503,101 @@ public sealed class SamplingDecouplingTests
         // 不抛异常即通过
     }
 
+    /// <summary>
+    /// H-5 场景:Shutdown 超时后立即 Dispose,后台在途任务仍在使用 _cts。
+    /// 修复前 Dispose 无条件释放 _cts,读取 Token 会抛 ObjectDisposedException;
+    /// 修复后延迟到延迟清理 continuation 的 finally 中释放。
+    /// </summary>
+    [TestMethod]
+    public void RefreshCoordinator_DisposeAfterTimedOut_DefersCtsDisposeUntilDeferredCleanupCompletes()
+    {
+        var coordinator = new RefreshCoordinator();
+        var tcs = new TaskCompletionSource<bool>();
+        coordinator.TrackProcessRefresh(tcs.Task);
+
+        var cleanupSignal = new ManualResetEventSlim();
+        var cleanupCount = 0;
+        var result = coordinator.Shutdown(TimeSpan.FromMilliseconds(100), () =>
+        {
+            Interlocked.Increment(ref cleanupCount);
+            cleanupSignal.Set();
+        });
+        Assert.AreEqual(RefreshCoordinator.ShutdownResult.TimedOut, result);
+
+        // 超时后立即 Dispose:在途任务仍在使用令牌,_cts 不得提前释放
+        coordinator.Dispose();
+
+        // Token 仍可安全读取(底层 CTS 未释放,不抛 ObjectDisposedException)
+        var token = coordinator.Token;
+        Assert.IsTrue(token.IsCancellationRequested, "Shutdown 已取消令牌,Token 应仍可读取");
+        Assert.AreEqual(0, cleanupCount, "在途任务未结束前延迟清理不应执行");
+
+        // 在途任务结束 → 延迟清理执行完毕
+        tcs.SetResult(true);
+        Assert.IsTrue(cleanupSignal.Wait(TimeSpan.FromSeconds(3)), "在途任务结束后延迟清理应执行");
+        Assert.AreEqual(1, cleanupCount, "延迟清理仅应执行一次");
+
+        // R-M4: 不再提前第二次调用 Dispose();等待 continuation 的 finally 真正释放 _cts,
+        // 再断言 coordinator.Token 已抛 ObjectDisposedException(验证延迟释放确实发生而非泄漏)。
+        var deadline = Environment.TickCount64 + 3000;
+        var disposedObserved = false;
+        while (Environment.TickCount64 < deadline)
+        {
+            try
+            {
+                _ = coordinator.Token;
+            }
+            catch (ObjectDisposedException)
+            {
+                disposedObserved = true;
+                break;
+            }
+            Thread.Sleep(20);
+        }
+        Assert.IsTrue(disposedObserved,
+            "延迟清理完成后 _cts 应由 continuation 的 finally 释放,读取 Token 应抛 ObjectDisposedException");
+
+        // 延迟清理完成后 Dispose 幂等且不抛异常
+        coordinator.Dispose();
+    }
+
+    /// <summary>
+    /// H-5 场景:调用方注入自定义 waiter(如 MainWindow.OnClosed 的 DispatcherFrame waiter)。
+    /// waiter 应被调用并收到在途任务与超时时间;返回 true 时同步触发 cleanupAction。
+    /// </summary>
+    [TestMethod]
+    public void RefreshCoordinator_Shutdown_WithCustomWaitAll_InvokesWaiterAndCleanup()
+    {
+        using var coordinator = new RefreshCoordinator();
+        var tcs = new TaskCompletionSource<bool>();
+        coordinator.TrackProcessRefresh(tcs.Task);
+
+        var waiterCalled = false;
+        Task[]? waitedTasks = null;
+        TimeSpan waitedTimeout = default;
+        var cleanupCalled = false;
+
+        var result = coordinator.Shutdown(
+            TimeSpan.FromMilliseconds(250),
+            () => cleanupCalled = true,
+            (tasks, timeout) =>
+            {
+                waiterCalled = true;
+                waitedTasks = tasks;
+                waitedTimeout = timeout;
+                // 模拟不阻塞 UI 消息泵的自定义 waiter:直接判定完成
+                return true;
+            });
+
+        Assert.IsTrue(waiterCalled, "自定义 waitAll 必须被调用");
+        Assert.IsNotNull(waitedTasks, "自定义 waitAll 应收到在途任务集合");
+        Assert.AreEqual(1, waitedTasks!.Length, "应传入 1 个在途任务");
+        Assert.AreSame(tcs.Task, waitedTasks[0], "传入的应是在途进程刷新任务");
+        Assert.AreEqual(TimeSpan.FromMilliseconds(250), waitedTimeout, "应透传超时时间");
+        Assert.AreEqual(RefreshCoordinator.ShutdownResult.Completed, result);
+        Assert.IsTrue(cleanupCalled, "waitAll 返回 true 时应同步触发 cleanupAction");
+    }
+
     // ========== 测试 5:单一单飞门 + 全部入口统一 ==========
 
     /// <summary>

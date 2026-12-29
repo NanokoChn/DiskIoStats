@@ -27,10 +27,10 @@ public sealed partial class HistoryStore
         if (events is null || events.Count == 0) return 0;
 
         var migrated = 0;
+        BeforeHistoryStoreLockForTesting?.Invoke();
         lock (_gate)
         {
-            using var tx = _connection.BeginTransaction();
-            try
+            var ok = TryExecuteInTransaction(tx =>
             {
                 foreach (var ev in events)
                 {
@@ -38,13 +38,8 @@ public sealed partial class HistoryStore
                     // ExecuteNonQuery 返回 1 表示新插入,0 表示已存在被忽略。
                     if (UpsertAnomalyEventInternal(cmd => CreateEventInsertIfAbsentCommand(cmd, ev, tx)) > 0) migrated++;
                 }
-                tx.Commit();
-            }
-            catch
-            {
-                tx.Rollback();
-                return 0;
-            }
+            }, ex => _logError(ex, "HistoryStore.MigrateAnomalyEventsFromJson"));
+            if (!ok) return 0;
         }
         return migrated;
     }
@@ -53,18 +48,13 @@ public sealed partial class HistoryStore
     public void UpsertAnomalyEvent(AnomalyEvent ev)
     {
         if (_dbFailed || ev is null) return;
+        BeforeHistoryStoreLockForTesting?.Invoke();
         lock (_gate)
         {
-            try
+            TryExecuteInTransaction(tx =>
             {
-                using var tx = _connection.BeginTransaction();
                 UpsertAnomalyEventInternal(cmd => CreateEventInsertCommand(cmd, ev, tx));
-                tx.Commit();
-            }
-            catch (Exception ex)
-            {
-                _logError(ex, "HistoryStore.UpsertAnomalyEvent");
-            }
+            }, ex => _logError(ex, "HistoryStore.UpsertAnomalyEvent"));
         }
     }
 
@@ -72,21 +62,16 @@ public sealed partial class HistoryStore
     public void UpsertAnomalyEvents(IReadOnlyList<AnomalyEvent> events)
     {
         if (_dbFailed || events is null || events.Count == 0) return;
+        BeforeHistoryStoreLockForTesting?.Invoke();
         lock (_gate)
         {
-            try
+            TryExecuteInTransaction(tx =>
             {
-                using var tx = _connection.BeginTransaction();
                 foreach (var ev in events)
                 {
                     UpsertAnomalyEventInternal(cmd => CreateEventInsertCommand(cmd, ev, tx));
                 }
-                tx.Commit();
-            }
-            catch (Exception ex)
-            {
-                _logError(ex, "HistoryStore.UpsertAnomalyEvents");
-            }
+            }, ex => _logError(ex, "HistoryStore.UpsertAnomalyEvents"));
         }
     }
 
@@ -176,23 +161,18 @@ public sealed partial class HistoryStore
         if (rules is null || rules.Count == 0) return 0;
 
         var migrated = 0;
+        BeforeHistoryStoreLockForTesting?.Invoke();
         lock (_gate)
         {
-            using var tx = _connection.BeginTransaction();
-            try
+            var ok = TryExecuteInTransaction(tx =>
             {
                 foreach (var rule in rules)
                 {
                     using var cmd = _connection.CreateCommand();
                     if (CreateSuppressionInsertIfAbsentCommand(cmd, rule, tx) > 0) migrated++;
                 }
-                tx.Commit();
-            }
-            catch
-            {
-                tx.Rollback();
-                return 0;
-            }
+            }, onFailure: null);
+            if (!ok) return 0;
         }
         return migrated;
     }
@@ -201,22 +181,17 @@ public sealed partial class HistoryStore
     public void UpsertSuppressionRules(IReadOnlyList<SuppressionRule> rules)
     {
         if (_dbFailed || rules is null || rules.Count == 0) return;
+        BeforeHistoryStoreLockForTesting?.Invoke();
         lock (_gate)
         {
-            try
+            TryExecuteInTransaction(tx =>
             {
-                using var tx = _connection.BeginTransaction();
                 foreach (var rule in rules)
                 {
                     using var cmd = _connection.CreateCommand();
                     CreateSuppressionUpsertCommand(cmd, rule, tx);
                 }
-                tx.Commit();
-            }
-            catch (Exception ex)
-            {
-                _logError(ex, "HistoryStore.UpsertSuppressionRules");
-            }
+            }, ex => _logError(ex, "HistoryStore.UpsertSuppressionRules"));
         }
     }
 
@@ -227,21 +202,14 @@ public sealed partial class HistoryStore
     public bool UpsertSuppressionRule(SuppressionRule rule)
     {
         if (_dbFailed || rule is null) return false;
+        BeforeHistoryStoreLockForTesting?.Invoke();
         lock (_gate)
         {
-            try
+            return TryExecuteInTransaction(tx =>
             {
-                using var tx = _connection.BeginTransaction();
                 using var cmd = _connection.CreateCommand();
                 CreateSuppressionUpsertCommand(cmd, rule, tx);
-                tx.Commit();
-                return true;
-            }
-            catch (Exception ex)
-            {
-                _logError(ex, "HistoryStore.UpsertSuppressionRule");
-                return false;
-            }
+            }, ex => _logError(ex, "HistoryStore.UpsertSuppressionRule"));
         }
     }
 
@@ -265,13 +233,13 @@ public sealed partial class HistoryStore
         replacedRules = Array.Empty<SuppressionRule>();
         if (_dbFailed || rule is null) return false;
         var normalizedTv = (rule.TargetValue ?? string.Empty).Trim().ToUpperInvariant();
+        BeforeHistoryStoreLockForTesting?.Invoke();
         lock (_gate)
         {
-            try
+            IReadOnlyList<SuppressionRule> replaced = Array.Empty<SuppressionRule>();
+            var ok = TryExecuteInTransaction(tx =>
             {
-                using var tx = _connection.BeginTransaction();
-
-                replacedRules = ReadSuppressionRulesBySemanticKey(tx, rule, normalizedTv);
+                replaced = ReadSuppressionRulesBySemanticKey(tx, rule, normalizedTv);
 
                 // Delete existing rows matching the same semantic key (normalized comparison)
                 using (var delCmd = _connection.CreateCommand())
@@ -315,15 +283,9 @@ public sealed partial class HistoryStore
                     insCmd.Parameters.AddWithValue("@ea2", rule.ExpiresAt.HasValue ? FormatDateTime(rule.ExpiresAt.Value) : (object)DBNull.Value);
                     insCmd.ExecuteNonQuery();
                 }
-
-                tx.Commit();
-                return true;
-            }
-            catch (Exception ex)
-            {
-                _logError(ex, "HistoryStore.UpsertSuppressionRuleWithDedup");
-                return false;
-            }
+            }, ex => _logError(ex, "HistoryStore.UpsertSuppressionRuleWithDedup"));
+            replacedRules = replaced;
+            return ok;
         }
     }
 
@@ -341,12 +303,11 @@ public sealed partial class HistoryStore
     {
         if (_dbFailed || replacement is null) return false;
         var normalizedTv = (replacement.TargetValue ?? string.Empty).Trim().ToUpperInvariant();
+        BeforeHistoryStoreLockForTesting?.Invoke();
         lock (_gate)
         {
-            try
+            return TryExecuteInTransaction(tx =>
             {
-                using var tx = _connection.BeginTransaction();
-
                 using (var delCmd = _connection.CreateCommand())
                 {
                     delCmd.Transaction = tx;
@@ -374,15 +335,7 @@ public sealed partial class HistoryStore
                     using var insCmd = _connection.CreateCommand();
                     CreateSuppressionUpsertCommand(insCmd, oldRule, tx);
                 }
-
-                tx.Commit();
-                return true;
-            }
-            catch (Exception ex)
-            {
-                _logError(ex, "HistoryStore.RestoreSuppressionRuleReplacement");
-                return false;
-            }
+            }, ex => _logError(ex, "HistoryStore.RestoreSuppressionRuleReplacement"));
         }
     }
 
@@ -601,10 +554,10 @@ public sealed partial class HistoryStore
         var to = FormatDateTime(dayDate.AddDays(1).AddSeconds(-1));
 
         var affected = 0;
+        BeforeHistoryStoreLockForTesting?.Invoke();
         lock (_gate)
         {
-            using var tx = _connection.BeginTransaction();
-            try
+            var ok = TryExecuteInTransaction(tx =>
             {
                 // 先删除当天已存在的(支持重算)
                 using (var delCmd = _connection.CreateCommand())
@@ -646,31 +599,60 @@ public sealed partial class HistoryStore
                 aggCmd.Parameters.AddWithValue("@to", to);
                 affected = aggCmd.ExecuteNonQuery();
 
-                // 补充异常计数:统计当天启动的异常事件数,按疑似应用归属
-                using var anomalyCmd = _connection.CreateCommand();
-                anomalyCmd.Transaction = tx;
-                anomalyCmd.CommandText = """
-                    SELECT suspected_processes, started_at
-                    FROM anomaly_events
-                    WHERE started_at >= @from AND started_at <= @to;
-                    """;
-                anomalyCmd.Parameters.AddWithValue("@from", from);
-                anomalyCmd.Parameters.AddWithValue("@to", to);
-                using var reader = anomalyCmd.ExecuteReader();
-                var countsByApp = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-                while (reader.Read())
+                // 读取当天实际已写入的 app_name(区分大小写,与 daily_summary 的 BINARY 主键一致)。
+                // 应用名大小写来源不一致时日报会并存 "Chrome" 与 "chrome" 两行,后续必须把每条
+                // 异常事件归属到唯一目标行,不能把合并总计同时回填多行造成翻倍。
+                var existingApps = new List<string>();
+                using (var appsCmd = _connection.CreateCommand())
                 {
-                    var json = reader.GetString(0);
-                    var suspects = JsonSerializer.Deserialize<List<AnomalySuspect>>(json) ?? new();
-                    // 一条异常事件仅归因到排序第一的嫌疑进程(按总读写速度),
-                    // 避免同一事件被 5 个嫌疑进程各计 1 次导致日报 anomaly_count 膨胀。
-                    var primary = suspects
-                        .Where(s => !string.IsNullOrWhiteSpace(s.ProcessName))
-                        .OrderByDescending(s => s.ReadBytesPerSec + s.WriteBytesPerSec)
-                        .FirstOrDefault();
-                    if (primary is not null)
+                    appsCmd.Transaction = tx;
+                    appsCmd.CommandText = "SELECT app_name FROM daily_summary WHERE day = @day;";
+                    appsCmd.Parameters.AddWithValue("@day", dayStr);
+                    using var appsReader = appsCmd.ExecuteReader();
+                    while (appsReader.Read())
                     {
-                        countsByApp[primary.ProcessName] = countsByApp.TryGetValue(primary.ProcessName, out var c) ? c + 1 : 1;
+                        existingApps.Add(appsReader.GetString(0));
+                    }
+                }
+                var exactApps = new HashSet<string>(existingApps, StringComparer.Ordinal);
+                // 忽略大小写匹配时按 Ordinal 排序取首行作为唯一归属目标,保证多行变体只计一次。
+                var foldedApps = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                foreach (var name in existingApps.OrderBy(a => a, StringComparer.Ordinal))
+                {
+                    foldedApps.TryAdd(name, name);
+                }
+
+                // 补充异常计数:统计当天启动的异常事件数,按疑似应用归属
+                var countsByApp = new Dictionary<string, int>(StringComparer.Ordinal);
+                using (var anomalyCmd = _connection.CreateCommand())
+                {
+                    anomalyCmd.Transaction = tx;
+                    anomalyCmd.CommandText = """
+                        SELECT suspected_processes, started_at
+                        FROM anomaly_events
+                        WHERE started_at >= @from AND started_at <= @to;
+                        """;
+                    anomalyCmd.Parameters.AddWithValue("@from", from);
+                    anomalyCmd.Parameters.AddWithValue("@to", to);
+                    using var reader = anomalyCmd.ExecuteReader();
+                    while (reader.Read())
+                    {
+                        var json = reader.GetString(0);
+                        var suspects = JsonSerializer.Deserialize<List<AnomalySuspect>>(json) ?? new();
+                        // 一条异常事件仅归因到排序第一的嫌疑进程(按总读写速度),
+                        // 避免同一事件被 5 个嫌疑进程各计 1 次导致日报 anomaly_count 膨胀。
+                        var primary = suspects
+                            .Where(s => !string.IsNullOrWhiteSpace(s.ProcessName))
+                            .OrderByDescending(s => s.ReadBytesPerSec + s.WriteBytesPerSec)
+                            .FirstOrDefault();
+                        if (primary is null) continue;
+                        var processName = primary.ProcessName;
+                        // 归属优先级:精确匹配唯一一行;否则忽略大小写匹配并按 Ordinal 取首行;无匹配则跳过。
+                        string? targetApp = exactApps.Contains(processName)
+                            ? processName
+                            : foldedApps.TryGetValue(processName, out var folded) ? folded : null;
+                        if (targetApp is null) continue;
+                        countsByApp[targetApp] = countsByApp.TryGetValue(targetApp, out var c) ? c + 1 : 1;
                     }
                 }
 
@@ -678,6 +660,8 @@ public sealed partial class HistoryStore
                 {
                     using var upd = _connection.CreateCommand();
                     upd.Transaction = tx;
+                    // 精确按主键单行回填(去 COLLATE NOCASE):每条异常事件在内存已归属唯一目标行,
+                    // 保证 SUM(anomaly_count) 严格等于实际命中的异常事件数。
                     upd.CommandText = """
                         UPDATE daily_summary
                         SET anomaly_count = @cnt
@@ -688,14 +672,8 @@ public sealed partial class HistoryStore
                     upd.Parameters.AddWithValue("@cnt", count);
                     upd.ExecuteNonQuery();
                 }
-
-                tx.Commit();
-            }
-            catch
-            {
-                tx.Rollback();
-                return 0;
-            }
+            }, ex => _logError(ex, "HistoryStore.GenerateDailySummary"));
+            if (!ok) return 0;
         }
         return affected;
     }

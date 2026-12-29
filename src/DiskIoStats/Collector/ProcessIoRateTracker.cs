@@ -16,6 +16,12 @@ public sealed class ProcessIoRateTracker
     /// </summary>
     internal const double MaxDeltaSeconds = 300;
 
+    /// <summary>
+    /// 计算速率时采用的最小时间间隔(秒),与磁盘采集器 PerformanceCounterDiskIoCollector 对齐:
+    /// 采样间隔过小(定时器抖动/相邻刷新)时钳制分母,避免 Δ字节/Δt 放大成 GB/s 级荒谬速率。
+    /// </summary>
+    internal const double MinRateDeltaSeconds = 0.2;
+
     private readonly Dictionary<int, ProcessIoCounterSnapshot> _previous = new();
     // 采样在后台线程执行;关闭进程采集时 DiscardRateBaseline 可能在采样返回前调用,
     // 必须串行化 Update/Reset,否则 Dictionary 并发读写可能损坏或抛异常。
@@ -87,7 +93,7 @@ public sealed class ProcessIoRateTracker
 
     private static long ToBytesPerSecond(ulong deltaBytes, double deltaSeconds)
     {
-        var value = deltaBytes / deltaSeconds;
+        var value = deltaBytes / Math.Max(deltaSeconds, MinRateDeltaSeconds);
         return value >= long.MaxValue ? long.MaxValue : (long)Math.Round(value);
     }
 

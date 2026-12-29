@@ -189,6 +189,8 @@ public partial class MainViewModel
                     PhysicalDisks.Remove(vm);
                 }
             }
+            // M-Low:已拔出设备的聚合器累积器/采样时间同步清理,避免盘符/设备键复用或合计残读旧数据。
+            aggregator?.PurgeStaleDisks(activeKeys);
         }
 
         ReorderPhysicalDisks();

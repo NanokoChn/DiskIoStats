@@ -423,6 +423,328 @@ public sealed class AnomalyDetectorTests
         Assert.AreEqual(0, events.Count);
     }
 
+    /// <summary>
+    /// H-17 回归:新配置中存在相同规范键的重复启用应用规则时,UpdateSettings 不得抛 ArgumentException,
+    /// 且"后覆前"口径的阈值真正参与参数变化判断与规则匹配(含带首尾空白路径)。
+    /// </summary>
+    [TestMethod]
+    public void UpdateSettings_DuplicateEnabledApplicationRules_DoesNotThrow()
+    {
+        var now = new DateTime(2026, 7, 4, 12, 0, 0);
+        var later = now.AddMinutes(1);
+        var suppressions = new List<SuppressionRule>();
+
+        ApplicationAnomalyRuleSettings Rule(string path, long writeLimit) => new()
+        {
+            ProcessName = "logger",
+            ExecutablePath = path,
+            WriteBytesPerSecLimit = writeLimit,
+            ReadBytesPerSecLimit = long.MaxValue,
+            SustainedMinutes = 1,
+            LastHourWriteBytesLimit = long.MaxValue,
+            LastHourReadBytesLimit = long.MaxValue
+        };
+        AnomalySuspect MakeSuspect(DateTime ts) => new(
+            "logger", "42", @"C:\Tools\logger.exe", "0 B/s", "300 B/s", 0, 300, Timestamp: ts);
+
+        // 场景 1:旧规则阈值 200;新配置重复规则前一条 100(带首尾空白路径,与旧不同),
+        // 后一条 200(大写路径,与旧相同)。后覆前 -> 无参数变化,不重置预热状态,满 1 分钟应触发。
+        var oldSettings = QuietDiskRules();
+        oldSettings.ApplicationRules.Add(Rule(@"C:\Tools\logger.exe", 200));
+        var detector = new AnomalyDetector(oldSettings);
+        var events = new List<AnomalyEvent>();
+        detector.Update(new[] { new DiskSample("C:", 0, 0, now) }, new[] { MakeSuspect(now) }, events, suppressions, 60);
+        Assert.AreEqual(0, events.Count);
+
+        var newSettings = QuietDiskRules();
+        newSettings.ApplicationRules.Add(Rule(" C:\\Tools\\logger.exe ", 100));
+        newSettings.ApplicationRules.Add(Rule(@"C:\TOOLS\LOGGER.EXE", 200));
+        var changed = new List<AnomalyEvent>();
+        detector.UpdateSettings(newSettings, events, changed);
+        Assert.AreEqual(0, changed.Count);
+
+        detector.Update(new[] { new DiskSample("C:", 0, 0, later) },
+            new[] { MakeSuspect(later) }, events, suppressions, 60);
+        Assert.AreEqual(1, events.Count,
+            "后覆前保留的后一条阈值(200==旧阈值)不应重置状态;带首尾空白路径经 Trim 后应正常匹配并满 1 分钟触发");
+        Assert.AreEqual(AnomalyType.ApplicationLimit, events[0].Type);
+        Assert.AreEqual(300, events[0].PeakBytesPerSec);
+
+        // 场景 2:反向排列(后一条 100 与旧不同) -> 后覆前判定参数变化并重置状态,同样 1 分钟后不得误触发。
+        var oldSettings2 = QuietDiskRules();
+        oldSettings2.ApplicationRules.Add(Rule(@"C:\Tools\logger.exe", 200));
+        var detector2 = new AnomalyDetector(oldSettings2);
+        var events2 = new List<AnomalyEvent>();
+        detector2.Update(new[] { new DiskSample("C:", 0, 0, now) }, new[] { MakeSuspect(now) }, events2, suppressions, 60);
+        Assert.AreEqual(0, events2.Count);
+
+        var newSettings2 = QuietDiskRules();
+        newSettings2.ApplicationRules.Add(Rule(" C:\\Tools\\logger.exe ", 200));
+        newSettings2.ApplicationRules.Add(Rule(@"C:\TOOLS\LOGGER.EXE", 100));
+        var changed2 = new List<AnomalyEvent>();
+        detector2.UpdateSettings(newSettings2, events2, changed2);
+        Assert.AreEqual(0, changed2.Count);
+
+        detector2.Update(new[] { new DiskSample("C:", 0, 0, later) },
+            new[] { MakeSuspect(later) }, events2, suppressions, 60);
+        Assert.AreEqual(0, events2.Count,
+            "后覆前保留的后一条阈值(100!=旧阈值)应触发状态重置,不得沿用旧累计时长误触发");
+    }
+
+    /// <summary>
+    /// R-M6 回归:规则路径带首尾空白时,Matcher 应 Trim 后与嫌疑进程路径匹配,不得退化为不匹配。
+    /// </summary>
+    [TestMethod]
+    public void ApplicationRule_WhitespaceExecutablePath_StillMatchesSuspect()
+    {
+        var settings = QuietDiskRules();
+        settings.ApplicationRules.Add(new ApplicationAnomalyRuleSettings
+        {
+            ProcessName = " logger ",
+            ExecutablePath = "  C:\\Tools\\logger.exe  ",
+            WriteBytesPerSecLimit = 100,
+            ReadBytesPerSecLimit = long.MaxValue,
+            SustainedMinutes = 1,
+            LastHourWriteBytesLimit = long.MaxValue,
+            LastHourReadBytesLimit = long.MaxValue
+        });
+        var detector = new AnomalyDetector(settings);
+        var events = new List<AnomalyEvent>();
+        var suppressions = new List<SuppressionRule>();
+        var now = new DateTime(2026, 7, 4, 12, 0, 0);
+        AnomalySuspect Make(DateTime ts) => new(
+            "logger", "42", @"C:\Tools\logger.exe", "0 B/s", "200 B/s", 0, 200, Timestamp: ts);
+
+        detector.Update(new[] { new DiskSample("C:", 0, 0, now) }, new[] { Make(now) }, events, suppressions, 60);
+        detector.Update(new[] { new DiskSample("C:", 0, 0, now.AddMinutes(1)) }, new[] { Make(now.AddMinutes(1)) }, events, suppressions, 60);
+
+        Assert.AreEqual(1, events.Count, "带首尾空白的规则路径 Trim 后应匹配嫌疑进程并触发");
+        Assert.AreEqual(AnomalyType.ApplicationLimit, events[0].Type);
+        Assert.AreEqual("logger", events[0].SuspectedProcesses[0].ProcessName);
+    }
+
+    /// <summary>
+    /// H-18 回归:自定义应用规则进程超限 2 分钟后离线 20 分钟再重启仅写 1 秒,
+    /// 不得把离线时长计入持续超限时长而首帧误报 ApplicationLimit。
+    /// </summary>
+    [TestMethod]
+    public void ApplicationRule_ProcessOfflineThenRestart_DoesNotAccumulateOfflineDuration()
+    {
+        var settings = QuietDiskRules();
+        settings.ApplicationRules.Add(new ApplicationAnomalyRuleSettings
+        {
+            ProcessName = "logger",
+            ExecutablePath = @"C:\Tools\logger.exe",
+            WriteBytesPerSecLimit = 100,
+            ReadBytesPerSecLimit = long.MaxValue,
+            SustainedMinutes = 10,
+            LastHourWriteBytesLimit = long.MaxValue,
+            LastHourReadBytesLimit = long.MaxValue
+        });
+        var detector = new AnomalyDetector(settings);
+        var events = new List<AnomalyEvent>();
+        var suppressions = new List<SuppressionRule>();
+        var now = new DateTime(2026, 7, 4, 12, 0, 0);
+        var overLimit = new[]
+        {
+            new AnomalySuspect("logger", "42", @"C:\Tools\logger.exe", "0 B/s", "200 B/s", 0, 200, Timestamp: now)
+        };
+
+        // 超限 2 分钟(未达 10 分钟阈值)
+        detector.Update(new[] { new DiskSample("C:", 0, 0, now) }, overLimit, events, suppressions, 60);
+        detector.Update(new[] { new DiskSample("C:", 0, 0, now.AddMinutes(1)) }, overLimit, events, suppressions, 60);
+        detector.Update(new[] { new DiskSample("C:", 0, 0, now.AddMinutes(2)) }, overLimit, events, suppressions, 60);
+        Assert.AreEqual(0, events.Count);
+
+        // 进程退出/离线 20 分钟
+        detector.Update(new[] { new DiskSample("C:", 0, 0, now.AddMinutes(22)) }, Array.Empty<AnomalySuspect>(), events, suppressions, 60);
+
+        // 重启后持续超限仅 1 秒
+        detector.Update(new[] { new DiskSample("C:", 0, 0, now.AddMinutes(22).AddSeconds(1)) }, overLimit, events, suppressions, 60);
+
+        Assert.AreEqual(0, events.Count, "离线期间不得累计持续超限时长,重启首帧不得误报");
+    }
+
+    /// <summary>
+    /// H-18 回归:进程此前有高瞬时尖峰后离线/恢复,重启后新触发的 ApplicationLimit 事件
+    /// PeakBytesPerSec 不得残留旧尖峰。
+    /// </summary>
+    [TestMethod]
+    public void ApplicationRule_RestartedEventAfterOffline_DoesNotInheritOldPeak()
+    {
+        var settings = QuietDiskRules();
+        settings.ApplicationRules.Add(new ApplicationAnomalyRuleSettings
+        {
+            ProcessName = "logger",
+            ExecutablePath = @"C:\Tools\logger.exe",
+            WriteBytesPerSecLimit = 100,
+            ReadBytesPerSecLimit = long.MaxValue,
+            SustainedMinutes = 1,
+            LastHourWriteBytesLimit = long.MaxValue,
+            LastHourReadBytesLimit = long.MaxValue
+        });
+        var detector = new AnomalyDetector(settings);
+        var events = new List<AnomalyEvent>();
+        var suppressions = new List<SuppressionRule>();
+        var now = new DateTime(2026, 7, 4, 12, 0, 0);
+        AnomalySuspect Make(long writeBytesPerSec, DateTime ts) => new(
+            "logger", "42", @"C:\Tools\logger.exe", "0 B/s", $"{writeBytesPerSec} B/s", 0, writeBytesPerSec, Timestamp: ts);
+
+        // 瞬时尖峰 5 MB/s(未达 1 分钟持续阈值,不产生事件)
+        detector.Update(new[] { new DiskSample("C:", 0, 0, now) }, new[] { Make(5 * 1024 * 1024, now) }, events, suppressions, 60);
+        // 进程退出/恢复
+        detector.Update(new[] { new DiskSample("C:", 0, 0, now.AddSeconds(30)) }, Array.Empty<AnomalySuspect>(), events, suppressions, 60);
+        Assert.AreEqual(0, events.Count);
+
+        // 重启后以 200 B/s 超限持续 1 分钟
+        detector.Update(new[] { new DiskSample("C:", 0, 0, now.AddMinutes(1)) }, new[] { Make(200, now.AddMinutes(1)) }, events, suppressions, 60);
+        detector.Update(new[] { new DiskSample("C:", 0, 0, now.AddMinutes(2)) }, new[] { Make(200, now.AddMinutes(2)) }, events, suppressions, 60);
+
+        Assert.AreEqual(1, events.Count);
+        Assert.AreEqual(AnomalyType.ApplicationLimit, events[0].Type);
+        Assert.AreEqual(200, events[0].PeakBytesPerSec, "新事件峰值不得残留退出前的旧尖峰");
+    }
+
+    // ===== R-M7/H-18 补强:连续在线样本间隔/时钟回拨/峰值重置 =====
+
+    /// <summary>
+    /// H-18 补强:不插入空离线帧,直接让两次在线样本间隔超过 maxSampleGap,
+    /// 验证真正命中 RuleState.Add 的 maxSampleGap 分支并清空连续计时。
+    /// </summary>
+    [TestMethod]
+    public void ApplicationRule_OnlineSampleGapExceedMaxSampleGap_ResetsAccumulatedDuration()
+    {
+        var settings = QuietDiskRules();
+        settings.ApplicationRules.Add(new ApplicationAnomalyRuleSettings
+        {
+            ProcessName = "logger",
+            ExecutablePath = @"C:\Tools\logger.exe",
+            WriteBytesPerSecLimit = 100,
+            ReadBytesPerSecLimit = long.MaxValue,
+            SustainedMinutes = 10, // maxSampleGap = max(10 * 60, 60) = 600 秒
+            LastHourWriteBytesLimit = long.MaxValue,
+            LastHourReadBytesLimit = long.MaxValue
+        });
+        var detector = new AnomalyDetector(settings);
+        var events = new List<AnomalyEvent>();
+        var suppressions = new List<SuppressionRule>();
+        var now = new DateTime(2026, 7, 4, 12, 0, 0);
+        AnomalySuspect Make(DateTime ts) => new(
+            "logger", "42", @"C:\Tools\logger.exe", "0 B/s", "200 B/s", 0, 200, Timestamp: ts);
+
+        detector.Update(new[] { new DiskSample("C:", 0, 0, now) }, new[] { Make(now) }, events, suppressions, 60);
+        // 进程始终在线,无空离线帧,但两次在线样本间隔 11 分钟(> 10 分钟 maxSampleGap)。
+        var resumed = now.AddMinutes(11);
+        detector.Update(new[] { new DiskSample("C:", 0, 0, resumed) }, new[] { Make(resumed) }, events, suppressions, 60);
+
+        Assert.AreEqual(0, events.Count,
+            "在线样本间隔超过 maxSampleGap 时应重置连续计时,不得按 11 分钟累计直接触发 10 分钟持续超限");
+    }
+
+    /// <summary>
+    /// H-18 补强:持续在线场景下,高瞬时尖峰 -> 低速低于阈值(无活跃事件)后,
+    /// 真正命中 PeakBytesPerSec = bytesPerSec 重置分支,后续事件峰值不得残留旧尖峰。
+    /// </summary>
+    [TestMethod]
+    public void ApplicationRule_ContinuousOnlineBelowThreshold_ResetsPeakForNextEvent()
+    {
+        var settings = QuietDiskRules();
+        settings.ApplicationRules.Add(new ApplicationAnomalyRuleSettings
+        {
+            ProcessName = "logger",
+            ExecutablePath = @"C:\Tools\logger.exe",
+            WriteBytesPerSecLimit = 100,
+            ReadBytesPerSecLimit = long.MaxValue,
+            SustainedMinutes = 1,
+            LastHourWriteBytesLimit = long.MaxValue,
+            LastHourReadBytesLimit = long.MaxValue
+        });
+        var detector = new AnomalyDetector(settings);
+        var events = new List<AnomalyEvent>();
+        var suppressions = new List<SuppressionRule>();
+        var now = new DateTime(2026, 7, 4, 12, 0, 0);
+        AnomalySuspect Make(long writeBytesPerSec, DateTime ts) => new(
+            "logger", "42", @"C:\Tools\logger.exe", "0 B/s", $"{writeBytesPerSec} B/s", 0, writeBytesPerSec, Timestamp: ts);
+
+        // 高瞬时尖峰 5 MB/s(未满 1 分钟,不产生事件)
+        detector.Update(new[] { new DiskSample("C:", 0, 0, now) },
+            new[] { Make(5 * 1024 * 1024, now) }, events, suppressions, 60);
+        // 持续在线但低速低于阈值(无活跃事件):应重置 PeakBytesPerSec 为 50
+        detector.Update(new[] { new DiskSample("C:", 0, 0, now.AddSeconds(10)) },
+            new[] { Make(50, now.AddSeconds(10)) }, events, suppressions, 60);
+        Assert.AreEqual(0, events.Count);
+
+        // 随后连续 200 B/s 超限满 1 分钟触发
+        detector.Update(new[] { new DiskSample("C:", 0, 0, now.AddSeconds(20)) },
+            new[] { Make(200, now.AddSeconds(20)) }, events, suppressions, 60);
+        detector.Update(new[] { new DiskSample("C:", 0, 0, now.AddSeconds(80)) },
+            new[] { Make(200, now.AddSeconds(80)) }, events, suppressions, 60);
+
+        Assert.AreEqual(1, events.Count);
+        Assert.AreEqual(AnomalyType.ApplicationLimit, events[0].Type);
+        Assert.AreEqual(200, events[0].PeakBytesPerSec,
+            "低速无活跃事件时应重置峰值,新事件不得残留旧 5 MB/s 尖峰");
+    }
+
+    /// <summary>
+    /// 时钟回拨回归:timestamp &lt; last 时 RuleState.Add 必须清空滑窗/连续计时/峰值,
+    /// 不得产生负 AboveThresholdDuration 或误报;回拨后的连续计时应从新样本重新起算。
+    /// </summary>
+    [TestMethod]
+    public void ApplicationRule_ClockRollback_DoesNotProduceNegativeDurationOrFalseEvent()
+    {
+        var settings = QuietDiskRules();
+        settings.ApplicationRules.Add(new ApplicationAnomalyRuleSettings
+        {
+            ProcessName = "logger",
+            ExecutablePath = @"C:\Tools\logger.exe",
+            WriteBytesPerSecLimit = 100,
+            ReadBytesPerSecLimit = long.MaxValue,
+            SustainedMinutes = 1,
+            LastHourWriteBytesLimit = long.MaxValue,
+            LastHourReadBytesLimit = long.MaxValue
+        });
+        var detector = new AnomalyDetector(settings);
+        var events = new List<AnomalyEvent>();
+        var suppressions = new List<SuppressionRule>();
+        var now = new DateTime(2026, 7, 4, 12, 0, 0);
+        AnomalySuspect Make(DateTime ts) => new(
+            "logger", "42", @"C:\Tools\logger.exe", "0 B/s", "200 B/s", 0, 200, Timestamp: ts);
+
+        detector.Update(new[] { new DiskSample("C:", 0, 0, now) }, new[] { Make(now) }, events, suppressions, 60);
+        Assert.AreEqual(0, events.Count);
+
+        // 系统时钟回拨 30 秒,进程仍在线超限。
+        var rolledBack = now.AddSeconds(-30);
+        detector.Update(new[] { new DiskSample("C:", 0, 0, rolledBack) }, new[] { Make(rolledBack) }, events, suppressions, 60);
+        Assert.AreEqual(0, events.Count, "时钟回拨不应直接误报");
+
+        var statesField = typeof(AnomalyDetector).GetField("_states",
+            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
+        var states = (System.Collections.IDictionary)statesField.GetValue(detector)!;
+        object? writeState = null;
+        foreach (System.Collections.DictionaryEntry entry in states)
+        {
+            if (entry.Key is string key
+                && key.StartsWith("APP|", StringComparison.OrdinalIgnoreCase)
+                && key.Contains("logger", StringComparison.OrdinalIgnoreCase)
+                && key.EndsWith("|Write|ApplicationLimit", StringComparison.Ordinal))
+            {
+                writeState = entry.Value;
+                break;
+            }
+        }
+        Assert.IsNotNull(writeState, "应存在应用规则写方向状态");
+        var duration = (TimeSpan)writeState!.GetType().GetProperty("AboveThresholdDuration")!.GetValue(writeState)!;
+        Assert.IsTrue(duration >= TimeSpan.Zero, $"时钟回拨后 AboveThresholdDuration 不应为负,实际为 {duration}");
+
+        // 回拨后保持在线到 now+30 秒(距回拨样本 60 秒):应从新锚点满 1 分钟正常触发一次。
+        var after = now.AddSeconds(30);
+        detector.Update(new[] { new DiskSample("C:", 0, 0, after) }, new[] { Make(after) }, events, suppressions, 60);
+        Assert.AreEqual(1, events.Count, "时钟回拨后重新累计满 1 分钟应正常触发");
+        Assert.AreEqual(AnomalyType.ApplicationLimit, events[0].Type);
+    }
+
     // ===== F-03/F-04/F-19:应用类事件的 Snooze/Trust 链路与状态回收 =====
 
     /// <summary>
@@ -652,6 +974,95 @@ public sealed class AnomalyDetectorTests
         detector.Update(new[] { new DiskSample("C:", 0, 20, now.AddMinutes(3)) }, Array.Empty<AnomalySuspect>(), events, suppressions, 60);
 
         Assert.AreEqual(0, events.Count, "中断后重新超阈值仅 1 分钟,不应触发 3 分钟窗口的 LowSustained");
+    }
+
+    /// <summary>
+    /// M-1 回归:应用规则同时存在 Read/Write 活跃事件时,ClearActiveEventId(Write 事件)
+    /// 仅清理 Write 方向的 ActiveEventId,Read 方向的活跃事件必须保留(不被孤儿化)。
+    /// </summary>
+    [TestMethod]
+    public void ClearActiveEventId_ApplicationWriteEvent_DoesNotClearReadDirection()
+    {
+        var settings = QuietDiskRules();
+        settings.ApplicationRules.Add(new ApplicationAnomalyRuleSettings
+        {
+            ProcessName = "logger",
+            ExecutablePath = @"C:\Tools\logger.exe",
+            WriteBytesPerSecLimit = 100,
+            ReadBytesPerSecLimit = 100,
+            SustainedMinutes = 1,
+            LastHourWriteBytesLimit = long.MaxValue,
+            LastHourReadBytesLimit = long.MaxValue
+        });
+        var detector = new AnomalyDetector(settings);
+        var events = new List<AnomalyEvent>();
+        var suppressions = new List<SuppressionRule>();
+        var now = new DateTime(2026, 7, 4, 12, 0, 0);
+        AnomalySuspect Make(DateTime ts) => new(
+            "logger", "42", @"C:\Tools\logger.exe", "200 B/s", "200 B/s", 200, 200, Timestamp: ts);
+
+        detector.Update(new[] { new DiskSample("C:", 0, 0, now) }, new[] { Make(now) }, events, suppressions, 60);
+        detector.Update(new[] { new DiskSample("C:", 0, 0, now.AddMinutes(1)) },
+            new[] { Make(now.AddMinutes(1)) }, events, suppressions, 60);
+
+        var writeEvent = events.Single(e => e.Direction == AnomalyDirection.Write && e.Status == AnomalyStatus.Active);
+        var readEvent = events.Single(e => e.Direction == AnomalyDirection.Read && e.Status == AnomalyStatus.Active);
+
+        writeEvent.Status = AnomalyStatus.Ignored;
+        detector.ClearActiveEventId(writeEvent);
+
+        detector.Update(new[] { new DiskSample("C:", 0, 0, now.AddMinutes(2)) },
+            new[] { Make(now.AddMinutes(2)) }, events, suppressions, 60);
+
+        var writeEvents = events
+            .Where(e => e.Type == AnomalyType.ApplicationLimit && e.Direction == AnomalyDirection.Write)
+            .ToList();
+        var readEvents = events
+            .Where(e => e.Type == AnomalyType.ApplicationLimit && e.Direction == AnomalyDirection.Read)
+            .ToList();
+        Assert.AreEqual(2, writeEvents.Count, "Write 方向清理后持续超限应重建新 Active 事件");
+        Assert.IsTrue(writeEvents.Any(e => e.Status == AnomalyStatus.Active && e.Id != writeEvent.Id));
+        Assert.AreEqual(1, readEvents.Count, "仅清理 Write 方向不得影响 Read 方向的活跃事件");
+        Assert.AreEqual(readEvent.Id, readEvents[0].Id, "Read 方向不得被清理后重建");
+        Assert.AreEqual(AnomalyStatus.Active, readEvents[0].Status);
+    }
+
+    /// <summary>
+    /// Low 回归:活跃事件续期时主方向速度降为 0,伴随方向应优先采用 sample.Interval*Bytes 精确字节,
+    /// 不得因 Δt 反推为 0 而漏计另一方向流量。
+    /// </summary>
+    [TestMethod]
+    public void Update_ActiveBurstEventWithZeroMainSpeed_UsesOtherDirectionIntervalBytes()
+    {
+        var settings = new AnomalyRuleSettings
+        {
+            // 阈值 0 让主方向速度降为 0 时仍走活跃事件续期分支(避免 Burst 低速快速恢复直接结束事件)
+            BurstWriteBytes = 0,
+            BurstReadBytes = long.MaxValue,
+            BurstWindowMinutes = 10,
+            SustainedHighWriteBytesPerSec = long.MaxValue,
+            SustainedHighReadBytesPerSec = long.MaxValue,
+            LowSustainedWriteBytesPerSec = long.MaxValue,
+            LowSustainedReadBytesPerSec = long.MaxValue
+        };
+        var detector = new AnomalyDetector(settings);
+        var events = new List<AnomalyEvent>();
+        var suppressions = new List<SuppressionRule>();
+        var now = new DateTime(2026, 7, 4, 12, 0, 0);
+
+        detector.Update(
+            new[] { new DiskSample("C:", 0, 0, now) { IntervalReadBytes = 0, IntervalWriteBytes = 0 } },
+            Array.Empty<AnomalySuspect>(), events, suppressions, 1);
+        Assert.AreEqual(1, events.Count, "Burst 阈值 0 应立即创建 Write 事件");
+        var active = events[0];
+
+        detector.Update(
+            new[] { new DiskSample("C:", 100, 0, now.AddSeconds(1)) { IntervalReadBytes = 4096, IntervalWriteBytes = 0 } },
+            Array.Empty<AnomalySuspect>(), events, suppressions, 1);
+
+        Assert.AreEqual(1, events.Count, "主方向速度 0 仍应更新既有活跃事件,不重复新建");
+        Assert.AreEqual(4096, active.TotalReadBytes,
+            "主方向速度降为 0 时,伴随方向应使用 sample.IntervalReadBytes 而非 Δt=0 估算出的 0");
     }
 
     private static AnomalyRuleSettings QuietDiskRules()

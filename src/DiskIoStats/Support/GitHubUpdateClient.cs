@@ -311,7 +311,9 @@ internal sealed class GitHubUpdateClient : IDisposable
                     }
                 }
 
-                if ((entry.ExternalAttributes & 0x0400_0000) != 0)
+                // Windows FILE_ATTRIBUTE_REPARSE_POINT 位于低 16 位属性字(0x0400);
+                // 原 0x0400_0000 实际落在高字,是 Unix S_ISGID,会误杀带 setgid 的普通文件。
+                if ((entry.ExternalAttributes & 0x0000_0400) != 0)
                 {
                     return ZipInvalid(out errorCode, out errorMessage);
                 }
@@ -337,13 +339,15 @@ internal sealed class GitHubUpdateClient : IDisposable
                     continue;
                 }
 
-                declaredTotal += entry.Length;
-                if (declaredTotal > GitHubReleaseEndpoints.MaxExtractedBytes)
+                // 先比较剩余配额再累加,避免 entry.Length 为负数或超大值导致 declaredTotal 溢出绕过上限
+                if (entry.Length < 0
+                    || entry.Length > GitHubReleaseEndpoints.MaxExtractedBytes - declaredTotal)
                 {
                     errorCode = "size_limit";
                     errorMessage = L.Get("Support.GitHub.ZipInvalid");
                     return false;
                 }
+                declaredTotal += entry.Length;
 
                 var parentDirectory = Path.GetDirectoryName(destinationPath);
                 if (!string.IsNullOrEmpty(parentDirectory))

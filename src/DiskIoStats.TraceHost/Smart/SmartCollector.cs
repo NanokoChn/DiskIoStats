@@ -112,6 +112,23 @@ public sealed class SmartCollector : IDisposable
         Interlocked.Exchange(ref _latestSequence, 0);
     }
 
+    /// <summary>
+    /// LBA × 扇区大小换算为字节数(防溢出):
+    /// checked 乘法溢出、输入为负或扇区大小非法时返回 null,避免回绕成负数写入快照。
+    /// </summary>
+    internal static long? ComputeTotalBytes(long? lba, int sectorSize)
+    {
+        if (!lba.HasValue || lba.Value < 0 || sectorSize <= 0) return null;
+        try
+        {
+            return checked(lba.Value * (long)sectorSize);
+        }
+        catch (OverflowException)
+        {
+            return null;
+        }
+    }
+
     /// <summary>Timer callback:枚举物理盘 + 读取 SMART + 存入缓存。</summary>
     private void CollectTick(object? state)
     {
@@ -136,12 +153,8 @@ public sealed class SmartCollector : IDisposable
                 // 假设的估计值",对账层必须按盘标定单位后才能把它当增量真值。
                 // 读侧换算表在主程序 DiskIoStats/History/DeviceCounterUnits.cs(只登记实测过的型号);
                 // 采集侧维持 512 编码不动,历史行量纲不变,新老快照可用同一套换算。
-                long? totalBytesWritten = reading.TotalLbaWritten.HasValue
-                    ? reading.TotalLbaWritten.Value * reading.LogicalSectorSize
-                    : null;
-                long? totalBytesRead = reading.TotalLbaRead.HasValue
-                    ? reading.TotalLbaRead.Value * reading.LogicalSectorSize
-                    : null;
+                long? totalBytesWritten = ComputeTotalBytes(reading.TotalLbaWritten, reading.LogicalSectorSize);
+                long? totalBytesRead = ComputeTotalBytes(reading.TotalLbaRead, reading.LogicalSectorSize);
 
                 snapshots.Add(new SmartDiskSnapshot(
                     PhysicalSerial: reading.SerialNumber,

@@ -71,10 +71,10 @@ public sealed partial class HistoryStore
             MarkWriteUnavailable();
             return;
         }
+        BeforeHistoryStoreLockForTesting?.Invoke();
         lock (_gate)
         {
-            using var tx = _connection.BeginTransaction();
-            try
+            var ok = TryExecuteInTransaction(tx =>
             {
                 using var cmd = _connection.CreateCommand();
                 cmd.Transaction = tx;
@@ -102,14 +102,8 @@ public sealed partial class HistoryStore
                 cmd.Parameters.AddWithValue("@ar", stat.AvgReadBps);
                 cmd.Parameters.AddWithValue("@aw", stat.AvgWriteBps);
                 cmd.ExecuteNonQuery();
-                tx.Commit();
-                ClearWriteWarning();
-            }
-            catch (Exception ex)
-            {
-                tx.Rollback();
-                LogWriteFailure(ex, "HistoryStore.UpsertMinuteStat");
-            }
+            }, ex => LogWriteFailure(ex, "HistoryStore.UpsertMinuteStat"));
+            if (ok) ClearWriteWarning();
         }
     }
 
@@ -129,10 +123,10 @@ public sealed partial class HistoryStore
             MarkWriteUnavailable();
             return;
         }
+        BeforeHistoryStoreLockForTesting?.Invoke();
         lock (_gate)
         {
-            using var tx = _connection.BeginTransaction();
-            try
+            var ok = TryExecuteInTransaction(tx =>
             {
                 // 循环外创建一次命令并预编译 SQL,循环内仅更新参数值,避免重复编译。
                 using var cmd = _connection.CreateCommand();
@@ -173,14 +167,8 @@ public sealed partial class HistoryStore
                     pAw.Value = stat.AvgWriteBps;
                     cmd.ExecuteNonQuery();
                 }
-                tx.Commit();
-                ClearWriteWarning();
-            }
-            catch (Exception ex)
-            {
-                tx.Rollback();
-                LogWriteFailure(ex, "HistoryStore.UpsertMinuteStats");
-            }
+            }, ex => LogWriteFailure(ex, "HistoryStore.UpsertMinuteStats"));
+            if (ok) ClearWriteWarning();
         }
     }
 

@@ -26,15 +26,21 @@ public sealed class SmartReader
     private const uint IOCTL_SCSI_MINIPORT_READ_SMART_ATTRIBS = 0x001B0502;
 
     /// <summary>
-    /// SRB_IO_CONTROL(ntddscsi.h):Signature[8] + Timeout + Length + Control + ReturnCode +
-    /// AdapterStatus + Reserved[16] = 92 字节。旧实现按 28 字节且把长度写在 offset 0
-    /// (Signature 头 4 字节)、"SCSIDISK" 写在 offset 4(覆盖 Timeout),
-    /// 整体错位 4 字节且头长不足,任何实现了该 IOCTL 的适配器都不会接受。
+    /// SRB_IO_CONTROL(标准 WDK ntddscsi.h 定义,总大小 28 字节):
+    ///   HeaderLength  @ 0  (ULONG,= 28)
+    ///   Signature[8]  @ 4  ("SCSIDISK")
+    ///   Timeout       @ 12 (ULONG,单位:秒)
+    ///   ControlCode   @ 16 (IOCTL_SCSI_MINIPORT_READ_SMART_ATTRIBS)
+    ///   ReturnCode    @ 20 (驱动回填)
+    ///   Length        @ 24 (紧随 SRB_IO_CONTROL 之后的数据区字节数)
+    /// 旧实现误按 92 字节布局构造且字段整体错位 4 字节,任何实现该 IOCTL 的适配器都不会接受。
     /// 本机(Intel RST,3 块盘 BusType=RAID)对 IOCTL_SCSI_MINIPORT 直接返回
-    /// 1306 ERROR_INVALID_FUNCTION,故本路径只按头定义修正,未能端到端实机验证。
+    /// 1306 ERROR_INVALID_FUNCTION,故本路径只按官方头定义修正,未能端到端实机验证。
     /// </summary>
-    internal const int SrbIoControlSize = 92;
-    private const uint MiniportTimeoutMilliseconds = 60_000;
+    internal const int SrbIoControlSize = 28;
+    // SENDCMDOUTPARAMS 紧随 SRB_IO_CONTROL:+0 为 cBufferSize(4 字节),+4 为 DriverStatus.bDriverError
+    internal const int ScsiMiniportDriverErrorOffset = SrbIoControlSize + 4;
+    private const uint MiniportTimeoutSeconds = 60;
 
     // STORAGE_PROPERTY_ID 枚举(Windows SDK winioctl.h)
     // 微软文档证实:49=StorageAdapterProtocolSpecificProperty(适配器),50=StorageDeviceProtocolSpecificProperty(设备)
@@ -165,14 +171,21 @@ public sealed class SmartReader
             return null;
         }
 
-        var protocolDataOffset = (int)ReadUInt32LE(outputBuffer, protocolDataOffsetField);
+        var protocolDataOffset = ReadUInt32LE(outputBuffer, protocolDataOffsetField);
         if (protocolDataOffset < protocolSpecificDataSize)
         {
             return null;
         }
 
-        var payloadOffset = descriptorHeaderSize + protocolDataOffset;
-        return payloadOffset <= bytesReturned ? payloadOffset : null;
+        // 全程 ulong 计算,防止恶意/损坏的 ProtocolDataOffset(如 0x7FFFFFFF)导致 int 溢出为负。
+        var payloadOffset = (ulong)descriptorHeaderSize + protocolDataOffset;
+        var usableLength = Math.Min(bytesReturned, (uint)outputBuffer.Length);
+        if (payloadOffset > usableLength || payloadOffset > int.MaxValue)
+        {
+            return null;
+        }
+
+        return (int)payloadOffset;
     }
 
     /// <summary>
@@ -317,15 +330,13 @@ public sealed class SmartReader
         long? dataUnitsRead = null;
         long? dataUnitsWritten = null;
 
-        // Percentage Used (byte 5):0-100,表示已用寿命百分比
-        var pctUsed = buffer[offset + 5];
-        if (pctUsed <= 100)
-        {
-            wearPercent = pctUsed;
-        }
+        // Percentage Used (byte 5):NVMe spec 定义为 0..255,101..255 表示已超额定寿命(磨损 >100%)
+        wearPercent = buffer[offset + 5];
 
         // Power On Hours (byte 128-135):64-bit little-endian
-        powerOnHours = (int)ReadUInt64LE(buffer, offset + 128);
+        // 超出 int.MaxValue 时钳位,避免无检查强转成负数
+        var powerOnHoursRaw = ReadUInt64LE(buffer, offset + 128);
+        powerOnHours = powerOnHoursRaw > int.MaxValue ? int.MaxValue : (int)powerOnHoursRaw;
 
         // Data Units Read (byte 32-47):128-bit LE,取低 64 位
         // Data Units Written (byte 48-63):128-bit LE,取低 64 位
@@ -334,10 +345,10 @@ public sealed class SmartReader
         if (length >= 64)
         {
             var dur = ReadUInt64LE(buffer, offset + 32);
-            if (dur > 0) dataUnitsRead = (long)dur;
+            if (dur > 0) dataUnitsRead = dur > long.MaxValue ? long.MaxValue : (long)dur;
 
             var duw = ReadUInt64LE(buffer, offset + 48);
-            if (duw > 0) dataUnitsWritten = (long)duw;
+            if (duw > 0) dataUnitsWritten = duw > long.MaxValue ? long.MaxValue : (long)duw;
         }
 
         // 采集 DTO 统一用 TotalLbaWritten/Read + LogicalSectorSize 表达:
@@ -463,8 +474,10 @@ public sealed class SmartReader
             return ErrorReading(disk, $"SCSI_MINIPORT SMART 驱动返回错误(0x{returnCode:X8})");
         }
 
-        // SENDCMDOUTPARAMS 紧跟 SRB_IO_CONTROL,其首字节是 DRIVER_STATUS_BLOCK.ErrorStatus
-        var driverError = buffer[SrbIoControlSize];
+        // SENDCMDOUTPARAMS(ntddscsi.h)紧跟 SRB_IO_CONTROL:
+        // 偏移 +0 为 SENDCMDOUTPARAMS.cBufferSize(4 字节),+4 为 DriverStatus.bDriverError(与 ReadLegacySmart 对齐)。
+        // 不能读 buffer[SrbIoControlSize](那是 SENDCMDOUTPARAMS.cBufferSize 的低字节)。
+        var driverError = buffer[ScsiMiniportDriverErrorOffset];
         if (driverError != 0)
         {
             return ErrorReading(
@@ -500,13 +513,16 @@ public sealed class SmartReader
         const int dataLength = 512;
         var buffer = new byte[SrbIoControlSize + sendCmdInputSizeWithoutBuffer + dataLength];
 
-        // SRB_IO_CONTROL 字段顺序:Signature[8]@0, Timeout@8, Length@12, Control@16, ReturnCode@20
-        System.Text.Encoding.ASCII.GetBytes("SCSIDISK").CopyTo(buffer, 0);
-        WriteUInt32(buffer, 8, MiniportTimeoutMilliseconds);
-        WriteUInt32(buffer, 12, (uint)(sendCmdInputSizeWithoutBuffer + dataLength));
+        // SRB_IO_CONTROL(ntddscsi.h,28 字节)标准字段布局:
+        // HeaderLength@0=28, Signature[8]@4="SCSIDISK", Timeout@12(秒), ControlCode@16, ReturnCode@20, Length@24
+        WriteUInt32(buffer, 0, SrbIoControlSize);
+        System.Text.Encoding.ASCII.GetBytes("SCSIDISK").CopyTo(buffer, 4);
+        WriteUInt32(buffer, 12, MiniportTimeoutSeconds);
         WriteUInt32(buffer, 16, IOCTL_SCSI_MINIPORT_READ_SMART_ATTRIBS);
         WriteUInt32(buffer, 20, 0); // ReturnCode,由驱动回填
+        WriteUInt32(buffer, 24, (uint)(sendCmdInputSizeWithoutBuffer + dataLength));
 
+        // 紧随 SRB_IO_CONTROL 之后: SENDCMDINPARAMS(cBufferSize @ 28, irDriveRegs @ 32)
         WriteUInt32(buffer, SrbIoControlSize, dataLength);
         WriteSmartTaskFile(buffer, SrbIoControlSize + 4);
         return buffer;
@@ -670,7 +686,8 @@ public sealed class SmartReader
             switch (attrId)
             {
                 case 9: // Power-On Hours
-                    powerOnHours = (int)rawValue;
+                    // 不猜测厂商私有高字节标志格式:超出 int 范围时返回 null,避免强转成负数或荒谬值
+                    powerOnHours = rawValue <= int.MaxValue ? (int)rawValue : null;
                     break;
                 case 241: // Total LBAs Written
                     totalLbaWritten = (long)rawValue;
