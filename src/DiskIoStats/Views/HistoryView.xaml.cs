@@ -39,6 +39,10 @@ public partial class HistoryView : UserControl
 
     private void OnHistoryTabSelectionChanged(object sender, SelectionChangedEventArgs e)
     {
+        // H-19:Selector.SelectionChangedEvent 会从 Replay / SMART 子页内部的 ListView、
+        // DatePicker、ComboBox 冒泡到 HistoryTabs;只响应 HistoryTabs 自身触发的选中变化,
+        // 避免每次点击子页列表项都重查 SQLite 并清空选区。
+        if (!ReferenceEquals(e.OriginalSource, HistoryTabs)) return;
         if (!IsLoaded) return;
         LoadSelectedTabData();
     }
@@ -62,7 +66,16 @@ public partial class HistoryView : UserControl
     private bool _defaultTrendTabSelected;
 
     /// <summary>切到 SMART 佐证 Tab(托盘磨损告警气泡点击入口)。</summary>
-    public void SelectSmartTab() => SelectTabByTag(HistoryTabKeys.Smart);
+    public void SelectSmartTab()
+    {
+        if (SelectTabByTag(HistoryTabKeys.Smart))
+        {
+            // H-22:冷启动首次从托盘跳转 SMART 时尚未进入过历史页,
+            // 需同时标记默认落地页已处理,避免随后 OnLoaded 的
+            // SelectDefaultTrendTabOnce 把页签覆写回「应用趋势」。
+            _defaultTrendTabSelected = true;
+        }
+    }
 
     /// <summary>首次进入历史页落在「应用趋势」，回放是附加能力而不是默认落地页。</summary>
     private void SelectDefaultTrendTabOnce()
@@ -148,11 +161,22 @@ public partial class HistoryView : UserControl
         DataInfoPopup.IsOpen = false;
     }
 
-    /// <summary>主题资源字典替换后强制刷新热力图,使颜色转换器读取新主题。</summary>
+    /// <summary>主题资源字典替换后强制刷新热力图、趋势图例与环比前景,使转换器读取新主题。</summary>
     private void OnThemeChanged(object? sender, EventArgs e)
     {
         AppDiskHeatmapItems.Items.Refresh();
         SmartDiskHeatmapItems.Items.Refresh();
+        DailyHeatmapItems.Items.Refresh();
+        TrendLegendItems.Items.Refresh();
+        // 环比前景由 DeltaToForegroundConverter 按主题资源计算,主题切换后强制重算目标绑定。
+        foreach (var deltaText in new[]
+                 {
+                     AnomalyCountDeltaTextBlock, AnomalyPeakDeltaTextBlock,
+                     ReportReadDeltaTextBlock, ReportWriteDeltaTextBlock, ReportAnomalyDeltaTextBlock
+                 })
+        {
+            deltaText.GetBindingExpression(TextBlock.ForegroundProperty)?.UpdateTarget();
+        }
     }
 
     /// <summary>「数据说明」按钮:切换说明浮层。</summary>
@@ -198,7 +222,7 @@ public partial class HistoryView : UserControl
         var dep = (DependencyObject)e.OriginalSource;
         while (dep is not null && dep is not ListViewItem)
         {
-            dep = VisualTreeHelper.GetParent(dep);
+            dep = GetSafeParent(dep);
         }
         if (dep is ListViewItem item
             && item.DataContext is AppContributionRow row
@@ -208,6 +232,15 @@ public partial class HistoryView : UserControl
             e.Handled = true;
         }
     }
+
+    /// <summary>
+    /// 向上取父元素:Visual/Visual3D 走视觉树,Run/Hyperlink 等 ContentElement 走逻辑树,
+    /// 避免对非 Visual 元素调用 VisualTreeHelper.GetParent 抛 InvalidOperationException。
+    /// </summary>
+    private static DependencyObject? GetSafeParent(DependencyObject current)
+        => current is Visual or System.Windows.Media.Media3D.Visual3D
+            ? VisualTreeHelper.GetParent(current)
+            : LogicalTreeHelper.GetParent(current);
 
     /// <summary>异常回溯每页条数变更:0->20, 1->50, 2->100</summary>
     private void OnAnomalyPageSizeChanged(object sender, SelectionChangedEventArgs e)

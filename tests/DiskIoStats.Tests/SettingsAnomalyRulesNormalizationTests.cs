@@ -112,6 +112,98 @@ public sealed class SettingsAnomalyRulesNormalizationTests
             settings.AnomalyRules.ApplicationRules[0].SustainedMinutes);
     }
 
+    /// <summary>
+    /// H-17 回归:损坏配置中的 null 规则元素应被剔除,不得在规范化时抛 NullReferenceException。
+    /// </summary>
+    [TestMethod]
+    public void NormalizeAnomalyRules_NullRuleElements_AreRemoved()
+    {
+        var settings = new AppSettings
+        {
+            AnomalyRules = new AnomalyRuleSettings
+            {
+                DiskRules = new List<DiskAnomalyRuleSettings> { null!, new() { DiskId = "C:" } },
+                ApplicationRules = new List<ApplicationAnomalyRuleSettings> { null!, new() { ProcessName = "backup" } }
+            }
+        };
+
+        SettingsStore.NormalizeAnomalyRules(settings);
+
+        Assert.AreEqual(1, settings.AnomalyRules.DiskRules.Count);
+        Assert.AreEqual(1, settings.AnomalyRules.ApplicationRules.Count);
+    }
+
+    /// <summary>
+    /// H-17 回归:相同规范键的重复启用应用规则保留最后一条,移除较早启用项;
+    /// 停用规则不参与去重,不同键规则不受影响。
+    /// </summary>
+    [TestMethod]
+    public void NormalizeAnomalyRules_DuplicateEnabledApplicationRules_KeepsLast()
+    {
+        var settings = new AppSettings
+        {
+            AnomalyRules = new AnomalyRuleSettings
+            {
+                ApplicationRules = new List<ApplicationAnomalyRuleSettings>
+                {
+                    new() { Enabled = true, ProcessName = "logger", ExecutablePath = @" C:\Tools\logger.exe ", WriteBytesPerSecLimit = 100 },
+                    new() { Enabled = false, ProcessName = "logger", ExecutablePath = @"C:\Tools\logger.exe", WriteBytesPerSecLimit = 999 },
+                    new() { Enabled = true, ProcessName = "logger", ExecutablePath = @"c:\tools\LOGGER.exe", WriteBytesPerSecLimit = 200 },
+                    new() { Enabled = true, ProcessName = "backup", ExecutablePath = null, WriteBytesPerSecLimit = 300 },
+                    new() { Enabled = true, ProcessName = "BACKUP", ExecutablePath = "  ", WriteBytesPerSecLimit = 400 }
+                }
+            }
+        };
+
+        SettingsStore.NormalizeAnomalyRules(settings);
+
+        var apps = settings.AnomalyRules.ApplicationRules;
+        Assert.AreEqual(3, apps.Count, "同键较早的启用项应移除,停用项与不同键规则保留");
+        Assert.AreEqual(999, apps[0].WriteBytesPerSecLimit, "停用规则不应被去重移除");
+        Assert.AreEqual(200, apps[1].WriteBytesPerSecLimit, "重复启用规则应保留最后一条");
+        Assert.AreEqual(400, apps[2].WriteBytesPerSecLimit, "仅按进程名匹配的规则同键保留最后一条");
+    }
+
+    /// <summary>
+    /// R-M6 回归:带首尾空格的重复启用应用规则先在规范化阶段 Trim 字段,
+    /// 再按规范化键去重,避免带空白规则绕过比较被保留成失效重复项。
+    /// </summary>
+    [TestMethod]
+    public void NormalizeAnomalyRules_WhitespaceEnabledApplicationRules_TrimmedAndDeduplicated()
+    {
+        var settings = new AppSettings
+        {
+            AnomalyRules = new AnomalyRuleSettings
+            {
+                ApplicationRules = new List<ApplicationAnomalyRuleSettings>
+                {
+                    new()
+                    {
+                        Enabled = true,
+                        ProcessName = "  logger  ",
+                        ExecutablePath = "  C:\\Tools\\logger.exe  ",
+                        WriteBytesPerSecLimit = 100
+                    },
+                    new()
+                    {
+                        Enabled = true,
+                        ProcessName = "logger\t",
+                        ExecutablePath = @"c:\tools\LOGGER.exe",
+                        WriteBytesPerSecLimit = 200
+                    }
+                }
+            }
+        };
+
+        SettingsStore.NormalizeAnomalyRules(settings);
+
+        var apps = settings.AnomalyRules.ApplicationRules;
+        Assert.AreEqual(1, apps.Count, "带首尾空格的重复启用规则应在 Trim 后按规范键去重");
+        Assert.AreEqual("logger", apps[0].ProcessName, "ProcessName 应 Trim 首尾空白");
+        Assert.AreEqual(@"c:\tools\LOGGER.exe", apps[0].ExecutablePath, "ExecutablePath 应 Trim 首尾空白");
+        Assert.AreEqual(200, apps[0].WriteBytesPerSecLimit, "后一条规则覆盖前一条并保留");
+    }
+
     [TestMethod]
     public void NormalizeAnomalyRules_NullRules_CreatesDefaults()
     {
@@ -179,6 +271,57 @@ public sealed class SettingsAnomalyRulesNormalizationTests
         var settingsPath = Path.Combine(Path.GetTempPath(), $"DiskIoStats_OnboardMissing_{Guid.NewGuid():N}", "settings.json");
         var loaded = SettingsStore.LoadFromPath(settingsPath);
         Assert.IsFalse(loaded.OnboardingCompleted, "新用户无配置文件应走首次引导");
+    }
+
+    /// <summary>
+    /// M-6 回归:损坏 JSON 降级为默认配置时,必须与无文件首次默认一致地初始化 ProcessColumnLayout。
+    /// </summary>
+    [TestMethod]
+    public void LoadFromPath_CorruptJson_FallbackDefaultsIncludeProcessColumnLayout()
+    {
+        var tmpDir = Path.Combine(Path.GetTempPath(), $"DiskIoStats_Corrupt_{Guid.NewGuid():N}");
+        var settingsPath = Path.Combine(tmpDir, "settings.json");
+        try
+        {
+            Directory.CreateDirectory(tmpDir);
+            File.WriteAllText(settingsPath, "{ this is not valid json");
+
+            var loaded = SettingsStore.LoadFromPath(settingsPath);
+
+            Assert.IsNotNull(loaded.ProcessColumnLayout, "损坏回退默认配置应初始化 ProcessColumnLayout");
+            Assert.IsTrue(loaded.ProcessColumnLayout!.Entries.Count > 0, "默认列布局不应为空");
+            Assert.IsTrue(loaded.ProcessColumnLayout.Entries.Any(e => e.Key == ProcessColumnKeys.App),
+                "默认布局应包含 App 列");
+        }
+        finally
+        {
+            try { Directory.Delete(tmpDir, recursive: true); } catch { }
+        }
+    }
+
+    /// <summary>
+    /// M-6 回归:加载时按 MainViewModel 同口径规范化 ProcessSampleIntervalSeconds(5/10/30/60)。
+    /// </summary>
+    [TestMethod]
+    public void LoadFromPath_ProcessSampleInterval_NormalizedOnLoad()
+    {
+        var tmpDir = Path.Combine(Path.GetTempPath(), $"DiskIoStats_ProcInterval_{Guid.NewGuid():N}");
+        var settingsPath = Path.Combine(tmpDir, "settings.json");
+        try
+        {
+            Directory.CreateDirectory(tmpDir);
+            File.WriteAllText(settingsPath, """{ "ProcessSampleIntervalSeconds": 99 }""");
+            Assert.AreEqual(60, SettingsStore.LoadFromPath(settingsPath).ProcessSampleIntervalSeconds,
+                "超出白名单的周期应按 MainViewModel 口径归并到 60");
+
+            File.WriteAllText(settingsPath, """{ "ProcessSampleIntervalSeconds": 3 }""");
+            Assert.AreEqual(5, SettingsStore.LoadFromPath(settingsPath).ProcessSampleIntervalSeconds,
+                "小于 5 的周期应归并到 5");
+        }
+        finally
+        {
+            try { Directory.Delete(tmpDir, recursive: true); } catch { }
+        }
     }
 
     [TestMethod]

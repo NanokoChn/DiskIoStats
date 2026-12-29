@@ -43,7 +43,7 @@ public sealed class SmartDiskReading
     /// <summary>通电时长(小时)。null = 无此属性或读取失败。</summary>
     public int? PowerOnHours { get; init; }
 
-    /// <summary>SSD 磨损百分比(0-100)。null = 无此属性(HDD)或读取失败。</summary>
+    /// <summary>SSD 磨损百分比(0-255,>100 表示已超额定寿命)。null = 无此属性(HDD)或读取失败。</summary>
     public int? WearPercent { get; init; }
 
     /// <summary>累计写入 LBA 数(SATA ID 241)。null = 读取失败。换算 bytes = LBA × LogicalSectorSize。</summary>
@@ -86,26 +86,31 @@ public sealed class PhysicalDiskEnumerator
             using var searcher = new ManagementObjectSearcher(
                 "SELECT Index, SerialNumber, Model, InterfaceType, BytesPerSector FROM Win32_DiskDrive");
             var disks = new Dictionary<int, PhysicalDiskInfo>();
-            foreach (var obj in searcher.Get().Cast<ManagementObject>())
+            using var results = searcher.Get();
+            foreach (var obj in results.Cast<ManagementObject>())
             {
-                var index = Convert.ToInt32(obj["Index"]);
-                var serial = (obj["SerialNumber"] as string ?? string.Empty).Trim();
-                var model = (obj["Model"] as string ?? string.Empty).Trim();
-                var iface = (obj["InterfaceType"] as string ?? string.Empty).Trim();
-                var bps = obj["BytesPerSector"] != null ? Convert.ToInt32(obj["BytesPerSector"]) : 512;
-
-                // USB/网络盘无序列号时跳过
-                if (string.IsNullOrWhiteSpace(serial)) continue;
-
-                disks[index] = new PhysicalDiskInfo
+                using (obj)
                 {
-                    Index = index,
-                    SerialNumber = serial,
-                    Model = model,
-                    InterfaceType = iface,
-                    BytesPerSector = bps,
-                    LogicalDrives = new List<string>()
-                };
+                    var index = Convert.ToInt32(obj["Index"]);
+                    var serial = (obj["SerialNumber"] as string ?? string.Empty).Trim();
+                    var model = (obj["Model"] as string ?? string.Empty).Trim();
+                    var iface = (obj["InterfaceType"] as string ?? string.Empty).Trim();
+                    var bps = obj["BytesPerSector"] != null ? Convert.ToInt32(obj["BytesPerSector"]) : 512;
+                    if (bps <= 0) bps = 512; // WMI 返回 0/负数时回退标准 512 扇区
+
+                    // USB/网络盘无序列号时跳过
+                    if (string.IsNullOrWhiteSpace(serial)) continue;
+
+                    disks[index] = new PhysicalDiskInfo
+                    {
+                        Index = index,
+                        SerialNumber = serial,
+                        Model = model,
+                        InterfaceType = iface,
+                        BytesPerSector = bps,
+                        LogicalDrives = new List<string>()
+                    };
+                }
             }
 
             // 2. 物理盘 -> 分区 -> 逻辑盘符映射
@@ -138,17 +143,21 @@ public sealed class PhysicalDiskEnumerator
         {
             using var ldpSearcher = new ManagementObjectSearcher(
                 "SELECT Antecedent, Dependent FROM Win32_LogicalDiskToPartition");
-            foreach (var obj in ldpSearcher.Get().Cast<ManagementObject>())
+            using var ldpResults = ldpSearcher.Get();
+            foreach (var obj in ldpResults.Cast<ManagementObject>())
             {
-                var antecedent = obj["Antecedent"] as string ?? string.Empty;
-                var dependent = obj["Dependent"] as string ?? string.Empty;
-                // Antecedent: "\\SERVER\root\cimv2:Win32_DiskPartition.DeviceId="Disk #0, Partition #0""
-                // Dependent:  "\\SERVER\root\cimv2:Win32_LogicalDisk.DeviceID="C:""
-                var partKey = ExtractDeviceId(antecedent);  // "Disk #0, Partition #0"
-                var driveLetter = ExtractDeviceId(dependent); // "C:"
-                if (!string.IsNullOrEmpty(partKey) && !string.IsNullOrEmpty(driveLetter))
+                using (obj)
                 {
-                    partitionToDrive[partKey] = driveLetter;
+                    var antecedent = obj["Antecedent"] as string ?? string.Empty;
+                    var dependent = obj["Dependent"] as string ?? string.Empty;
+                    // Antecedent: "\\SERVER\root\cimv2:Win32_DiskPartition.DeviceId="Disk #0, Partition #0""
+                    // Dependent:  "\\SERVER\root\cimv2:Win32_LogicalDisk.DeviceID="C:""
+                    var partKey = ExtractDeviceId(antecedent);  // "Disk #0, Partition #0"
+                    var driveLetter = ExtractDeviceId(dependent); // "C:"
+                    if (!string.IsNullOrEmpty(partKey) && !string.IsNullOrEmpty(driveLetter))
+                    {
+                        partitionToDrive[partKey] = driveLetter;
+                    }
                 }
             }
         }
@@ -162,20 +171,24 @@ public sealed class PhysicalDiskEnumerator
         {
             using var dd2pSearcher = new ManagementObjectSearcher(
                 "SELECT Antecedent, Dependent FROM Win32_DiskDriveToDiskPartition");
-            foreach (var obj in dd2pSearcher.Get().Cast<ManagementObject>())
+            using var dd2pResults = dd2pSearcher.Get();
+            foreach (var obj in dd2pResults.Cast<ManagementObject>())
             {
-                var antecedent = obj["Antecedent"] as string ?? string.Empty;
-                var dependent = obj["Dependent"] as string ?? string.Empty;
-                // Antecedent: "\\...\Win32_DiskDrive.DeviceID="\\\\.\\PHYSICALDRIVE0""
-                // Dependent:  "\\...\Win32_DiskPartition.DeviceId="Disk #0, Partition #0""
-                var driveKey = ExtractDeviceId(antecedent);  // "\\\\.\\PHYSICALDRIVE0"
-                var partKey = ExtractDeviceId(dependent);    // "Disk #0, Partition #0"
-
-                var diskIndex = ParsePhysicalDriveIndex(driveKey);
-                if (diskIndex.HasValue && disks.TryGetValue(diskIndex.Value, out var info) &&
-                    partitionToDrive.TryGetValue(partKey, out var driveLetter))
+                using (obj)
                 {
-                    info.LogicalDrives.Add(driveLetter);
+                    var antecedent = obj["Antecedent"] as string ?? string.Empty;
+                    var dependent = obj["Dependent"] as string ?? string.Empty;
+                    // Antecedent: "\\...\Win32_DiskDrive.DeviceID="\\\\.\\PHYSICALDRIVE0""
+                    // Dependent:  "\\...\Win32_DiskPartition.DeviceId="Disk #0, Partition #0""
+                    var driveKey = ExtractDeviceId(antecedent);  // "\\\\.\\PHYSICALDRIVE0"
+                    var partKey = ExtractDeviceId(dependent);    // "Disk #0, Partition #0"
+
+                    var diskIndex = ParsePhysicalDriveIndex(driveKey);
+                    if (diskIndex.HasValue && disks.TryGetValue(diskIndex.Value, out var info) &&
+                        partitionToDrive.TryGetValue(partKey, out var driveLetter))
+                    {
+                        info.LogicalDrives.Add(driveLetter);
+                    }
                 }
             }
         }

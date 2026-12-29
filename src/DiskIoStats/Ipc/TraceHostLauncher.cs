@@ -9,27 +9,41 @@ namespace DiskIoStats.Ipc;
 /// TraceHost 辅助进程启动器(WP-G:WPF 端按需 UAC 提权启动 TraceHost.exe)。
 ///
 /// 职责:
-/// 1. 生成 nonce + 管道名(ADR §六:管道名格式 \\.\pipe\DiskIoStats-TraceHost-{WpfPid}-{nonce})
+/// 1. 生成 nonce + 裸管道名(管道名与 nonce 解耦,格式 DiskIoStats-TraceHost-{WpfPid}-{随机 Guid})
 /// 2. 以 requireAdministrator 启动 TraceHost.exe(app.manifest 自动触发 UAC)
-/// 3. 传入命令行参数(--pipe-name --parent-pid --nonce --snapshot-interval --retention --top-processes)
+/// 3. 传入命令行参数(--pipe-name --parent-pid --nonce --snapshot-interval --retention --top-processes --stop-event)
 /// 4. 提供 TraceHost 进程引用(WPF 可检查是否已退出)
-/// 5. 停止/终止 TraceHost 进程
+/// 5. 停止/终止 TraceHost 进程(优先通过停止事件通知提权进程优雅退出)
 ///
 /// 安全(ADR §六):
-/// - nonce:Guid.NewGuid().ToString("N"),32 位十六进制,通过命令行传递
-/// - 管道名包含 WpfPid + nonce,确保唯一性和不可猜测
-/// - WPF 退出时终止 TraceHost(TraceHost 也会通过 parentPid 轮询自行退出,双保险)
+/// - nonce:Guid.NewGuid().ToString("N"),32 位十六进制,仅通过命令行传递,不进入管道名
+/// - 管道名包含 WpfPid + 独立随机 Guid,确保唯一性;握手秘钥(nonce)与管道名彻底解耦
+/// - WPF 退出时通过停止事件 + 终止 TraceHost(TraceHost 也会通过 parentPid 轮询自行退出,双保险)
 /// </summary>
 public sealed class TraceHostLauncher : IDisposable
 {
-    /// <summary>管道名(启动后可用,供 IpcClient 连接)。</summary>
+    /// <summary>管道名(裸管道名,启动后可用,供 IpcClient 连接)。</summary>
     public string PipeName { get; }
 
     /// <summary>nonce(32 位十六进制,握手校验用)。</summary>
     public string Nonce { get; }
 
+    /// <summary>跨完整性级别停止事件名(Launcher 创建,提权 TraceHost 打开并等待置位)。</summary>
+    public string StopEventName { get; private set; }
+
     /// <summary>WPF 进程 PID(作为 TraceHost 的 parent-pid)。</summary>
     public int ParentPid { get; }
+
+    // H-4:跨完整性级别停止事件。Medium IL 的 WPF 无法 Kill High IL 的 TraceHost,
+    // 通过 Local\ 命名事件通知 TraceHost 主动优雅退出。
+    private EventWaitHandle? _stopEvent;
+    // R-M3: 当前事件名是否已被一次 Start 使用过;再次 Start 必须轮换新名称,
+    // 避免复用旧名打开到残留事件或与上一次启动冲突。
+    private bool _stopEventNameUsed;
+
+    // R-M3: 未能强杀且进程仍存活时,停止事件句柄延迟释放的保留时长。
+    // 提权 TraceHost 可能仍在启动/打开事件阶段,保留已置位事件让其能主动退出。
+    private const int StopEventRetentionMs = 10_000;
 
     /// <summary>TraceHost 进程(启动后可用,null=未启动/已退出)。</summary>
     public Process? HostProcess { get; private set; }
@@ -59,7 +73,55 @@ public sealed class TraceHostLauncher : IDisposable
     {
         ParentPid = parentPid;
         Nonce = Guid.NewGuid().ToString("N");
-        PipeName = $@"\\.\pipe\DiskIoStats-TraceHost-{parentPid}-{Nonce}";
+        // C-1:管道名与握手秘钥解耦,并使用裸管道名(.NET 期望的形式,不带 \\.\pipe\ 前缀,
+        // 否则会被规范化为 \\.\pipe\pipe\...)。nonce 不出现在管道名中。
+        PipeName = $"DiskIoStats-TraceHost-{parentPid}-{Guid.NewGuid():N}";
+        // H-4:Local\ 命名空间仅本机可见,停止事件名同样与 nonce 无关
+        StopEventName = NewStopEventName(parentPid);
+    }
+
+    /// <summary>为指定父 PID 生成新的停止事件名(Local\ 会话作用域 + 随机 Guid)。</summary>
+    private static string NewStopEventName(int parentPid) =>
+        $@"Local\DiskIoStats-TraceHost-Stop-{parentPid}-{Guid.NewGuid():N}";
+
+    /// <summary>
+    /// R-M3: 创建停止事件。同一 Launcher 再次 Start 或同名事件已存在(createdNew=false)时,
+    /// 轮换新的 GUID 事件名并重试一次,避免复用旧事件导致信号错投/丢失。
+    /// 创建失败返回 null(静默降级,不阻断启动)。
+    /// </summary>
+    private EventWaitHandle? TryCreateStopEvent()
+    {
+        try
+        {
+            for (var attempt = 0; attempt < 2; attempt++)
+            {
+                if (_stopEventNameUsed)
+                {
+                    StopEventName = NewStopEventName(ParentPid);
+                }
+
+                var handle = new EventWaitHandle(
+                    initialState: false,
+                    EventResetMode.ManualReset,
+                    StopEventName,
+                    out var createdNew);
+                if (createdNew)
+                {
+                    _stopEventNameUsed = true;
+                    return handle;
+                }
+
+                // 同名事件已存在(上次启动残留或同名冲突):释放并强制下一轮轮换新名重试。
+                try { handle.Dispose(); } catch { }
+                _stopEventNameUsed = true;
+            }
+        }
+        catch
+        {
+            // 创建失败静默降级,不阻断启动
+        }
+
+        return null;
     }
 
     /// <summary>
@@ -95,6 +157,12 @@ public sealed class TraceHostLauncher : IDisposable
                 return false;
             }
 
+            // H-4/R-M3:在 Process.Start 前创建命名停止事件(ManualReset,初始未置位),
+            // 提权 TraceHost 启动后打开同名事件等待置位。必须放在构建命令行参数之前,
+            // 因为 TryCreateStopEvent 在再次启动/名称冲突时可能轮换 StopEventName。
+            DisposeStopEvent();
+            _stopEvent = TryCreateStopEvent();
+
             var args = BuildCommandLineArgs(snapshotIntervalSeconds, retentionSeconds, topProcessesPerDrive,
                 etwEnabled, smartEnabled, smartIntervalSeconds);
 
@@ -110,6 +178,7 @@ public sealed class TraceHostLauncher : IDisposable
             if (HostProcess == null)
             {
                 LastError = L.Get("Ipc.Launcher.StartReturnedNull");
+                DisposeStopEvent();
                 return false;
             }
 
@@ -122,11 +191,13 @@ public sealed class TraceHostLauncher : IDisposable
             LastError = ex.NativeErrorCode == 1223
                 ? L.Get("Ipc.Launcher.UacCancelled")
                 : L.Format("Ipc.Launcher.StartFailed", ex.NativeErrorCode, ex.Message);
+            DisposeStopEvent();
             return false;
         }
         catch (Exception ex)
         {
             LastError = L.Format("Ipc.Launcher.StartException", ex.Message);
+            DisposeStopEvent();
             return false;
         }
     }
@@ -137,9 +208,19 @@ public sealed class TraceHostLauncher : IDisposable
     /// </summary>
     public async Task StopAsync(bool gracefulStopAcknowledged, int gracefulExitTimeoutMs = 5000)
     {
-        var proc = HostProcess;
-        if (proc == null) return;
+        // H-4:等待/终止进程前先置位停止事件,通知提权 TraceHost 主动优雅退出
+        //(Medium IL 无法 Kill High IL 进程,事件是可靠的通知通道)
+        SignalStopEvent();
 
+        var proc = HostProcess;
+        if (proc == null)
+        {
+            // R-M3: 可能刚创建事件、TraceHost 尚未打开:延迟保留事件句柄,避免丢信号
+            ReleaseStopEvent(keepAliveForTarget: true);
+            return;
+        }
+
+        var keepStopEvent = false;
         try
         {
             if (!proc.HasExited && gracefulStopAcknowledged)
@@ -157,43 +238,125 @@ public sealed class TraceHostLauncher : IDisposable
 
             if (!proc.HasExited)
             {
-                proc.Kill(entireProcessTree: true);
-                proc.WaitForExit(2000);
+                try
+                {
+                    proc.Kill(entireProcessTree: true);
+                    proc.WaitForExit(2000);
+                }
+                catch
+                {
+                    // R-M3: Kill 失败(典型:Medium IL 无法强杀 High IL 提权进程)。
+                    // 停止事件仍是唯一通知通道:短暂等待后按进程是否仍存活决定是否保留事件。
+                    await Task.Delay(Math.Min(gracefulExitTimeoutMs, 2000)).ConfigureAwait(false);
+                }
             }
+
+            keepStopEvent = IsProcessStillRunning(proc);
         }
         catch
         {
             // 关闭路径不向上抛出；父进程退出监控仍是最后一道兜底。
+            keepStopEvent = IsProcessStillRunning(proc);
         }
         finally
         {
             try { proc.Dispose(); } catch { }
             HostProcess = null;
+            ReleaseStopEvent(keepStopEvent);
         }
     }
 
     /// <summary>立即终止 TraceHost；优雅关闭应由调用方使用 <see cref="StopAsync"/>。</summary>
     public void Stop()
     {
-        var proc = HostProcess;
-        if (proc == null) return;
+        // H-4:先置位停止事件,再尝试终止进程
+        SignalStopEvent();
 
+        var proc = HostProcess;
+        if (proc == null)
+        {
+            // R-M3: 尚未持有进程引用时延迟释放已置位事件,覆盖"事件已建、进程刚启动"的窗口
+            ReleaseStopEvent(keepAliveForTarget: true);
+            return;
+        }
+
+        var keepStopEvent = false;
         try
         {
             if (!proc.HasExited)
             {
                 proc.Kill(entireProcessTree: true);
+                proc.WaitForExit(2000);
             }
+            keepStopEvent = IsProcessStillRunning(proc);
         }
         catch
         {
-            // 忽略关闭错误
+            // 忽略关闭错误(典型:Medium IL 无法 Kill High IL,由停止事件兜底)
+            // R-M3: 进程可能仍存活,必须保留已置位事件让 TraceHost 能打开并自行退出。
+            keepStopEvent = true;
         }
         finally
         {
             try { proc.Dispose(); } catch { }
             HostProcess = null;
+            ReleaseStopEvent(keepStopEvent);
         }
+    }
+
+    /// <summary>安全判断进程是否仍在运行;读取失败时保守视为仍存活。</summary>
+    private static bool IsProcessStillRunning(Process proc)
+    {
+        try
+        {
+            return !proc.HasExited;
+        }
+        catch
+        {
+            return true;
+        }
+    }
+
+    /// <summary>
+    /// R-M3: 释放停止事件句柄。若目标进程可能仍存活(如 Kill 权限不足),延迟 10 秒后台释放,
+    /// 确保提权 TraceHost 仍有时间打开已置位事件并主动退出;不保留已释放的 Process 对象。
+    /// </summary>
+    private void ReleaseStopEvent(bool keepAliveForTarget)
+    {
+        if (!keepAliveForTarget)
+        {
+            DisposeStopEvent();
+            return;
+        }
+
+        var stopEvent = Interlocked.Exchange(ref _stopEvent, null);
+        if (stopEvent == null) return;
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await Task.Delay(StopEventRetentionMs).ConfigureAwait(false);
+            }
+            catch
+            {
+                // 忽略取消/异常,始终完成句柄释放
+            }
+            try { stopEvent.Dispose(); } catch { }
+        });
+    }
+
+    /// <summary>置位停止事件(失败/未创建时静默忽略)。</summary>
+    private void SignalStopEvent()
+    {
+        try { _stopEvent?.Set(); } catch { }
+    }
+
+    /// <summary>安全释放停止事件句柄并置 null(重复调用安全)。</summary>
+    private void DisposeStopEvent()
+    {
+        var stopEvent = Interlocked.Exchange(ref _stopEvent, null);
+        try { stopEvent?.Dispose(); } catch { }
     }
 
     /// <summary>构建命令行参数。</summary>
@@ -209,7 +372,8 @@ public sealed class TraceHostLauncher : IDisposable
                $"--top-per-drive {topN} " +
                $"--etw-enabled {etwEnabled.ToString().ToLowerInvariant()} " +
                $"--smart-enabled {smartEnabled.ToString().ToLowerInvariant()} " +
-               $"--smart-interval {smartInterval}";
+               $"--smart-interval {smartInterval} " +
+               $"--stop-event \"{StopEventName}\"";
     }
 
     /// <summary>查找 TraceHost.exe 路径。生产调用不传 baseDirectory,使用当前 AppDomain 基目录。</summary>
@@ -218,13 +382,20 @@ public sealed class TraceHostLauncher : IDisposable
     internal static string? FindTraceHostPath(string? baseDirectory = null)
     {
         var exeName = "DiskIoStats.TraceHost.exe";
-        var baseDir = string.IsNullOrWhiteSpace(baseDirectory)
-            ? AppDomain.CurrentDomain.BaseDirectory
-            : baseDirectory;
+        var hasExplicitBaseDirectory = !string.IsNullOrWhiteSpace(baseDirectory);
+        var baseDir = hasExplicitBaseDirectory
+            ? baseDirectory!
+            : AppDomain.CurrentDomain.BaseDirectory;
 
         // 1. 同目录(部署场景:WPF 和 TraceHost 在同一目录)
         var sameDir = Path.Combine(baseDir, exeName);
         if (File.Exists(sameDir)) return sameDir;
+
+#if !DEBUG
+        // Release 生产路径(baseDirectory 为 null)只查找同目录,绝不向上回溯到盘符根目录;
+        // 显式 baseDirectory 仅测试使用,保留开发目录回溯以便单元测试可验证。
+        if (!hasExplicitBaseDirectory) return null;
+#endif
 
         // 2. 仅开发构建输出目录才向上查找兄弟 TraceHost 工程输出。
         //    桌面/拷贝部署目录若也走父目录搜索,可能命中用户植入的
@@ -266,5 +437,6 @@ public sealed class TraceHostLauncher : IDisposable
     public void Dispose()
     {
         Stop();
+        DisposeStopEvent();
     }
 }

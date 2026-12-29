@@ -23,24 +23,33 @@ internal sealed class PerformanceCounterPhysicalDiskCounterSource : IPhysicalDis
 
     public PerformanceCounterPhysicalDiskCounterSource()
     {
-        if (!PerformanceCounterCategory.Exists(CategoryName))
+        try
         {
-            throw new InvalidOperationException(
-                L.Get("PhysicalDisk.Counter.CategoryMissing"));
-        }
-        if (!PerformanceCounterCategory.CounterExists(ReadCounterName, CategoryName)
-            || !PerformanceCounterCategory.CounterExists(WriteCounterName, CategoryName))
-        {
-            throw new InvalidOperationException(
-                L.Get("PhysicalDisk.Counter.CounterMissing"));
-        }
+            if (!PerformanceCounterCategory.Exists(CategoryName))
+            {
+                throw new InvalidOperationException(
+                    L.Get("PhysicalDisk.Counter.CategoryMissing"));
+            }
+            if (!PerformanceCounterCategory.CounterExists(ReadCounterName, CategoryName)
+                || !PerformanceCounterCategory.CounterExists(WriteCounterName, CategoryName))
+            {
+                throw new InvalidOperationException(
+                    L.Get("PhysicalDisk.Counter.CounterMissing"));
+            }
 
-        var instances = EnumerateInstances();
-        foreach (var instance in instances)
-        {
-            TryAddCounters(instance);
+            var instances = EnumerateInstances();
+            foreach (var instance in instances)
+            {
+                TryAddCounters(instance);
+            }
+            VerifyCounterTypes(instances);
         }
-        VerifyCounterTypes(instances);
+        catch
+        {
+            // 构造失败(如 VerifyCounterTypes 抛类型不匹配):释放已创建的全部计数器后再抛出。
+            Dispose();
+            throw;
+        }
     }
 
     public IReadOnlyList<PhysicalDiskCounterFrame> Read()
@@ -124,18 +133,21 @@ internal sealed class PerformanceCounterPhysicalDiskCounterSource : IPhysicalDis
 
     private void TryAddCounters(string instance)
     {
+        PerformanceCounter? read = null;
         try
         {
-            var read = new PerformanceCounter(CategoryName, ReadCounterName, instance, readOnly: true);
+            read = new PerformanceCounter(CategoryName, ReadCounterName, instance, readOnly: true);
             var write = new PerformanceCounter(CategoryName, WriteCounterName, instance, readOnly: true);
             _counters[instance] = (read, write);
+            read = null; // 已移交 _counters,由 Dispose/RefreshInstances 统一释放
             // 首次读取会建立计数器采样状态;失败由 Read 的 null 语义接手。
-            _ = read.RawValue;
-            _ = write.RawValue;
+            _ = _counters[instance].Read.RawValue;
+            _ = _counters[instance].Write.RawValue;
         }
         catch
         {
-            // 单个实例不可用不阻断其他物理盘。
+            // write 创建失败时释放已创建的 read,单个实例不可用不阻断其他物理盘。
+            try { read?.Dispose(); } catch { }
         }
     }
 

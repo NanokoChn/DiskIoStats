@@ -29,6 +29,8 @@ public partial class AppContributionBar : UserControl
 
     private INotifyCollectionChanged? _subscribedSegments;
     private bool _themeSubscribed;
+    /// <summary>上次应用分段宽度时的可用宽度;用于跳过宽度未变化的重算。</summary>
+    private double _lastUsableWidth = double.NaN;
 
     public static readonly DependencyProperty SegmentsProperty = DependencyProperty.Register(
         nameof(Segments),
@@ -47,7 +49,7 @@ public partial class AppContributionBar : UserControl
     {
         var bar = (AppContributionBar)d;
         bar.UnsubscribeSegments();
-        if (e.NewValue is INotifyCollectionChanged collection)
+        if (bar.IsLoaded && e.NewValue is INotifyCollectionChanged collection)
         {
             bar._subscribedSegments = collection;
             collection.CollectionChanged += bar.OnSegmentsCollectionChanged;
@@ -58,26 +60,37 @@ public partial class AppContributionBar : UserControl
     public AppContributionBar()
     {
         InitializeComponent();
-        // SizeChanged 覆盖窗口缩放/首次布局;LayoutUpdated 兜底(数据先于布局设置、
-        // 或布局后尺寸未变化但容器已生成时,仍能按最终可用宽换算分段宽度)。
-        BarHost.SizeChanged += OnBarSizeChanged;
-        LayoutUpdated += (_, _) => UpdateSegmentWidths();
+        // SizeChanged 由 BarHost 的 XAML 事件挂载(窗口缩放/首次布局);
+        // Loaded 时补算一次,不再常驻 LayoutUpdated 全局回调。
         Loaded += OnLoaded;
         Unloaded += OnUnloaded;
     }
 
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
-        if (_themeSubscribed) return;
-        App.ThemeChanged += OnThemeChanged;
-        _themeSubscribed = true;
+        if (!_themeSubscribed)
+        {
+            App.ThemeChanged += OnThemeChanged;
+            _themeSubscribed = true;
+        }
+        // 卸载期间解绑的集合在重新进入视觉树时按需重绑。
+        if (_subscribedSegments is null && Segments is INotifyCollectionChanged collection)
+        {
+            _subscribedSegments = collection;
+            collection.CollectionChanged += OnSegmentsCollectionChanged;
+        }
+        UpdateSegmentWidths();
     }
 
     private void OnUnloaded(object sender, RoutedEventArgs e)
     {
-        if (!_themeSubscribed) return;
-        App.ThemeChanged -= OnThemeChanged;
-        _themeSubscribed = false;
+        if (_themeSubscribed)
+        {
+            App.ThemeChanged -= OnThemeChanged;
+            _themeSubscribed = false;
+        }
+        UnsubscribeSegments();
+        _lastUsableWidth = double.NaN;
     }
 
     private void OnThemeChanged(object? sender, EventArgs e)
@@ -104,6 +117,8 @@ public partial class AppContributionBar : UserControl
     /// </summary>
     private void Rebuild()
     {
+        // 分段容器重建后必须按当前宽度重算,即使可用宽与上次相同。
+        _lastUsableWidth = double.NaN;
         var segments = Segments;
         if (segments is null || segments.Count == 0 || !HasPositiveRatio(segments))
         {
@@ -139,12 +154,15 @@ public partial class AppContributionBar : UserControl
     {
         foreach (var s in segments)
         {
-            if (s.Ratio > 0) return true;
+            if (double.IsFinite(s.Ratio) && s.Ratio > 0) return true;
         }
         return false;
     }
 
-    /// <summary>按当前可用宽更新各分段宽度(宽度_i = Ratio_i/总Ratio × 可用宽,尾差补偿到最大段)。</summary>
+    /// <summary>
+    /// 按当前可用宽更新各分段宽度(宽度_i = Ratio_i/总Ratio × 可用宽,尾差补偿到最大段)。
+    /// 仅当可用宽变化或数据重建时重算(由 Loaded/SizeChanged/数据变更触发)。
+    /// </summary>
     private void UpdateSegmentWidths()
     {
         var segments = Segments;
@@ -156,6 +174,8 @@ public partial class AppContributionBar : UserControl
             : BarHost.ActualWidth - BarHost.BorderThickness.Left - BarHost.BorderThickness.Right
               - BarHost.Padding.Left - BarHost.Padding.Right;
         if (usable <= 0) return;
+        if (usable.Equals(_lastUsableWidth)) return;
+        _lastUsableWidth = usable;
 
         var ratios = new double[segments.Count];
         for (var i = 0; i < segments.Count; i++) ratios[i] = segments[i].Ratio;
@@ -186,7 +206,7 @@ public partial class AppContributionBar : UserControl
         if (ratios.Count == 0 || usableWidth <= 0) return result;
 
         double totalRatio = 0;
-        foreach (var r in ratios) totalRatio += r > 0 ? r : 0;
+        foreach (var r in ratios) totalRatio += double.IsFinite(r) && r > 0 ? r : 0;
         if (totalRatio <= 0) return result;
 
         var avail = usableWidth - gap * (ratios.Count - 1);
@@ -196,7 +216,8 @@ public partial class AppContributionBar : UserControl
         var maxVal = -1.0;
         for (var i = 0; i < ratios.Count; i++)
         {
-            result[i] = Math.Round(ratios[i] > 0 ? ratios[i] / totalRatio * avail : 0);
+            var ratio = double.IsFinite(ratios[i]) && ratios[i] > 0 ? ratios[i] : 0;
+            result[i] = Math.Round(ratio / totalRatio * avail);
             if (result[i] > maxVal)
             {
                 maxVal = result[i];

@@ -204,25 +204,25 @@ public sealed class CsvExporter : IDisposable
     /// </summary>
     private void OpenWriter()
     {
+        Stream? stream = null;
+        StreamWriter? writer = null;
         try
         {
             var needHeader = !File.Exists(_currentFilePath) || new FileInfo(_currentFilePath).Length == 0;
             // FileShare.Read:允许外部进程只读查看 CSV
-            var stream = new FileStream(_currentFilePath, FileMode.Append, FileAccess.Write, FileShare.Read);
-            try
-            {
-                // 生产工厂使用 UTF-8 无 BOM；内部注入点让测试覆盖完整重开链路。
-                _writer = _writerFactory(stream);
-            }
-            catch
-            {
-                stream.Dispose();
-                throw;
-            }
+            stream = new FileStream(_currentFilePath, FileMode.Append, FileAccess.Write, FileShare.Read);
+            // 生产工厂使用 UTF-8 无 BOM；内部注入点让测试覆盖完整重开链路。
+            writer = _writerFactory(stream);
+            // writer 已接管 stream(StreamWriter.Dispose 会释放底层流),此后只负责释放 writer。
+            stream = null;
             if (needHeader)
             {
-                _writer.WriteLine(HeaderLine);
+                writer.WriteLine(HeaderLine);
             }
+            // M-3:表头写入等全部成功后再提交 _writer;失败路径由 catch 释放本地 writer,
+            // 避免半初始化 writer 泄漏文件句柄或残留在 _writer 上。
+            _writer = writer;
+            writer = null;
             // 打开成功:重置错误标志,使下次失败可再次记录。
             // P1 复审:不在此处重置 _backoffIndex--仅"打开文件成功"不代表数据已落盘,
             // 若随后 WriteLine/Flush 持续失败,HandleWriterFailure 需能从当前档继续推进到 30/300,
@@ -233,6 +233,23 @@ public sealed class CsvExporter : IDisposable
         }
         catch (Exception ex)
         {
+            // 清理半初始化资源:有 writer 时由 writer 释放(其持有 stream),否则释放已打开的 stream。
+            try
+            {
+                if (writer is not null)
+                {
+                    writer.Dispose();
+                }
+                else if (stream is not null)
+                {
+                    stream.Dispose();
+                }
+            }
+            catch
+            {
+                // 释放失败不覆盖原始打开异常
+            }
+
             // 打开失败(权限/路径非法/文件被独占)置 null,后续 Append 按退避跳过;
             // 至少记录一次到 error.log,使故障可诊断而非完全无感知
             _writer = null;
@@ -305,16 +322,23 @@ public sealed class CsvExporter : IDisposable
     }
 
     /// <summary>
-    /// CSV 字段转义:包含逗号、引号、换行时用双引号包裹,内部双引号翻倍。
+    /// CSV 字段转义:包含逗号、引号、换行时用双引号包裹,内部双引号翻倍;
+    /// 字符串以公式起始字符开头时前置单引号中和,防 CSV 公式注入(CWE-1236)。
     /// 当前 DiskId 通常是 "C:" 等盘符不会触发,但保留以应对未来扩展。
+    /// P2R-M1:中和逻辑复用 HistoryCsvWriter.NeutralizeFormulaInjection,避免重复实现漂移。
     /// </summary>
     private static string EscapeField(string field)
     {
-        if (field.IndexOfAny(new[] { ',', '"', '\r', '\n' }) < 0)
+        if (string.IsNullOrEmpty(field))
         {
             return field;
         }
-        return "\"" + field.Replace("\"", "\"\"") + "\"";
+        var neutralized = HistoryCsvWriter.NeutralizeFormulaInjection(field);
+        if (neutralized.IndexOfAny(new[] { ',', '"', '\r', '\n' }) < 0)
+        {
+            return neutralized;
+        }
+        return "\"" + neutralized.Replace("\"", "\"\"") + "\"";
     }
 
     public void Dispose()
@@ -323,9 +347,21 @@ public sealed class CsvExporter : IDisposable
         {
             return;
         }
-        // 退出前 flush 剩余缓冲,确保不丢数据
-        Flush();
-        CloseWriter();
         _disposed = true;
+        // M-3:退出前仅刷出并关闭当前 writer,确保不丢数据;
+        // writer 为 null 时不得调用 Flush/OpenWriter 重开一个空新文件再关闭。
+        if (_writer is null)
+        {
+            return;
+        }
+        try
+        {
+            _writer.Flush();
+        }
+        catch
+        {
+            // Flush 失败仍继续关闭,避免底层文件句柄泄漏
+        }
+        CloseWriter();
     }
 }

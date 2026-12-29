@@ -1,4 +1,4 @@
-﻿using System.Collections.ObjectModel;
+using System.Collections.ObjectModel;
 using System.Globalization;
 using System.IO;
 using System.Text;
@@ -72,6 +72,14 @@ public partial class HistoryViewModel : ObservableObject, IDisposable
     private int _activationVersion;
     private int _smartSerialsRefreshVersion;
     private bool _hasInitializedTrendRange;
+
+    /// <summary>
+    /// R-M9:SMART Tab 数据加载单飞保护。SelectSmartTab + OnPageActivatedAsync 或
+    /// OnLoaded + OnPageActivatedAsync 可能双触发,复用同一在途任务只发起一次 SQLite 查询。
+    /// </summary>
+    private readonly object _ensureSmartDataGate = new();
+    private Task? _ensureSmartDataTask;
+
     private readonly Action<Action> _dispatch;
 
     /// <summary>首次切页的轻量加载状态;已知应用/磁盘列表在后台读取,UI 先渲染页面。</summary>
@@ -1589,7 +1597,7 @@ public partial class HistoryViewModel : ObservableObject, IDisposable
                 ? BuildEtwTrendCsv(etwPoints)
                 : BuildTrendCsv(processPoints);
             var (success, error) = HistoryCsvWriter.Write(path, content);
-            _dispatch(() => TrendStatusText = success
+            SafeDispatch(() => TrendStatusText = success
                 ? L.Format("History.Export.ExportedTo", Path.GetFileName(path))
                 : error ?? L.Get("History.Export.Failed"));
         });
@@ -1749,6 +1757,10 @@ public partial class HistoryViewModel : ObservableObject, IDisposable
     [ObservableProperty]
     private DateTime _anomalyTo;
 
+    /// <summary>上一次成功查询实际使用的起止时间快照,导出文件名以此为准,避免改了未查询的日期导致文件名与内容不一致。</summary>
+    private DateTime? _lastAnomalyFrom;
+    private DateTime? _lastAnomalyTo;
+
     /// <summary>磁盘筛选下拉选中项(<see cref="HistoryFilterKeys.AllDisks"/> 表示不筛选)。</summary>
     [ObservableProperty]
     private string? _selectedDisk;
@@ -1866,6 +1878,24 @@ public partial class HistoryViewModel : ObservableObject, IDisposable
         _ = QueryAnomalyHistoryAsync(from, to, disk, myVersion);
     }
 
+    /// <summary>
+    /// H-21:计算异常历史环比的前序窗口(与当前区间等长,紧邻 from 之前)。
+    /// QueryAnomalyEvents 按秒精度时间戳做闭区间过滤,上界取 from 前 1 秒避免与当前窗口重叠;
+    /// 当前区间不足 1 秒时无有效前序窗口,返回 null。
+    /// </summary>
+    internal static (DateTime PrevFrom, DateTime PrevTo)? ComputePrevAnomalyWindow(DateTime from, DateTime to)
+    {
+        // Low:from 贴近 DateTime.MinValue 时 AddSeconds(-1)/(from - span) 会下溢抛异常,先做边界防护。
+        if (from <= DateTime.MinValue.AddSeconds(1)) return null;
+        var span = to - from;
+        if (span < TimeSpan.FromSeconds(1)) return null;
+        var prevTo = from.AddSeconds(-1);
+        // 若 from 之前不足 span 时长,前序下界夹逼到 DateTime.MinValue,避免减法溢出。
+        var prevFrom = from - DateTime.MinValue >= span ? from - span : DateTime.MinValue;
+        if (prevFrom > prevTo) prevFrom = prevTo;
+        return (prevFrom, prevTo);
+    }
+
     internal async Task QueryAnomalyHistoryAsync(DateTime from, DateTime to, string? disk, int myVersion)
     {
         try
@@ -1874,9 +1904,15 @@ public partial class HistoryViewModel : ObservableObject, IDisposable
             {
             var events = _store.QueryAnomalyEvents(from, to, disk, throwOnError: true);
 
-            // 环比:前 N 天(N = 区间天数)的异常计数与峰值
-            var nDays = Math.Max(1, (int)Math.Round((to - from).TotalDays));
-            var prevEvents = _store.QueryAnomalyEvents(from.AddDays(-nDays), from.AddDays(-1), disk, throwOnError: true);
+            // H-21:环比前序窗口取与当前区间等长的时长(而非按整天数向后退):
+            // 原实现 from.AddDays(-nDays)~from.AddDays(-1) 在 24 小时区间(span=1 天)起止相等恒为空窗,
+            // 7/30 天区间则固定漏掉紧邻 from 前的 24 小时。
+            // QueryAnomalyEvents 按秒精度时间戳做 >= from AND <= to,故前序窗口上界取 from 前 1 秒,
+            // 既不与当前窗口重叠,又完整覆盖紧邻 from 前的 span 时长。
+            var prevWindow = ComputePrevAnomalyWindow(from, to);
+            var prevEvents = prevWindow is { } window
+                ? _store.QueryAnomalyEvents(window.PrevFrom, window.PrevTo, disk, throwOnError: true)
+                : new List<AnomalyEvent>();
             try { _dispatch(() =>
             {
                 // 版本号校验,旧查询结果不覆盖新条件下的 UI
@@ -1885,6 +1921,8 @@ public partial class HistoryViewModel : ObservableObject, IDisposable
                 // 查询结果变化后关闭详情弹窗,避免继续展示已不在当前列表中的事件。
                 SelectedAnomalyEvent = null;
                 _allAnomalyHistory = events.Select(ev => new AnomalyEventItemViewModel(ev)).ToList();
+                _lastAnomalyFrom = from;
+                _lastAnomalyTo = to;
                 HasAnomalyData = events.Count > 0;
                 AnomalyStatusText = events.Count == 0
                     ? L.Get("History.Anomaly.Empty")
@@ -2040,7 +2078,7 @@ public partial class HistoryViewModel : ObservableObject, IDisposable
                     ev.DurationText));
             }
             var (success, error) = HistoryCsvWriter.Write(path, sb.ToString());
-            _dispatch(() => AnomalyStatusText = success
+            SafeDispatch(() => AnomalyStatusText = success
                 ? L.Format("History.Export.ExportedTo", Path.GetFileName(path))
                 : error ?? L.Get("History.Export.Failed"));
         });
@@ -2209,7 +2247,7 @@ public partial class HistoryViewModel : ObservableObject, IDisposable
         // 起止时间校验:from 晚于 to 时中止查询,写入状态文本(未来时间允许,见 #13)
         if (from > to)
         {
-            _reportQueryVersion++;
+            Interlocked.Increment(ref _reportQueryVersion);
             IsQueryingReport = false;
             _lastPhysicalReport = null;
             OnPropertyChanged(nameof(CanExportPhysicalReport));
@@ -2220,9 +2258,12 @@ public partial class HistoryViewModel : ObservableObject, IDisposable
         IsQueryingReport = true;
         HasQueriedReport = true; // WP7-R2(T10):日报查询已发起
         // P1-3:日报查询使用独立版本号,与趋势/异常互不取消。
-        var myVersion = ++_reportQueryVersion;
+        var myVersion = Interlocked.Increment(ref _reportQueryVersion);
         _ = QueryReportAsync(from, to, myVersion);
     }
+
+    /// <summary>测试专用:推进日报查询版本号并返回值,使直接 await QueryReportAsync 的单测与 QueryReport 语义对齐。</summary>
+    internal int AdvanceReportQueryVersionForTesting() => Interlocked.Increment(ref _reportQueryVersion);
 
     internal async Task QueryReportAsync(DateTime from, DateTime to, int myVersion)
     {
@@ -2230,6 +2271,8 @@ public partial class HistoryViewModel : ObservableObject, IDisposable
         {
             await Task.Run(() =>
             {
+            // H-23:进入后台前先校验版本/销毁状态,已被新查询取代或页面销毁时直接放弃。
+            if (_disposed || myVersion != Volatile.Read(ref _reportQueryVersion)) return;
             // 应用参考查询失败只降级应用部分,不得清空物理盘主区。
             List<DailySummary>? summaries = null;
             string? appReferenceError = null;
@@ -2251,10 +2294,16 @@ public partial class HistoryViewModel : ObservableObject, IDisposable
                         missingDays.Add(day.Date);
                     }
                 }
+                // H-23:区间天数极大时在补算循环前先校验取消,避免旧查询继续逐日空写。
+                if (_disposed || myVersion != Volatile.Read(ref _reportQueryVersion)) return;
                 foreach (var day in missingDays)
                 {
+                    // H-23:长区间逐日补算前校验取消,避免选到 365 天甚至更远无数据日期时
+                    // 白跑几百次空写事务;被新查询取代或页面销毁时立即中止。
+                    if (_disposed || myVersion != Volatile.Read(ref _reportQueryVersion)) return;
                     _store.GenerateDailySummary(day);
                 }
+                if (_disposed || myVersion != Volatile.Read(ref _reportQueryVersion)) return;
                 if (missingDays.Count > 0)
                 {
                     summaries = _store.QueryDailySummaries(from, to, throwOnError: true);
@@ -2326,8 +2375,8 @@ public partial class HistoryViewModel : ObservableObject, IDisposable
 
             try { _dispatch(() =>
             {
-                // 版本号校验,旧查询结果不覆盖新条件下的 UI
-                if (myVersion != _reportQueryVersion) return;
+                // 版本号/销毁校验,旧查询结果不覆盖新条件下的 UI
+                if (_disposed || myVersion != Volatile.Read(ref _reportQueryVersion)) return;
 
                 _allDailySummaries = summaries?.Select(s => new DailySummaryRow(s)).ToList()
                     ?? new List<DailySummaryRow>();
@@ -2395,25 +2444,29 @@ public partial class HistoryViewModel : ObservableObject, IDisposable
         }
         catch (Exception ex)
         {
-            if (myVersion == _reportQueryVersion)
+            if (!_disposed && myVersion == Volatile.Read(ref _reportQueryVersion))
             {
                 ErrorLogger.Log(ex, "HistoryViewModel.QueryReportAsync");
                 SafeDispatch(() =>
                 {
-                    if (myVersion == _reportQueryVersion) // re-check inside dispatch
-                    {
-                        _lastPhysicalReport = null;
-                        OnPropertyChanged(nameof(CanExportPhysicalReport));
-                        HasReportData = false;
-                        ReportStatusText = L.Get("History.Error.QueryFailed");
-                    }
+                    if (_disposed || myVersion != Volatile.Read(ref _reportQueryVersion)) return;
+                    _lastPhysicalReport = null;
+                    OnPropertyChanged(nameof(CanExportPhysicalReport));
+                    HasReportData = false;
+                    ReportStatusText = L.Get("History.Error.QueryFailed");
                 });
             }
         }
         finally
         {
-            if (myVersion == _reportQueryVersion)
-                SafeDispatch(() => { if (myVersion == _reportQueryVersion) IsQueryingReport = false; });
+            if (!_disposed && myVersion == Volatile.Read(ref _reportQueryVersion))
+            {
+                SafeDispatch(() =>
+                {
+                    if (_disposed || myVersion != Volatile.Read(ref _reportQueryVersion)) return;
+                    IsQueryingReport = false;
+                });
+            }
         }
     }
 
@@ -2489,11 +2542,16 @@ public partial class HistoryViewModel : ObservableObject, IDisposable
         RefreshReportPage();
     }
 
-    internal string BuildAnomalyExportFileName() =>
-        L.Format(
+    internal string BuildAnomalyExportFileName()
+    {
+        // 优先使用上次成功查询的范围快照;尚未查询成功时回退当前表单属性。
+        var from = _lastAnomalyFrom ?? AnomalyFrom;
+        var to = _lastAnomalyTo ?? AnomalyTo;
+        return L.Format(
             "History.Export.AnomalyFileName",
-            AnomalyFrom.ToString("yyyyMMdd_HHmm", CultureInfo.InvariantCulture),
-            AnomalyTo.ToString("yyyyMMdd_HHmm", CultureInfo.InvariantCulture));
+            from.ToString("yyyyMMdd_HHmm", CultureInfo.InvariantCulture),
+            to.ToString("yyyyMMdd_HHmm", CultureInfo.InvariantCulture));
+    }
 
     /// <summary>导出当前查询的全量日报为 CSV(非当前页,是全部查询结果)。</summary>
     [RelayCommand]
@@ -2515,17 +2573,22 @@ public partial class HistoryViewModel : ObservableObject, IDisposable
         _ = Task.Run(() =>
         {
             var (success, error) = HistoryCsvWriter.Write(path, BuildReportCsv(snapshot));
-            _dispatch(() => ReportStatusText = success
+            SafeDispatch(() => ReportStatusText = success
                 ? L.Format("History.Export.ExportedTo", Path.GetFileName(path))
                 : error ?? L.Get("History.Export.Failed"));
         });
     }
 
-    internal string BuildReportExportFileName() =>
-        L.Format(
+    internal string BuildReportExportFileName()
+    {
+        // 优先使用上次成功查询的范围快照;尚未查询成功时回退当前表单属性。
+        var from = _lastReportFrom != default ? _lastReportFrom : ReportFrom;
+        var to = _lastReportTo != default ? _lastReportTo : ReportTo;
+        return L.Format(
             "History.Export.ReportFileName",
-            ReportFrom.ToString("yyyyMMdd", CultureInfo.InvariantCulture),
-            ReportTo.ToString("yyyyMMdd", CultureInfo.InvariantCulture));
+            from.ToString("yyyyMMdd", CultureInfo.InvariantCulture),
+            to.ToString("yyyyMMdd", CultureInfo.InvariantCulture));
+    }
 
     internal static string BuildReportCsv(IReadOnlyList<DailySummaryRow> rows)
     {
@@ -2707,12 +2770,12 @@ public partial class HistoryViewModel : ObservableObject, IDisposable
     /// 未标定型号返回 0 → 对账判 <see cref="ReconcileState.NeedsUnitCalibration"/>,
     /// 不在猜出来的单位上下偏差结论。
     /// </summary>
-    internal static int ResolveQuantizationBytes(SmartSnapshotRecord? snapshot)
+    internal static long ResolveQuantizationBytes(SmartSnapshotRecord? snapshot)
     {
         var read = DeviceCounterUnits.ForRead(snapshot).QuantizationBytes;
         var write = DeviceCounterUnits.ForWrite(snapshot).QuantizationBytes;
         if (read is null || write is null) return 0;
-        return (int)Math.Min(read.Value, write.Value);
+        return Math.Min(read.Value, write.Value);
     }
 
     /// <summary>
@@ -2796,7 +2859,11 @@ public partial class HistoryViewModel : ObservableObject, IDisposable
         double? readRatio = Ratio(devRead, os.ReadBytes);
         double? writeRatio = Ratio(devWrite, os.WriteBytes);
 
-        var minBytes = (long)quantization * minQuantumMultiple;
+        // 防非正/溢出回绕为负:minQuantumMultiple <= 0 或乘积溢出时饱和到 long.MaxValue,
+        // 保持"样本不足"的保守判定,不让异常输入跳过 SmallSample 保护。
+        var minBytes = quantization <= 0 || minQuantumMultiple <= 0 || quantization > long.MaxValue / minQuantumMultiple
+            ? long.MaxValue
+            : quantization * minQuantumMultiple;
         var sides = new (ReconcileState Judge, double Severity)[]
         {
             Side(devRead, os.ReadBytes, readRatio, minBytes, relativeTolerance),
@@ -3244,13 +3311,50 @@ public partial class HistoryViewModel : ObservableObject, IDisposable
     }
 
     /// <summary>SMART Tab 激活入口:已有序列号时只刷新告警列表,否则先加载序列号。</summary>
-    public async Task EnsureSmartDataAsync()
+    public Task EnsureSmartDataAsync()
     {
-        if (SmartDiskOptions.Count == 0)
+        TaskCompletionSource starter;
+        lock (_ensureSmartDataGate)
         {
-            await RefreshSmartSerialsAsync();
+            if (_ensureSmartDataTask is { IsCompleted: false } inFlight)
+            {
+                return inFlight;
+            }
+
+            starter = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            _ensureSmartDataTask = starter.Task;
         }
-        QuerySmartAlerts();
+
+        _ = RunEnsureSmartDataAsync(starter);
+        return starter.Task;
+    }
+
+    private async Task RunEnsureSmartDataAsync(TaskCompletionSource completion)
+    {
+        try
+        {
+            await Task.Yield();
+            if (SmartDiskOptions.Count == 0)
+            {
+                await RefreshSmartSerialsAsync();
+            }
+            QuerySmartAlerts();
+            completion.TrySetResult();
+        }
+        catch (Exception ex)
+        {
+            completion.TrySetException(ex);
+        }
+        finally
+        {
+            lock (_ensureSmartDataGate)
+            {
+                if (ReferenceEquals(_ensureSmartDataTask, completion.Task))
+                {
+                    _ensureSmartDataTask = null;
+                }
+            }
+        }
     }
 
     private (List<string> Serials, List<SmartSnapshotRecord?> LatestSnapshots) QuerySmartDiskSources()
@@ -3505,7 +3609,7 @@ public partial class HistoryViewModel : ObservableObject, IDisposable
                 }
                 var points = AssembleSmartTrendPoints(smartHours, osHours, from, to);
                 var health = BuildSmartHealthPoints(snapshots, from, to);
-                var wearSupported = snapshots.Any(s => s.WearPercent is >= 0 and <= 100);
+                var wearSupported = snapshots.Any(s => s.WearPercent is >= 0 and <= 255);
 
                 // 天×盘热力图(Task 5):按"请求范围日期 × 映射盘"装配;
                 // 覆盖范围内缺失组合补 0,覆盖范围外 HasData=false,完全超出 → 空态。

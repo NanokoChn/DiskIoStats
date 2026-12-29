@@ -559,7 +559,7 @@ public readonly record struct ReconcileOutcome(
     double WindowSeconds,
     double CoveredSeconds,
     double AlignedSeconds,
-    int QuantizationBytes);
+    long QuantizationBytes);
 
 
 /// <summary>
@@ -600,8 +600,8 @@ public sealed class ReconciliationRecord
 
     public double? WriteRatio { get; set; }
 
-    /// <summary>判定所用的设备量化单位字节数,0 = 单位未知(不参与判定)。</summary>
-    public int QuantizationBytes { get; set; }
+    /// <summary>判定所用的设备量化单位字节数,0 = 单位未知(不参与判定)。long 防止 ≥2 GiB 步长溢出。</summary>
+    public long QuantizationBytes { get; set; }
 
     public DateTime ComputedAt { get; set; }
 

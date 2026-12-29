@@ -1802,4 +1802,186 @@ public sealed class EtwAttributionTests
         Assert.IsNull(result.exePath);
         Assert.IsNull(result.processName);
     }
+
+    /// <summary>H-1: 无活跃会话(_session == null)时 TryReadEventsLost 返回 0。</summary>
+    [TestMethod]
+    public void TryReadEventsLost_NullSession_ReturnsZero()
+    {
+        Assert.AreEqual(0L, EtwDiskIoAttributor.TryReadEventsLost(null, 42L));
+    }
+
+    /// <summary>
+    /// H-1: 会话被外部停止/关闭竞态时读取 EventsLost 抛 COMException(0x80071069)/
+    /// ObjectDisposedException/InvalidOperationException,不得向上抛出,应保留上次已知回退值。
+    /// </summary>
+    [TestMethod]
+    public void TryReadEventsLost_ReadThrows_ReturnsFallbackWithoutThrowing()
+    {
+        var comEx = new System.Runtime.InteropServices.COMException(
+            "ERROR_WMI_INSTANCE_NOT_FOUND", unchecked((int)0x80071069));
+        Assert.AreEqual(7L, EtwDiskIoAttributor.TryReadEventsLostCore(() => throw comEx, 7L));
+        Assert.AreEqual(9L, EtwDiskIoAttributor.TryReadEventsLostCore(() => throw new ObjectDisposedException("session"), 9L));
+        Assert.AreEqual(11L, EtwDiskIoAttributor.TryReadEventsLostCore(() => throw new InvalidOperationException("closed"), 11L));
+    }
+
+    /// <summary>H-1: 正常读取返回当前值;读取委托为 null 时返回 0。</summary>
+    [TestMethod]
+    public void TryReadEventsLostCore_NormalRead_ReturnsValue()
+    {
+        Assert.AreEqual(123L, EtwDiskIoAttributor.TryReadEventsLostCore(() => 123L, 7L));
+        Assert.AreEqual(0L, EtwDiskIoAttributor.TryReadEventsLostCore(null, 7L));
+    }
+
+    /// <summary>H-2: 仅代次匹配时才允许按全局会话名 Stop;代次不匹配(已有新会话启动)必须跳过 Stop。</summary>
+    [TestMethod]
+    public void ShouldStopSessionForGeneration_OnlyWhenGenerationsMatch()
+    {
+        Assert.IsTrue(EtwDiskIoAttributor.ShouldStopSessionForGeneration(2, 2));
+        Assert.IsFalse(EtwDiskIoAttributor.ShouldStopSessionForGeneration(2, 3));
+        Assert.IsFalse(EtwDiskIoAttributor.ShouldStopSessionForGeneration(0, 1));
+    }
+
+    /// <summary>
+    /// M-8: ResolveProcessInfo 先独立读取 ProcessName,再用 QueryFullProcessImageNameW 查询路径。
+    /// 当前进程应同时返回非空进程名与可执行路径,且不泄漏句柄。
+    /// </summary>
+    [TestMethod]
+    public void ResolveProcessInfo_CurrentProcess_ReturnsNameAndExePath()
+    {
+        using var attr = new EtwDiskIoAttributor(CreateEnabledSettings(), new FakeDriveResolver());
+        using var current = System.Diagnostics.Process.GetCurrentProcess();
+
+        var result = attr.ResolveProcessInfo(current.Id);
+
+        Assert.IsFalse(string.IsNullOrEmpty(result.processName), "当前进程应解析出非空进程名");
+        Assert.IsFalse(string.IsNullOrEmpty(result.exePath), "当前进程应解析出非空可执行路径");
+        Assert.IsTrue(System.IO.File.Exists(result.exePath!), "可执行路径应指向真实存在的文件");
+    }
+
+    /// <summary>
+    /// M-10: QueryDosDeviceDriveResolver.Refresh 失败(抛异常或返回空)时,
+    /// 若已有非空 _prefixMap,必须保留旧映射而不是清空。
+    /// </summary>
+    [TestMethod]
+    public void QueryDosDeviceResolver_RefreshFailure_PreservesExistingMap()
+    {
+        var resolver = new QueryDosDeviceDriveResolver(new[]
+        {
+            new KeyValuePair<string, string>(@"\Device\HarddiskVolume3", "C:")
+        });
+
+        // 枚举抛异常
+        resolver.RefreshFromProvider(() => throw new InvalidOperationException("device enumeration failed"));
+        Assert.AreEqual("C:", resolver.Resolve(@"\Device\HarddiskVolume3\work\a.bin").Drive,
+            "刷新异常不得清空已有映射");
+
+        // 枚举返回空集合
+        resolver.RefreshFromProvider(() => Array.Empty<KeyValuePair<string, string>>());
+        Assert.AreEqual("C:", resolver.Resolve(@"\Device\HarddiskVolume3\work\b.bin").Drive,
+            "刷新结果为空不得清空已有映射");
+
+        // 刷新得到新映射时应替换旧映射
+        resolver.RefreshFromProvider(() => new[]
+        {
+            new KeyValuePair<string, string>(@"\Device\HarddiskVolume9", "E:")
+        });
+        Assert.AreEqual("E:", resolver.Resolve(@"\Device\HarddiskVolume9\data\x.bin").Drive,
+            "刷新成功应使用新映射");
+        Assert.IsFalse(resolver.Resolve(@"\Device\HarddiskVolume3\work\a.bin").IsResolved,
+            "刷新成功后旧映射应被替换");
+    }
+
+    /// <summary>
+    /// H-8: 仅映射 \Device\HarddiskVolume1 → C: 时,设备前缀匹配必须带路径分隔符边界校验。
+    /// HarddiskVolume10 与 VSS 卷影副本 HarddiskVolume1ShadowCopy1 不得误命中 C:,
+    /// 也不得拼出伪造 DOS 路径 C:\0\... / C:\ShadowCopy1\...。
+    /// </summary>
+    [TestMethod]
+    public void QueryDosDeviceResolver_DevicePrefixBoundary_RequiresSeparatorOrEnd()
+    {
+        var resolver = new QueryDosDeviceDriveResolver(new[]
+        {
+            new KeyValuePair<string, string>(@"\Device\HarddiskVolume1", "C:")
+        });
+
+        // 精确匹配设备根:结束位置即边界
+        var root = resolver.Resolve(@"\Device\HarddiskVolume1");
+        Assert.IsTrue(root.IsResolved);
+        Assert.AreEqual("C:", root.Drive);
+        Assert.AreEqual(@"C:\", resolver.TryConvertToDosPath(@"\Device\HarddiskVolume1"));
+        var rootCombined = resolver.ResolveWithDosPath(@"\Device\HarddiskVolume1");
+        Assert.IsTrue(rootCombined.resolution.IsResolved);
+        Assert.AreEqual("C:", rootCombined.resolution.Drive);
+        Assert.AreEqual(@"C:\", rootCombined.dosPath);
+
+        // 前缀后紧跟 \:正常路径
+        var file = @"\Device\HarddiskVolume1\Users\a.txt";
+        Assert.AreEqual("C:", resolver.Resolve(file).Drive);
+        Assert.AreEqual(@"C:\Users\a.txt", resolver.TryConvertToDosPath(file));
+        var fileCombined = resolver.ResolveWithDosPath(file);
+        Assert.IsTrue(fileCombined.resolution.IsResolved);
+        Assert.AreEqual("C:", fileCombined.resolution.Drive);
+        Assert.AreEqual(@"C:\Users\a.txt", fileCombined.dosPath);
+
+        // HarddiskVolume10 不得误命中 HarddiskVolume1
+        var volume10 = @"\Device\HarddiskVolume10\Windows\a.dll";
+        var v10Res = resolver.Resolve(volume10);
+        Assert.IsFalse(v10Res.IsResolved);
+        Assert.AreEqual(DriveResolution.Unknown.Drive, v10Res.Drive);
+        Assert.AreEqual(volume10, resolver.TryConvertToDosPath(volume10));
+        var v10Combined = resolver.ResolveWithDosPath(volume10);
+        Assert.IsFalse(v10Combined.resolution.IsResolved);
+        Assert.AreEqual(volume10, v10Combined.dosPath);
+
+        // VSS 卷影副本 HarddiskVolume1ShadowCopy1 不得误命中 HarddiskVolume1
+        var shadow = @"\Device\HarddiskVolume1ShadowCopy1\pagefile.sys";
+        var shadowRes = resolver.Resolve(shadow);
+        Assert.IsFalse(shadowRes.IsResolved);
+        Assert.AreEqual(DriveResolution.Unknown.Drive, shadowRes.Drive);
+        Assert.AreEqual(shadow, resolver.TryConvertToDosPath(shadow));
+        var shadowCombined = resolver.ResolveWithDosPath(shadow);
+        Assert.IsFalse(shadowCombined.resolution.IsResolved);
+        Assert.AreEqual(shadow, shadowCombined.dosPath);
+
+        // H-8 补强:大小写不敏感匹配,输出盘符规范化不变
+        var lower = @"\device\harddiskvolume1\Temp\LOG.txt";
+        Assert.AreEqual("C:", resolver.Resolve(lower).Drive);
+        Assert.AreEqual(@"C:\Temp\LOG.txt", resolver.TryConvertToDosPath(lower));
+
+        // H-8 补强:/ 分隔符同样视为设备前缀边界
+        var slash = @"\Device\HarddiskVolume1/Users/b.txt";
+        Assert.AreEqual("C:", resolver.Resolve(slash).Drive);
+        Assert.AreEqual("C:/Users/b.txt", resolver.TryConvertToDosPath(slash));
+
+        // H-8 补强:映射前缀自身以 \ 结尾时边界已自带,应正常命中且不误匹配 Volume20
+        var trailingResolver = new QueryDosDeviceDriveResolver(new[]
+        {
+            new KeyValuePair<string, string>(@"\Device\HarddiskVolume2\", "E:")
+        });
+        var trailingHit = @"\Device\HarddiskVolume2\dir\a.txt";
+        Assert.AreEqual("E:", trailingResolver.Resolve(trailingHit).Drive);
+        Assert.AreEqual(@"E:\dir\a.txt", trailingResolver.TryConvertToDosPath(trailingHit));
+        var trailingMiss = @"\Device\HarddiskVolume20\dir\a.txt";
+        Assert.IsFalse(trailingResolver.Resolve(trailingMiss).IsResolved,
+            "以 \\ 结尾的前缀也不得误匹配 HarddiskVolume20");
+
+        // H-8 补强:\\?\ 与 \??\ 对象前缀 + HarddiskVolume10 不得误命中 C:
+        foreach (var prefixed in new[]
+                 {
+                     @"\\?\Device\HarddiskVolume10\Windows\a.dll",
+                     @"\??\Device\HarddiskVolume10\Windows\a.dll"
+                 })
+        {
+            var prefixedRes = resolver.Resolve(prefixed);
+            Assert.IsFalse(prefixedRes.IsResolved, $"带对象前缀的 HarddiskVolume10 不得误命中 C: {prefixed}");
+            Assert.AreEqual(DriveResolution.Unknown.Drive, prefixedRes.Drive);
+            var prefixedDos = resolver.TryConvertToDosPath(prefixed);
+            Assert.IsNotNull(prefixedDos);
+            Assert.IsFalse(prefixedDos.StartsWith("C:", StringComparison.OrdinalIgnoreCase),
+                $"不得拼出伪造 C: 路径: {prefixedDos}");
+            var prefixedCombined = resolver.ResolveWithDosPath(prefixed);
+            Assert.IsFalse(prefixedCombined.resolution.IsResolved);
+            Assert.IsFalse(prefixedCombined.dosPath!.StartsWith("C:", StringComparison.OrdinalIgnoreCase));
+        }
+    }
 }

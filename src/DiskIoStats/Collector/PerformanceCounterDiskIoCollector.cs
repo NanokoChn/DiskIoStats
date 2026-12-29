@@ -220,16 +220,19 @@ public sealed class PerformanceCounterDiskIoCollector : IDiskIoCollector
         foreach (var instance in currentInstances)
         {
             if (_readCounters.ContainsKey(instance)) continue;
+            PerformanceCounter? readCounter = null;
             try
             {
-                var readCounter = new PerformanceCounter(CategoryName, ReadCounterName, instance, readOnly: true);
+                readCounter = new PerformanceCounter(CategoryName, ReadCounterName, instance, readOnly: true);
                 var writeCounter = new PerformanceCounter(CategoryName, WriteCounterName, instance, readOnly: true);
                 _readCounters[instance] = readCounter;
                 _writeCounters[instance] = writeCounter;
+                readCounter = null; // 已移交字典,由 Dispose 统一释放
             }
             catch
             {
-                // 单个计数器创建失败不影响其他盘符
+                // write 创建失败时释放已创建的 read;单个计数器创建失败不影响其他盘符
+                try { readCounter?.Dispose(); } catch { }
             }
         }
     }

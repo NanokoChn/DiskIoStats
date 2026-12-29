@@ -39,7 +39,8 @@ internal static class SupportStateStore
         {
             if (_cached is not null)
             {
-                return _cached;
+                // M-15:返回副本,避免调用方就地改写共享缓存导致其他线程读到脏数据
+                return _cached.Clone();
             }
 
             SupportState state;
@@ -80,13 +81,19 @@ internal static class SupportStateStore
                 needsSave = true;
             }
 
-            _cached = state;
+            if (state.GitHubFailedUpdateStreak < 0)
+            {
+                state.GitHubFailedUpdateStreak = 0;
+                needsSave = true;
+            }
+
+            _cached = state.Clone();
             if (needsSave)
             {
                 SaveCore(state);
             }
 
-            return state;
+            return state.Clone();
         }
     }
 
@@ -94,8 +101,14 @@ internal static class SupportStateStore
     {
         lock (Gate)
         {
-            _cached = state;
-            return SaveCore(state);
+            // M-15:仅落盘成功后才更新内存缓存,避免写入失败污染缓存
+            var saved = SaveCore(state);
+            if (saved)
+            {
+                _cached = state.Clone();
+            }
+
+            return saved;
         }
     }
 

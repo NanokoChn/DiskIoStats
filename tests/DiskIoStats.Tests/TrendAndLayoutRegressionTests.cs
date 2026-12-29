@@ -1,4 +1,11 @@
+using System.Reflection;
+using System.Runtime.ExceptionServices;
+using System.Threading;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Xml.Linq;
+using DiskIoStats.Controls;
 using DiskIoStats.History;
 using DiskIoStats.Localization;
 using DiskIoStats.Models;
@@ -260,6 +267,54 @@ public sealed class TrendAndLayoutRegressionTests
             "刷新应使用当前鼠标位置重新命中");
     }
 
+    /// <summary>
+    /// H-20:缺口占位必须为 (NaN, NaN) 而不是 (0, 0),
+    /// 否则悬停判定会把 0.0 当作有效坐标,十字线与圆点漂移到左上角且不回退其他序列。
+    /// </summary>
+    [TestMethod]
+    public void MiniLineChart_GapPoints_AreNaN_AndHoverAnchorSkipsToNextSeries()
+    {
+        var code = File.ReadAllText(FindRepoFile("src", "DiskIoStats", "Controls", "MiniLineChart.xaml.cs"));
+        Assert.IsTrue(code.Contains("ptsCache.Add(new Point(double.NaN, double.NaN))"),
+            "缺口占位应存 (NaN, NaN),不得存 (0, 0) 让悬停误判为有效点");
+        Assert.IsFalse(code.Contains("ptsCache.Add(new Point(0, 0))"),
+            "缺口不得再以 (0, 0) 占位");
+
+        var hoverStart = code.IndexOf("private void ShowHover", StringComparison.Ordinal);
+        Assert.IsTrue(hoverStart >= 0, "应找到 ShowHover 实现");
+        var hoverSection = code.Substring(hoverStart, Math.Min(2400, code.Length - hoverStart));
+        Assert.IsTrue(hoverSection.Contains("FindSeriesAnchor(r.ReadPts, r.WritePts, idx)"),
+            "竖线定位应优先首序列、首序列缺口时继续遍历后续序列找有效点");
+        Assert.IsTrue(hoverSection.Contains("double lineX = w / 2;")
+                      && hoverSection.Contains("lineX = Math.Clamp(lineX, 0, w);"),
+            "全部序列该点均为缺口时竖线应回退到中线并钳制在绘图宽度内");
+        Assert.IsTrue(hoverSection.Contains("else HoverHLine.Opacity = 0;"),
+            "十字横线无有效 Y 时应隐藏而不是停留在旧位置");
+        Assert.IsTrue(code.Contains("!double.IsNaN(pts[idx].X) && !double.IsNaN(pts[idx].Y)"),
+            "IsValidPoint 应同时排除 X/Y 任一 NaN 的缺口占位点");
+
+        var gap = new Point(double.NaN, double.NaN);
+        var valid = new Point(120, 40);
+        var r0 = new List<Point> { gap };
+        Assert.IsFalse(MiniLineChart.IsValidPoint(r0, 0), "NaN 占位点必须判为缺口");
+        Assert.IsFalse(MiniLineChart.IsValidPoint(r0, 1), "越界索引应判为无效点");
+        Assert.IsNull(MiniLineChart.FindSeriesAnchor(r0, r0, 0),
+            "该序列在此索引全为缺口时不得返回 (0,0) 之类的虚假锚点");
+
+        var r1Read = new List<Point> { gap };
+        var r1Write = new List<Point> { valid };
+        var fallback = MiniLineChart.FindSeriesAnchor(r1Read, r1Write, 0);
+        Assert.IsTrue(fallback.HasValue, "读点为缺口时应回退到写点");
+        Assert.AreEqual(valid, fallback.Value);
+
+        var readAnchor = MiniLineChart.FindSeriesAnchor(new List<Point> { valid }, new List<Point>(), 0);
+        Assert.IsTrue(readAnchor.HasValue, "读点有效时应优先取读点");
+        Assert.AreEqual(valid, readAnchor.Value);
+
+        Assert.IsNull(MiniLineChart.FindSeriesAnchor(new List<Point>(), new List<Point>(), 0),
+            "越界索引应返回 null 而不是抛出异常");
+    }
+
     [TestMethod]
     public void OverviewPeakColumn_AutomaticallyFitsValueAndUnitInCardHeader()
     {
@@ -424,6 +479,190 @@ public sealed class TrendAndLayoutRegressionTests
         Assert.IsTrue(historyCode.Contains("HistoryTabKeys.Replay"), "按需加载应按 Tag 常量识别回放页");
         Assert.IsTrue(historyCode.Contains("HistoryTabKeys.Trend"), "默认落地页应按 Tag 常量识别应用趋势页");
         Assert.IsTrue(historyCode.Contains("HistoryTabKeys.Smart"), "按需加载与托盘入口应按 Tag 常量识别 SMART 页");
+    }
+
+    [TestMethod]
+    public void MiniLineChart_FiltersNonFiniteValuesFromExtremaAndSegments()
+    {
+        var code = File.ReadAllText(FindRepoFile("src", "DiskIoStats", "Controls", "MiniLineChart.xaml.cs"));
+        Assert.IsTrue(code.Contains("double.IsFinite"), "极值/有效值判定应统一用 double.IsFinite 过滤 ±Infinity");
+
+        var list = new List<double> { 10, double.PositiveInfinity, double.NaN, double.NegativeInfinity, 20 };
+        var indices = Enumerable.Range(0, list.Count).ToList();
+        var starts = MiniLineChart.ComputeSegmentStarts(list, indices);
+
+        CollectionAssert.AreEqual(new[] { 0, 4 }, starts,
+            "±Infinity 应与 NaN 一样视为缺口,线段只能从有效有限值重新起段");
+        Assert.IsFalse(MiniLineChart.IsValidPoint(new List<Point> { new(double.PositiveInfinity, 1) }, 0),
+            "Infinity 坐标不得判为有效悬停点");
+        Assert.AreEqual("—", MiniLineChart.FormatSpeed(double.PositiveInfinity),
+            "Infinity 速率不得渲染成异常字符串");
+        Assert.AreEqual("—", MiniLineChart.FormatSpeed(double.NegativeInfinity),
+            "负 Infinity 速率不得渲染成异常字符串");
+    }
+
+    [TestMethod]
+    public void HistoryView_ThemeRefreshTargetsNamedHeatmapLegendAndDeltaTextBlocks()
+    {
+        var xaml = File.ReadAllText(FindRepoFile("src", "DiskIoStats", "Views", "HistoryView.xaml"));
+        var code = File.ReadAllText(FindRepoFile("src", "DiskIoStats", "Views", "HistoryView.xaml.cs"));
+
+        Assert.IsTrue(xaml.Contains("x:Name=\"DailyHeatmapItems\""), "日报小时热力图 ItemsControl 应命名以便主题切换刷新");
+        Assert.IsTrue(xaml.Contains("x:Name=\"TrendLegendItems\""), "趋势图例 ItemsControl 应命名以便主题切换刷新");
+        foreach (var name in new[]
+                 {
+                     "AnomalyCountDeltaTextBlock", "AnomalyPeakDeltaTextBlock",
+                     "ReportReadDeltaTextBlock", "ReportWriteDeltaTextBlock", "ReportAnomalyDeltaTextBlock"
+                 })
+        {
+            Assert.IsTrue(xaml.Contains($"x:Name=\"{name}\""), $"环比前景 TextBlock 应命名: {name}");
+        }
+
+        var themeStart = code.IndexOf("private void OnThemeChanged", StringComparison.Ordinal);
+        Assert.IsTrue(themeStart >= 0, "应找到 OnThemeChanged 实现");
+        var themeSection = code.Substring(themeStart, Math.Min(1600, code.Length - themeStart));
+        Assert.IsTrue(themeSection.Contains("DailyHeatmapItems.Items.Refresh()"), "主题切换应刷新日报热力图");
+        Assert.IsTrue(themeSection.Contains("TrendLegendItems.Items.Refresh()"), "主题切换应刷新趋势图例");
+        Assert.IsTrue(themeSection.Contains("GetBindingExpression(TextBlock.ForegroundProperty)?.UpdateTarget()"),
+            "主题切换应强制重算环比前景绑定");
+    }
+
+    // ===== P2R-M10:ResponsiveCardPanel 行高缓存失效回归 =====
+
+    [TestMethod]
+    public void ResponsiveCardPanel_CollapsedChildToggle_SameWidth_DoesNotReuseStaleRowHeights()
+    {
+        RunOnStaThread(() =>
+        {
+            var panel = new ResponsiveCardPanel
+            {
+                MinColumnWidth = 100,
+                MaxColumns = 2,
+                ColumnGap = 10,
+                RowGap = 10
+            };
+            var first = new Border { Height = 50 };
+            var second = new Border { Height = 80 };
+            var third = new Border { Height = 120 };
+            panel.Children.Add(first);
+            panel.Children.Add(second);
+            panel.Children.Add(third);
+
+            panel.Measure(new Size(210, double.PositiveInfinity));
+            panel.Arrange(new Rect(0, 0, 210, 210));
+            Assert.AreEqual(210d, panel.DesiredSize.Height, 0.01, "初始 2 列 2 行:80 + 120 + 10 间距 = 210");
+
+            // 折叠中间项后同宽直接 Arrange:可见项变为 2(2 列 1 行),行高应为剩余两项最大值 120,
+            // 不得复用旧缓存 [80, 120] 的首行 80。
+            second.Visibility = Visibility.Collapsed;
+            panel.InvalidateArrange();
+            panel.Arrange(new Rect(0, 0, 210, 120));
+
+            // Border 显式指定了 Height=50,WPF ArrangeCore 会把 RenderSize.Height 夹在 50;
+            // 直接断言布局槽高度(LayoutSlot.Height)才能验证面板 ArrangeOverride 传入的真实行高。
+            Assert.AreEqual(120d, LayoutInformation.GetLayoutSlot(first).Height, 0.01,
+                "同宽折叠后应刷新为 1 行且行高 120,不得复用旧首行 80");
+            Assert.AreEqual(120d, LayoutInformation.GetLayoutSlot(third).Height, 0.01,
+                "同宽折叠后两项应在同一行且行高一致");
+            Assert.AreEqual(100d, LayoutInformation.GetLayoutSlot(first).Width, 0.01);
+            Assert.AreEqual(100d, LayoutInformation.GetLayoutSlot(third).Width, 0.01);
+        });
+    }
+
+    [TestMethod]
+    public void ResponsiveCardPanel_ArrangeWidthDiffersFromMeasure_RemeasuresRowsWithNewWidth()
+    {
+        RunOnStaThread(() =>
+        {
+            var panel = new ResponsiveCardPanel
+            {
+                MinColumnWidth = 100,
+                MaxColumns = 2,
+                ColumnGap = 10,
+                RowGap = 10
+            };
+            var first = new WidthAwareElement(0.5);
+            var second = new WidthAwareElement(0.3);
+            panel.Children.Add(first);
+            panel.Children.Add(second);
+
+            panel.Measure(new Size(210, double.PositiveInfinity));
+            // 2 列,itemWidth=100 → 行高 max(50, 30) = 50
+            Assert.AreEqual(50d, panel.DesiredSize.Height, 0.01);
+
+            // 宽度变为 250(仍 2 列,itemWidth=120):必须按新宽度重测行高 max(60, 36)=60,
+            // 不能沿用旧 DesiredSize 推出的 50。
+            panel.InvalidateArrange();
+            panel.Arrange(new Rect(0, 0, 250, 60));
+            Assert.AreEqual(120d, first.LastMeasuredWidth, 0.01, "列宽变化后应按新列宽重新 Measure");
+            Assert.AreEqual(120d, second.LastMeasuredWidth, 0.01);
+            Assert.AreEqual(60d, first.RenderSize.Height, 0.01, "行高应按新宽度重算为 60");
+            Assert.AreEqual(60d, second.RenderSize.Height, 0.01);
+
+            // 宽度缩小到 170:ResponsiveCardPanel 为 sealed 且 WPF ArrangeCore 默认会把小于
+            // DesiredSize.Width(210) 的 finalRect 抬高回 210,因此通过反射直接向 ArrangeOverride
+            // 传入 170(模拟容器裁剪/MaxWidth 场景),验证其退化为 1 列并重测为 85 / 51。
+            var singleColumnPanel = new ResponsiveCardPanel
+            {
+                MinColumnWidth = 100,
+                MaxColumns = 2,
+                ColumnGap = 10,
+                RowGap = 10
+            };
+            var singleFirst = new WidthAwareElement(0.5);
+            var singleSecond = new WidthAwareElement(0.3);
+            singleColumnPanel.Children.Add(singleFirst);
+            singleColumnPanel.Children.Add(singleSecond);
+            singleColumnPanel.Measure(new Size(210, double.PositiveInfinity));
+            var arrangeOverride = typeof(ResponsiveCardPanel).GetMethod(
+                "ArrangeOverride",
+                BindingFlags.Instance | BindingFlags.NonPublic);
+            Assert.IsNotNull(arrangeOverride);
+            arrangeOverride.Invoke(singleColumnPanel, new object[] { new Size(170, 146) });
+            Assert.AreEqual(170d, singleFirst.LastMeasuredWidth, 0.01);
+            Assert.AreEqual(170d, singleSecond.LastMeasuredWidth, 0.01);
+            Assert.AreEqual(85d, singleFirst.RenderSize.Height, 0.01, "单列首行高度应为 85");
+            Assert.AreEqual(51d, singleSecond.RenderSize.Height, 0.01, "单列第二行高度应为 51");
+        });
+    }
+
+    private sealed class WidthAwareElement : FrameworkElement
+    {
+        private readonly double _heightRatio;
+
+        public WidthAwareElement(double heightRatio) => _heightRatio = heightRatio;
+
+        public double LastMeasuredWidth { get; private set; } = double.NaN;
+
+        protected override Size MeasureOverride(Size availableSize)
+        {
+            var width = double.IsInfinity(availableSize.Width) ? 0d : availableSize.Width;
+            LastMeasuredWidth = width;
+            return new Size(width, width * _heightRatio);
+        }
+    }
+
+    private static void RunOnStaThread(Action action)
+    {
+        Exception? error = null;
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                action();
+            }
+            catch (Exception ex)
+            {
+                error = ex;
+            }
+        });
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        thread.Join();
+        if (error is not null)
+        {
+            ExceptionDispatchInfo.Capture(error).Throw();
+        }
     }
 
     private static string FindRepoFile(params string[] relativeParts)

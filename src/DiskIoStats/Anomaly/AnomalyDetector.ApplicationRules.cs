@@ -21,6 +21,11 @@ public sealed partial class AnomalyDetector
             {
                 RecoverApplicationRule(rule, AnomalyDirection.Write, events, changed, now);
                 RecoverApplicationRule(rule, AnomalyDirection.Read, events, changed, now);
+                // H-18:进程退出/离线时显式重置两个方向的 RuleState。
+                // 否则 _aboveThresholdSince 与峰值永久冻结,重启后首帧即按离线前累计时长误报或残留旧峰值。
+                var offlineKey = GetApplicationStateKey(rule);
+                ResetApplicationRuleState(offlineKey, AnomalyDirection.Write);
+                ResetApplicationRuleState(offlineKey, AnomalyDirection.Read);
                 continue;
             }
 
@@ -174,7 +179,16 @@ public sealed partial class AnomalyDetector
     {
         var window = TimeSpan.FromMinutes(Math.Max(1, sustainedMinutes));
         var state = GetState(stateKey, direction, AnomalyType.ApplicationLimit);
-        state.Add(now, bytesPerSec, ToBytes(bytesPerSec, Math.Max(1, fallbackSampleIntervalSeconds)), window, Math.Max(1, speedLimit));
+        // H-18:与 GetDeltaSeconds 的 M-09 口径一致,跨未检测睡眠/进程间歇重启的超长间隔清空连续计时与峰值。
+        var maxSampleGap = TimeSpan.FromSeconds(Math.Max(10 * Math.Max(1, fallbackSampleIntervalSeconds), 60));
+        state.Add(
+            now,
+            bytesPerSec,
+            ToBytes(bytesPerSec, Math.Max(1, fallbackSampleIntervalSeconds)),
+            window,
+            Math.Max(1, speedLimit),
+            0,
+            maxSampleGap);
 
         var speedTriggered = speedLimit > 0 && state.AboveThresholdDuration >= window;
         var hourTriggered = lastHourLimit > 0 && lastHourBytes >= lastHourLimit;
@@ -255,6 +269,9 @@ public sealed partial class AnomalyDetector
             changed.Add(activeEvent);
         }
         state.ActiveEventId = null;
+        // H-18:事件恢复后重置该方向 RuleState(峰值/连续计时/滑窗),
+        // 避免旧尖峰污染后续事件或离线前的累计时长残留。
+        state.Reset();
     }
 
     private void RecoverMissingDefaultApplicationRules(

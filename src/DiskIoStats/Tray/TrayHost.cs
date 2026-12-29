@@ -128,8 +128,15 @@ public sealed class TrayHost : IDisposable
         {
             return;
         }
-        _balloon.SetAnomaly();
-        _trayIcon.ShowBalloonTip(L.Get("Tray.Balloon.AnomalyTitle"), message, BalloonIcon.Warning);
+        try
+        {
+            _balloon.SetAnomaly();
+            _trayIcon.ShowBalloonTip(L.Get("Tray.Balloon.AnomalyTitle"), message, BalloonIcon.Warning);
+        }
+        catch (Exception ex)
+        {
+            ErrorLogger.Log(ex, "TrayHost.OnAnomalyNotificationRequested");
+        }
     }
 
     /// <summary>

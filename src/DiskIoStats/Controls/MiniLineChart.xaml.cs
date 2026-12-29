@@ -338,12 +338,12 @@ public partial class MiniLineChart : UserControl
         var seriesList = ResolveSeries();
         bool multi = seriesList.Count > 1;
 
-        // 计算全局最大值(所有序列 read/write 的最大值)
+        // 计算全局最大值(所有序列 read/write 的最大值;过滤 NaN/±Infinity 等非有限值)
         double maxVal = 0;
         foreach (var s in seriesList)
         {
-            foreach (var v in s.Read) if (v > maxVal) maxVal = v;
-            foreach (var v in s.Write) if (v > maxVal) maxVal = v;
+            foreach (var v in s.Read) if (double.IsFinite(v) && v > maxVal) maxVal = v;
+            foreach (var v in s.Write) if (double.IsFinite(v) && v > maxVal) maxVal = v;
         }
         var axisMax = maxVal > 0 ? maxVal : 1;
         MaxValue = axisMax;
@@ -384,8 +384,9 @@ public partial class MiniLineChart : UserControl
             {
                 double r = i < s.Read.Count ? s.Read[i] : 0;
                 double wv = i < s.Write.Count ? s.Write[i] : 0;
-                if (double.IsNaN(r)) r = 0;
-                if (double.IsNaN(wv)) wv = 0;
+                // 非有限值(NaN/±Infinity)按 0 参与选点,避免污染 LTTB 面积计算。
+                if (!double.IsFinite(r)) r = 0;
+                if (!double.IsFinite(wv)) wv = 0;
                 m = Math.Max(m, Math.Max(r, wv));
             }
             combined.Add(m);
@@ -592,8 +593,8 @@ public partial class MiniLineChart : UserControl
             bool inGap = false;
             for (int i = 0; i < len; i++)
             {
-                bool readGap = i < s.Read.Count ? double.IsNaN(s.Read[i]) : s.Read.Count > 0;
-                bool writeGap = i < s.Write.Count ? double.IsNaN(s.Write[i]) : s.Write.Count > 0;
+                bool readGap = i < s.Read.Count ? !double.IsFinite(s.Read[i]) : s.Read.Count > 0;
+                bool writeGap = i < s.Write.Count ? !double.IsFinite(s.Write[i]) : s.Write.Count > 0;
                 bool gap = readGap || writeGap;
                 if (gap && !inGap)
                 {
@@ -826,7 +827,7 @@ public partial class MiniLineChart : UserControl
         for (int i = 0; i < indices.Count; i++)
         {
             int idx = indices[i];
-            bool valid = idx >= 0 && idx < list.Count && !double.IsNaN(list[idx]);
+            bool valid = idx >= 0 && idx < list.Count && double.IsFinite(list[idx]);
             if (valid && !open)
             {
                 starts.Add(i);
@@ -852,7 +853,7 @@ public partial class MiniLineChart : UserControl
         for (int i = 0; i < indices.Count; i++)
         {
             int idx = indices[i];
-            bool valid = idx >= 0 && idx < list.Count && !double.IsNaN(list[idx]);
+            bool valid = idx >= 0 && idx < list.Count && double.IsFinite(list[idx]);
             if (valid)
             {
                 if (!open) starts.Add(pointIndex);
@@ -870,7 +871,7 @@ public partial class MiniLineChart : UserControl
     /// <summary>
     /// 绘制单条折线:按分段(缺口)分别生成 Path,段内贝塞尔平滑;
     /// 单点段画圆点;虚线由 Style 决定。ptsCache/valsCache 与渲染点一一对应,
-    /// 缺口处以 (0,0)/NaN 占位,悬停时显示 "—"。
+    /// 缺口处以 (NaN, NaN)/NaN 占位,悬停时显示 "—" 且不落入 (0,0) 原点。
     /// </summary>
     private void DrawLine(List<double> list, List<int> indices, List<DateTime> times, double w, double h, Brush brush,
         LineStyle style, List<Point> ptsCache, List<double> valsCache)
@@ -887,9 +888,11 @@ public partial class MiniLineChart : UserControl
         {
             int idx = indices[i];
             double val = idx >= 0 && idx < list.Count ? list[idx] : double.NaN;
-            if (double.IsNaN(val))
+            if (!double.IsFinite(val))
             {
-                ptsCache.Add(new Point(0, 0));
+                // H-20:缺口必须存 (NaN, NaN) 而非 (0, 0) —— 0.0 会让悬停判定误以为该点有效,
+                // 导致十字线与圆点漂移到画布左上角。
+                ptsCache.Add(new Point(double.NaN, double.NaN));
                 valsCache.Add(double.NaN);
                 continue;
             }
@@ -962,11 +965,11 @@ public partial class MiniLineChart : UserControl
     {
         if (pts.Count == 0) return;
 
-        // 缺口两侧分别闭合填充,不能把 NaN 占位点 (0,0) 连进来。
+        // 缺口两侧分别闭合填充,不能把 NaN 占位点 (NaN, NaN) 连进来。
         int segmentStart = -1;
         for (int i = 0; i <= pts.Count; i++)
         {
-            bool valid = i < pts.Count && i < vals.Count && !double.IsNaN(vals[i]);
+            bool valid = i < pts.Count && i < vals.Count && double.IsFinite(vals[i]);
             if (valid)
             {
                 if (segmentStart < 0) segmentStart = i;
@@ -1092,8 +1095,8 @@ public partial class MiniLineChart : UserControl
             int count = Math.Max(r.ReadPts.Count, r.WritePts.Count);
             for (int i = 0; i < count; i++)
             {
-                bool readValid = i < r.ReadVals.Count && !double.IsNaN(r.ReadVals[i]);
-                bool writeValid = i < r.WriteVals.Count && !double.IsNaN(r.WriteVals[i]);
+                bool readValid = IsValidPoint(r.ReadPts, i);
+                bool writeValid = IsValidPoint(r.WritePts, i);
                 if (readValid)
                 {
                     double distance = Math.Abs(r.ReadPts[i].X - mouseX);
@@ -1109,6 +1112,26 @@ public partial class MiniLineChart : UserControl
         return bestIdx;
     }
 
+    /// <summary>
+    /// 渲染点是否为有效点。H-20:缺口占位为 (NaN, NaN),X/Y 任一为 NaN 即视为缺口,
+    /// 不得把占位点当作 (0, 0) 有效坐标参与悬停定位。
+    /// </summary>
+    internal static bool IsValidPoint(IReadOnlyList<Point>? pts, int idx)
+        => pts is not null && idx >= 0 && idx < pts.Count
+           && !double.IsNaN(pts[idx].X) && !double.IsNaN(pts[idx].Y)
+           && double.IsFinite(pts[idx].X) && double.IsFinite(pts[idx].Y);
+
+    /// <summary>
+    /// 为降采样索引 idx 取单个序列的悬停锚点:优先读点,读点为缺口时回退写点;
+    /// 该序列在此 idx 全为缺口返回 null(不返回 (0,0))。
+    /// </summary>
+    internal static Point? FindSeriesAnchor(IReadOnlyList<Point>? readPts, IReadOnlyList<Point>? writePts, int idx)
+    {
+        if (IsValidPoint(readPts, idx)) return readPts![idx];
+        if (IsValidPoint(writePts, idx)) return writePts![idx];
+        return null;
+    }
+
     private void OnChartMouseLeave(object sender, MouseEventArgs e) => HideHover();
 
     private void ShowHover(int idx, double w)
@@ -1120,15 +1143,17 @@ public partial class MiniLineChart : UserControl
 
         double h = ChartCanvas.ActualHeight;
 
-        // 竖线:以首个序列读点 x 定位(各序列 x 对齐);缺口(NaN)点回退到写点/中线
+        // 竖线:优先首个序列读/写点定位(各序列 x 对齐);首序列该点为缺口(NaN)时
+        // 继续遍历后续序列找第一个有效点,全部缺口才回退中线,避免漂移到 (0,0)。
         double lineX = w / 2;
-        if (_renderSeries.Count > 0)
+        foreach (var r in _renderSeries)
         {
-            var r0 = _renderSeries[0];
-            if (idx < r0.ReadPts.Count && !double.IsNaN(r0.ReadPts[idx].Y))
-                lineX = r0.ReadPts[idx].X;
-            else if (idx < r0.WritePts.Count && !double.IsNaN(r0.WritePts[idx].Y))
-                lineX = r0.WritePts[idx].X;
+            var anchor = FindSeriesAnchor(r.ReadPts, r.WritePts, idx);
+            if (anchor.HasValue)
+            {
+                lineX = anchor.Value.X;
+                break;
+            }
         }
         lineX = Math.Clamp(lineX, 0, w);
         HoverLine.X1 = lineX;
@@ -1137,13 +1162,13 @@ public partial class MiniLineChart : UserControl
         HoverLine.Y2 = h;
         HoverLine.Opacity = 0.8;
 
-        // 横线(十字线):取首个序列读/写点 y 均值(NaN 缺口点不参与)
+        // 横线(十字线):取首个序列读/写点 y 均值(缺口占位 (NaN, NaN) 不参与)
         double? hy = null;
         if (_renderSeries.Count > 0)
         {
             var r0 = _renderSeries[0];
-            double? ry = idx < r0.ReadPts.Count && !double.IsNaN(r0.ReadPts[idx].Y) ? r0.ReadPts[idx].Y : null;
-            double? wy = idx < r0.WritePts.Count && !double.IsNaN(r0.WritePts[idx].Y) ? r0.WritePts[idx].Y : null;
+            double? ry = IsValidPoint(r0.ReadPts, idx) ? r0.ReadPts[idx].Y : null;
+            double? wy = IsValidPoint(r0.WritePts, idx) ? r0.WritePts[idx].Y : null;
             if (ry.HasValue && wy.HasValue) hy = (ry.Value + wy.Value) / 2;
             else if (ry.HasValue) hy = ry.Value;
             else if (wy.HasValue) hy = wy.Value;
@@ -1158,11 +1183,11 @@ public partial class MiniLineChart : UserControl
         }
         else HoverHLine.Opacity = 0;
 
-        // 首个序列的读/写点高亮(NaN 缺口点隐藏圆点)
+        // 首个序列的读/写点高亮(缺口占位点隐藏圆点)
         if (_renderSeries.Count > 0)
         {
             var r0 = _renderSeries[0];
-            if (idx < r0.ReadPts.Count && !double.IsNaN(r0.ReadPts[idx].Y))
+            if (IsValidPoint(r0.ReadPts, idx))
             {
                 Canvas.SetLeft(HoverReadDot, r0.ReadPts[idx].X - 3.5);
                 Canvas.SetTop(HoverReadDot, r0.ReadPts[idx].Y - 3.5);
@@ -1170,7 +1195,7 @@ public partial class MiniLineChart : UserControl
             }
             else HoverReadDot.Opacity = 0;
 
-            if (idx < r0.WritePts.Count && !double.IsNaN(r0.WritePts[idx].Y))
+            if (IsValidPoint(r0.WritePts, idx))
             {
                 Canvas.SetLeft(HoverWriteDot, r0.WritePts[idx].X - 3.5);
                 Canvas.SetTop(HoverWriteDot, r0.WritePts[idx].Y - 3.5);
@@ -1258,7 +1283,7 @@ public partial class MiniLineChart : UserControl
 
     internal static string FormatSpeed(double value, string? unit = "B/s")
     {
-        if (double.IsNaN(value)) return "—";
+        if (!double.IsFinite(value)) return "—";
         if (value < 0) value = 0;
         var normalizedUnit = string.IsNullOrWhiteSpace(unit) ? "B/s" : unit.Trim();
         if (!string.Equals(normalizedUnit, "B/s", StringComparison.OrdinalIgnoreCase)

@@ -1,4 +1,4 @@
-﻿using System.Collections.ObjectModel;
+using System.Collections.ObjectModel;
 using System.IO;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -637,6 +637,7 @@ public partial class ProcessListViewModel : ObservableObject
         OverviewProcesses.Clear();
         _lastSeenTime.Clear();
         _accumulators.Clear();
+        _seenAppNames.Clear();
         _applicationAnomalyCandidates = Array.Empty<AnomalySuspect>();
         AvailableDrives.Clear();
         StatusText = L.Get("Process.Status.Disabled");
@@ -648,6 +649,16 @@ public partial class ProcessListViewModel : ObservableObject
         foreach (var accumulator in _accumulators.Values)
         {
             accumulator.ResetSinceStart();
+        }
+        // M-Low:已有行(含已退出仍保留的行)的 SinceStart 展示/字节同步清零,
+        // 避免重置后到下一轮采样前仍显示旧累计(退出行不再采样会永久残留)。
+        // P2R-M9:同步按当前排行口径刷新 Focus* 覆盖层(与 ApplyOverlays 使用同一份原始 hint),
+        // 保证 RankingFocus=SinceStart 时 FocusRead/Write/Total 与展示文本一并清零。
+        foreach (var item in Processes)
+        {
+            item.ResetSinceStart();
+            _ruleHits.TryGetValue(item.ProcessName, out var hint);
+            item.ApplyRankingOverlay(RankingFocus, hint);
         }
         StatusText = L.Get("Process.Status.ResetSinceStart");
     }
@@ -686,15 +697,25 @@ public partial class ProcessListViewModel : ObservableObject
                 deadKeys.Add(name);
                 continue;
             }
-            // L-02:有 IO 历史但已退出超过保留窗口的应用也淘汰,
+            // L-02/H-14:有 IO 历史但已退出超过保留窗口的应用也淘汰,
             // 避免 _accumulators 因退出应用长期累积而无限增长。
             // 其历史数据已通过分钟落盘写入 app_minute_stats,移除不丢失有效信息。
+            // H-14 修复:UpdateProcesses 会提前清理超过保留窗口的 _lastSeenTime,
+            // 原 TryGetValue 恒失败导致淘汰永久失效;现把"已不在 _lastSeenTime"
+            // 与"已过期"同样判定为退出超窗口。
+            // 活跃采样但速率恰为 0 的应用每 5s 由 UpdateProcesses 刷新 _lastSeenTime,
+            // 不会命中此分支;UpdateProcesses 清理 _lastSeenTime 时也会保留仍在 _accumulators 的键。
             if (readBps == 0 && writeBps == 0
-                && _lastSeenTime.TryGetValue(name, out var lastSeen)
-                && (snapshotTime - lastSeen).TotalSeconds > ExitedRetentionSeconds)
+                && (!_lastSeenTime.TryGetValue(name, out var lastSeen)
+                    || (snapshotTime - lastSeen).TotalSeconds > ExitedRetentionSeconds))
             {
+                // R-M11:淘汰前若仍有未落盘的累计 IO,先返回最后一次快照供 RecordMinuteSnapshot 消费,
+                // 同时照常从 _accumulators/_lastSeenTime 移除;下一轮不再出现,内存完全释放。
+                if (acc.SinceStartReadBytes > 0 || acc.SinceStartWriteBytes > 0)
+                {
+                    result.Add((name, acc.SinceStartReadBytes, acc.SinceStartWriteBytes, readBps, writeBps));
+                }
                 deadKeys.Add(name);
-                _lastSeenTime.Remove(name);
                 continue;
             }
             result.Add((name, acc.SinceStartReadBytes, acc.SinceStartWriteBytes, readBps, writeBps));
@@ -702,6 +723,8 @@ public partial class ProcessListViewModel : ObservableObject
         foreach (var key in deadKeys)
         {
             _accumulators.Remove(key);
+            // H-14:淘汰时同步清理最后可见时间,避免已退出应用的 _lastSeenTime 残留。
+            _lastSeenTime.Remove(key);
         }
         return result;
     }

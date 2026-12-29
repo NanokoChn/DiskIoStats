@@ -15,7 +15,9 @@ public static class AppIconCache
 {
     /// <summary>缓存容量上限(LRU)。</summary>
     private const int MaxCapacity = 256;
-    private static readonly ConcurrentDictionary<string, ImageSource?> _cache = new();
+    /// <summary>M-17:Windows 路径不区分大小写,与 _lruNodes 使用同一比较器,避免同一 exe 重复提取并占满容量。</summary>
+    private static readonly ConcurrentDictionary<string, ImageSource?> _cache =
+        new(StringComparer.OrdinalIgnoreCase);
     /// <summary>LRU 访问顺序记录(key 按最近访问追加,超出容量时移除头部)。</summary>
     private static readonly object _lruLock = new();
     private static readonly LinkedList<string> _lruOrder = new();
@@ -65,10 +67,7 @@ public static class AppIconCache
             // 权限不足/文件锁定/格式异常:降级为无图标
         }
 
-        _cache[executablePath] = icon;
-        TouchLruAdd(executablePath);
-
-        return icon;
+        return TouchLruAdd(executablePath, icon);
     }
 
     /// <summary>已缓存路径更新 LRU 访问顺序(移到链表尾部)。</summary>
@@ -84,12 +83,32 @@ public static class AppIconCache
         }
     }
 
-    /// <summary>新加入缓存的路径添加到 LRU 并淘汰超容量条目。</summary>
-    private static void TouchLruAdd(string path)
+    /// <summary>
+    /// 新加入缓存的路径与图标在同一把锁内写入,并淘汰超容量条目,保证 _cache 与 LRU 容量一致。
+    /// P2R-M5:并发未命中时可能已有其它线程写入有效图标,不得用后到的 null 覆盖;
+    /// 返回最终缓存值(既有有效图标优先),避免把刚失败的 null 返回给调用方。
+    /// </summary>
+    private static ImageSource? TouchLruAdd(string path, ImageSource? icon)
     {
         lock (_lruLock)
         {
-            if (_lruNodes.ContainsKey(path)) return;
+            if (_lruNodes.TryGetValue(path, out var existing))
+            {
+                _cache.TryGetValue(path, out var current);
+                if (current is null && icon is not null)
+                {
+                    _cache[path] = icon;
+                    current = icon;
+                }
+                if (!ReferenceEquals(_lruOrder.Last, existing))
+                {
+                    _lruOrder.Remove(existing);
+                    _lruOrder.AddLast(existing);
+                }
+                return current;
+            }
+
+            _cache[path] = icon;
             var node = _lruOrder.AddLast(path);
             _lruNodes[path] = node;
 
@@ -101,6 +120,8 @@ public static class AppIconCache
                 _lruNodes.Remove(oldest.Value);
                 _cache.TryRemove(oldest.Value, out _);
             }
+
+            return icon;
         }
     }
 }

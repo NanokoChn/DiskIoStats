@@ -21,10 +21,10 @@ public sealed partial class HistoryStore
         }
         // BH-009:拒绝 BeginSession 失败哨兵 session_id(<0),避免污染历史关联。
         if (stats.Any(s => s.SessionId < 0)) return;
+        BeforeHistoryStoreLockForTesting?.Invoke();
         lock (_gate)
         {
-            using var tx = _connection.BeginTransaction();
-            try
+            var ok = TryExecuteInTransaction(tx =>
             {
                 // 循环外创建一次命令并预编译 SQL,循环内仅更新参数值,避免重复编译。
                 using var cmd = _connection.CreateCommand();
@@ -58,14 +58,8 @@ public sealed partial class HistoryStore
                     pSc.Value = stat.SampleCount;
                     cmd.ExecuteNonQuery();
                 }
-                tx.Commit();
-                ClearWriteWarning();
-            }
-            catch (Exception ex)
-            {
-                tx.Rollback();
-                LogWriteFailure(ex, "HistoryStore.UpsertAppDiskMinuteStats");
-            }
+            }, ex => LogWriteFailure(ex, "HistoryStore.UpsertAppDiskMinuteStats"));
+            if (ok) ClearWriteWarning();
         }
     }
 

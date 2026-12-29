@@ -89,20 +89,44 @@ public sealed partial class HistoryStore
                         """;
                     cmd.Parameters.AddWithValue("@from", FormatDateTime(from));
                     cmd.Parameters.AddWithValue("@to", FormatDateTime(to));
-                    double covered = 0;
-                    int count = 0;
+                    var intervals = new List<(DateTime Start, DateTime End)>();
                     using var reader = cmd.ExecuteReader();
                     while (reader.Read())
                     {
                         var start = ParseDateTime(reader.GetString(0));
                         var end = ParseDateTime(reader.GetString(1));
                         if (end <= start) continue;
-                        var overlap = (end < to ? end : to) - (start > from ? start : from);
-                        if (overlap.TotalSeconds <= 0) continue;
-                        covered += overlap.TotalSeconds;
-                        count++;
+                        var clampedStart = start > from ? start : from;
+                        var clampedEnd = end < to ? end : to;
+                        if (clampedEnd <= clampedStart) continue;
+                        intervals.Add((clampedStart, clampedEnd));
                     }
-                    sample.IntersectingSessionCount = count;
+                    sample.IntersectingSessionCount = intervals.Count;
+
+                    // R-H1:会话区间可能彼此重叠(历史异常残留/时钟回拨),直接累加 overlap 会虚高
+                    // CoveredSeconds 甚至超过窗口总秒数;按起点排序合并重叠区间后再累加覆盖秒数。
+                    double covered = 0;
+                    if (intervals.Count > 0)
+                    {
+                        intervals.Sort(static (a, b) => a.Start.CompareTo(b.Start));
+                        var currentStart = intervals[0].Start;
+                        var currentEnd = intervals[0].End;
+                        for (var i = 1; i < intervals.Count; i++)
+                        {
+                            var (nextStart, nextEnd) = intervals[i];
+                            if (nextStart <= currentEnd)
+                            {
+                                if (nextEnd > currentEnd) currentEnd = nextEnd;
+                            }
+                            else
+                            {
+                                covered += (currentEnd - currentStart).TotalSeconds;
+                                currentStart = nextStart;
+                                currentEnd = nextEnd;
+                            }
+                        }
+                        covered += (currentEnd - currentStart).TotalSeconds;
+                    }
                     sample.CoveredSeconds = covered;
                 }
 
@@ -148,10 +172,8 @@ public sealed partial class HistoryStore
         BeforeHistoryStoreLockForTesting?.Invoke();
         lock (_gate)
         {
-            SqliteTransaction? tx = null;
-            try
+            return TryExecuteInTransaction(tx =>
             {
-                tx = _connection.BeginTransaction();
                 using var cmd = _connection.CreateCommand();
                 cmd.Transaction = tx;
                 cmd.CommandText = """
@@ -194,7 +216,7 @@ public sealed partial class HistoryStore
                 var pOsWrite = cmd.Parameters.AddWithValue("@osWrite", 0L);
                 var pReadRatio = cmd.Parameters.AddWithValue("@readRatio", (object?)null);
                 var pWriteRatio = cmd.Parameters.AddWithValue("@writeRatio", (object?)null);
-                var pQuantum = cmd.Parameters.AddWithValue("@quantum", 0);
+                var pQuantum = cmd.Parameters.AddWithValue("@quantum", 0L);
                 var pComputed = cmd.Parameters.AddWithValue("@computed", string.Empty);
 
                 foreach (var r in rows)
@@ -217,15 +239,7 @@ public sealed partial class HistoryStore
                     pComputed.Value = FormatDateTime(r.ComputedAt);
                     cmd.ExecuteNonQuery();
                 }
-                tx.Commit();
-                return true;
-            }
-            catch (Exception ex)
-            {
-                try { tx?.Rollback(); } catch { /* 回滚失败已无法恢复,忽略 */ }
-                _logError(ex, "HistoryStore.UpsertReconciliations");
-                return false;
-            }
+            }, ex => _logError(ex, "HistoryStore.UpsertReconciliations"));
         }
     }
 
@@ -286,7 +300,7 @@ public sealed partial class HistoryStore
                         OsWriteBytes = reader.GetInt64(11),
                         ReadRatio = reader.IsDBNull(12) ? null : reader.GetDouble(12),
                         WriteRatio = reader.IsDBNull(13) ? null : reader.GetDouble(13),
-                        QuantizationBytes = reader.GetInt32(14),
+                        QuantizationBytes = reader.GetInt64(14),
                         ComputedAt = ParseDateTime(reader.GetString(15)),
                     });
                 }

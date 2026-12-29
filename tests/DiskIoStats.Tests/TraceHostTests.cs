@@ -377,9 +377,75 @@ public sealed class TraceHostTests
         Assert.IsTrue(usage.Contains("--parent-pid"), "Usage 应包含必需参数 --parent-pid");
         Assert.IsTrue(usage.Contains("--pipe-name"), "Usage 应包含可选参数 --pipe-name");
         Assert.IsTrue(usage.Contains("--nonce"), "Usage 应包含可选参数 --nonce");
+        Assert.IsTrue(usage.Contains("--stop-event"), "Usage 应包含可选参数 --stop-event");
         Assert.IsTrue(usage.Contains("--snapshot-interval"), "Usage 应包含 --snapshot-interval");
         Assert.IsTrue(usage.Contains("--retention-seconds"), "Usage 应包含 --retention-seconds");
         Assert.IsTrue(usage.Contains("--top-per-drive"), "Usage 应包含 --top-per-drive");
+    }
+
+    // ===== H-4:--stop-event 参数与停止事件优雅退出 =====
+
+    [TestMethod]
+    public void Parse_StopEventOption_IsParsedAndOptional()
+    {
+        var withEvent = TraceHostOptions.Parse(new[]
+        {
+            "--parent-pid", "1234",
+            "--stop-event", @"Local\DiskIoStats-TraceHost-Stop-1234-0123456789abcdef0123456789abcdef"
+        });
+        Assert.AreEqual(@"Local\DiskIoStats-TraceHost-Stop-1234-0123456789abcdef0123456789abcdef",
+            withEvent.StopEventName);
+
+        var withoutEvent = TraceHostOptions.Parse(new[] { "--parent-pid", "1234" });
+        Assert.IsNull(withoutEvent.StopEventName, "未传 --stop-event 时应为 null(保持向后兼容)");
+    }
+
+    [TestMethod]
+    public void Start_StopEventSignaled_TriggersManualStopExit()
+    {
+        var eventName = $@"Local\DiskIoStats-Test-Stop-{Guid.NewGuid():N}";
+        using var stopEvent = new EventWaitHandle(initialState: false, EventResetMode.ManualReset, eventName);
+
+        var opts = new TraceHostOptions
+        {
+            ParentPid = Environment.ProcessId,
+            EtwEnabled = false, // SMART-only 模式:不需要管理员 ETW 权限
+            StopEventName = eventName
+        };
+        var attributor = new EtwDiskIoAttributor(new ActualDiskAttributionSettings());
+        using var engine = new TraceHostEngine(opts, attributor);
+
+        Assert.IsTrue(engine.Start(), "SMART-only 模式应启动成功");
+        Assert.IsTrue(engine.IsRunning);
+
+        // 通过命名事件触发跨完整性级别优雅退出(正常情况 Launcher 侧置位)
+        stopEvent.Set();
+
+        var exitTask = Task.Run(() => engine.WaitForExit());
+        Assert.IsTrue(exitTask.Wait(TimeSpan.FromSeconds(5)),
+            "停止事件置位后应快速退出,不应等待 2s 父 PID 轮询周期");
+        Assert.AreEqual(HostExitReason.ManualStop, exitTask.Result);
+        Assert.IsFalse(engine.IsRunning);
+    }
+
+    [TestMethod]
+    public void Start_StopEventNotExisting_DegradesWithoutBlockingStart()
+    {
+        var opts = new TraceHostOptions
+        {
+            ParentPid = Environment.ProcessId,
+            EtwEnabled = false,
+            StopEventName = $@"Local\DiskIoStats-Test-Missing-{Guid.NewGuid():N}"
+        };
+        var attributor = new EtwDiskIoAttributor(new ActualDiskAttributionSettings());
+        using var engine = new TraceHostEngine(opts, attributor);
+
+        // 事件不存在时 TryOpenExisting 失败:应降级忽略,继续靠父 PID 轮询,不阻断启动
+        Assert.IsTrue(engine.Start(), "停止事件不存在不应阻断启动");
+        Assert.IsTrue(engine.IsRunning);
+
+        engine.Stop(HostExitReason.ManualStop);
+        Assert.IsFalse(engine.IsRunning);
     }
 
     // ===== 快照单飞与异常边界(工作包 B P1-3)=====

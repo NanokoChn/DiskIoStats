@@ -1,5 +1,6 @@
 using System.IO;
 using DiskIoStats.History;
+using Microsoft.Data.Sqlite;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace DiskIoStats.Tests;
@@ -204,6 +205,100 @@ public class HistoryStoreReconcileTests
 
         Assert.IsFalse(s.Available);
     }
+    // ===== M-12:写入规范化与历史未规范化 disk_id 行的查询兼容 =====
+
+    /// <summary>绕过 UpsertDiskMinuteStats 的规范化,直接按历史原样写入 disk_minute_stats 行。</summary>
+    private static void InsertRawDiskMinuteRows(
+        string dbPath,
+        params (long SessionId, string DiskId, DateTime MinuteStart, long Read, long Write)[] rows)
+    {
+        using var conn = new SqliteConnection($"Data Source={dbPath};Pooling=False");
+        conn.Open();
+        foreach (var r in rows)
+        {
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = """
+                INSERT INTO disk_minute_stats
+                    (session_id, disk_id, minute_start, read_bytes, write_bytes,
+                     peak_read_bps, peak_write_bps, avg_read_bps, avg_write_bps, sample_count)
+                VALUES
+                    (@sid, @disk, @minute, @rb, @wb, @rb, @wb, @rb, @wb, 1);
+                """;
+            cmd.Parameters.AddWithValue("@sid", r.SessionId);
+            cmd.Parameters.AddWithValue("@disk", r.DiskId);
+            cmd.Parameters.AddWithValue("@minute", r.MinuteStart.ToString("yyyy-MM-ddTHH:mm:ss"));
+            cmd.Parameters.AddWithValue("@rb", r.Read);
+            cmd.Parameters.AddWithValue("@wb", r.Write);
+            cmd.ExecuteNonQuery();
+        }
+    }
+
+    [TestMethod]
+    public void UpsertDiskMinuteStats_NormalizesDriveLetterBeforeWriting()
+    {
+        // M-12:新写入的盘符统一规范化为 "C:" 形态;非盘符标识(如 "应用")规范化后保持原样。
+        using var store = new HistoryStore(_tempDir);
+        var sid = store.BeginSession();
+        var start = new DateTime(2026, 9, 21, 10, 1, 0);
+        store.UpsertDiskMinuteStats(new[]
+        {
+            Row(sid, "c:\\", start, 100, 200),
+            Row(sid, "应用", start, 1, 2),
+        });
+        store.EndSession();
+
+        var summaries = store.QueryDiskSessionSummaries(sid);
+        Assert.IsTrue(summaries.Any(s => s.DiskId == "C:"), "盘符写入前应规范化为 C:");
+        Assert.IsTrue(summaries.Any(s => s.DiskId == "应用"), "非盘符标识不得被规范化破坏");
+    }
+
+    [TestMethod]
+    public void QueryOsWindowSample_AndTrendHours_MatchLegacyDiskIdRows()
+    {
+        // M-12:历史库可能存有未规范化的 "C:\" 与 "c:" 行,查询侧必须在 SQL 内按同一规则
+        // (去空白/去尾部斜杠/转大写)归一后再匹配,两种旧写法都要命中求和,不能漏算。
+        using var store = new HistoryStore(_tempDir);
+        var minute = new DateTime(2026, 9, 21, 10, 1, 0);
+        InsertRawDiskMinuteRows(
+            Path.Combine(_tempDir, "history.db"),
+            (0, "C:\\", minute, 1_000, 2_000),
+            (0, "c:", minute, 3_000, 4_000),
+            (0, "D:", minute, 500, 500));
+
+        var sample = store.QueryOsWindowSample(new[] { "C:" }, minute, minute.AddMinutes(5));
+        Assert.IsTrue(sample.Available);
+        Assert.AreEqual(4_000, sample.ReadBytes, "历史 \"C:\\\" 与 \"c:\" 行都要命中求和");
+        Assert.AreEqual(6_000, sample.WriteBytes);
+
+        var trend = store.QueryDiskTrendHours(new[] { "C:" }, minute, minute.AddMinutes(5));
+        var point = trend.Points.Single();
+        Assert.AreEqual(4_000L, point.ReadBytes);
+        Assert.AreEqual(6_000L, point.WriteBytes);
+    }
+
+    [TestMethod]
+    public void QueryDiskMinuteTrend_NormalizesDiskIdAndMatchesLegacyTrailingSlashRows()
+    {
+        // M-7:QueryDiskMinuteTrend 与写侧/其他查询同规则归一,历史 "c:\" 行与规范 "C:" 行
+        // 均能按任意大小写/尾斜杠写法查回。
+        using var store = new HistoryStore(_tempDir);
+        var minute = new DateTime(2026, 9, 21, 10, 1, 0);
+        InsertRawDiskMinuteRows(
+            Path.Combine(_tempDir, "history.db"),
+            (5, "c:\\", minute, 1_000, 2_000),
+            (5, "C:", minute.AddMinutes(1), 3_000, 4_000));
+
+        var byLowerWithSlash = store.QueryDiskMinuteTrend(5, "c:\\");
+        Assert.AreEqual(2, byLowerWithSlash.Count, "小写带尾斜杠查询应命中历史 \"c:\\\" 与规范 \"C:\" 两行");
+        Assert.AreEqual(1_000L, byLowerWithSlash[0].ReadBytes);
+        Assert.AreEqual(3_000L, byLowerWithSlash[1].ReadBytes);
+
+        var byCanonical = store.QueryDiskMinuteTrend(5, "C:");
+        Assert.AreEqual(2, byCanonical.Count, "规范 \"C:\" 查询应兼容历史 \"c:\\\" 行");
+        Assert.AreEqual(1_000L, byCanonical[0].ReadBytes);
+        Assert.AreEqual(3_000L, byCanonical[1].ReadBytes);
+    }
+
     // ===== io_reconciliation 表:建表、幂等覆盖、状态往返、随 SMART 一起清理 =====
 
     private static ReconciliationRecord Rec(string serial, DateTime from, DateTime to,

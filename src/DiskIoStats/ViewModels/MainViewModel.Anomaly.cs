@@ -226,11 +226,41 @@ public partial class MainViewModel
     /// <summary>
     /// 串行化异常持久化(H-01):通过 SemaphoreSlim 保证多次写盘按发起顺序执行,
     /// 避免乱序覆盖较新状态。深快照已在调用方完成,此处仅负责顺序写盘。
-    /// BUG3 修复:接收 CancellationToken,Dispose 时取消避免 use-after-dispose。
+    /// P2R-H4:使用独立的 _anomalyPersistCts(不再复用 _cts),并把任务登记到
+    /// _anomalyPersistTasks;Dispose 时 _cts.Cancel() 不会取消已排队的用户操作写盘,
+    /// 待有界 drain 完成后再释放 HistoryStore。
     /// </summary>
-    private async Task PersistAnomalyHistoryAsync(List<AnomalyEvent> historyCopy)
+    private Task PersistAnomalyHistoryAsync(List<AnomalyEvent> historyCopy)
     {
-        var token = _cts.Token;
+        Task task;
+        lock (_anomalyPersistTasksGate)
+        {
+            if (_disposing)
+            {
+                // Dispose 已开始:不再接受新任务,已入队任务由 Dispose 统一 drain。
+                return Task.CompletedTask;
+            }
+            task = PersistAnomalyHistoryCoreAsync(historyCopy);
+            _anomalyPersistTasks.Add(task);
+        }
+
+        _ = task.ContinueWith(
+            completedTask =>
+            {
+                lock (_anomalyPersistTasksGate)
+                {
+                    _anomalyPersistTasks.Remove(completedTask);
+                }
+            },
+            CancellationToken.None,
+            TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
+        return task;
+    }
+
+    private async Task PersistAnomalyHistoryCoreAsync(List<AnomalyEvent> historyCopy)
+    {
+        var token = _anomalyPersistCts.Token;
         var acquired = false;
         try
         {
@@ -242,7 +272,7 @@ public partial class MainViewModel
             await Task.Run(() => _historyStore.UpsertAnomalyEvents(historyCopy), token)
                 .ConfigureAwait(false);
         }
-        catch (OperationCanceledException) { /* Dispose 取消,正常退出 */ }
+        catch (OperationCanceledException) { /* Dispose 在 drain 后取消,正常退出 */ }
         finally
         {
             if (acquired) _anomalyPersistGate.Release();
@@ -787,12 +817,15 @@ public partial class MainViewModel
 
     private static bool IsSameApplicationRule(ApplicationAnomalyRuleSettings left, ApplicationAnomalyRuleSettings right)
     {
-        if (!string.IsNullOrWhiteSpace(left.ExecutablePath) || !string.IsNullOrWhiteSpace(right.ExecutablePath))
+        // R-M6:两侧统一 Trim 后比较,与 SettingsStore 规范化及检测器规则匹配口径一致。
+        var leftPath = left.ExecutablePath?.Trim();
+        var rightPath = right.ExecutablePath?.Trim();
+        if (!string.IsNullOrWhiteSpace(leftPath) || !string.IsNullOrWhiteSpace(rightPath))
         {
-            return string.Equals(left.ExecutablePath, right.ExecutablePath, StringComparison.OrdinalIgnoreCase);
+            return string.Equals(leftPath, rightPath, StringComparison.OrdinalIgnoreCase);
         }
 
-        return string.Equals(left.ProcessName, right.ProcessName, StringComparison.OrdinalIgnoreCase);
+        return string.Equals(left.ProcessName?.Trim(), right.ProcessName?.Trim(), StringComparison.OrdinalIgnoreCase);
     }
 
     /// <param name="clearDetectorBinding">
@@ -821,7 +854,10 @@ public partial class MainViewModel
         {
             _anomalyDetector.ClearActiveEventId(ev);
         }
-        _historyStore.UpsertAnomalyEvents(_anomalyHistory);
+        // M-23:用户操作写盘统一经 _anomalyPersistGate 串行(深快照 + 线程池写入),
+        // 不再在 UI 线程同步写 SQLite,也避免被已排队的旧快照后台写入覆盖回 Active。
+        var historyCopy = _anomalyHistory.Select(CloneAnomalyEvent).ToList();
+        _ = PersistAnomalyHistoryAsync(historyCopy);
         RefreshAnomalyEventViewModels();
         RefreshAnomalyStatusBarText();
     }

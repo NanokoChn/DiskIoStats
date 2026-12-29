@@ -6,6 +6,7 @@ using DiskIoStats.Config;
 using DiskIoStats.Helpers;
 using DiskIoStats.History;
 using DiskIoStats.Ipc;
+using DiskIoStats.Models;
 using DiskIoStats.ViewModels;
 using IpcSmartSnapshotRecord = DiskIoStats.Attribution.Contracts.SmartSnapshotRecord;
 
@@ -108,6 +109,26 @@ public sealed class MainViewModelSmartTests
         Assert.AreEqual("NVMe", records[0].Transport);
         // LogicalDrives 应为 JSON 数组字符串
         Assert.IsTrue(records[0].LogicalDrives.Contains("C:"), "LogicalDrives 应包含盘符 C:");
+    }
+
+    /// <summary>
+    /// M-24 完成契约:await RefreshSmartAsync() 返回时后台落库与游标推进必须已经完成,
+    /// 保证后续轮次/测试立即查 DB 与游标状态一致。
+    /// </summary>
+    [TestMethod]
+    public async Task RefreshSmartAsync_AwaitCompletesPersistenceAndCursorAdvance()
+    {
+        var (vm, client) = CreateViewModelWithSmart();
+        var hostId = Guid.NewGuid();
+        client.GetStatusResult = new TraceHostStatus { HostInstanceId = hostId };
+        client.GetSmartSnapshotsResult = new[] { MakeSnapshot(hostId, 7, "SN-AWAIT", 10) };
+
+        await vm.RefreshSmartAsync();
+
+        var records = vm.HistoryStore.QuerySmartSnapshots("SN-AWAIT", DateTime.MinValue, DateTime.MaxValue);
+        Assert.AreEqual(1, records.Count, "await 返回时应已完成快照落库");
+        Assert.AreEqual(7L, (long)GetPrivateField(vm, "_smartLastSequenceNumber")!,
+            "await 返回时应已完成游标推进");
     }
 
     [TestMethod]
@@ -857,6 +878,90 @@ public sealed class MainViewModelSmartTests
             "失败回滚不得从内存移除原有抑制规则");
     }
 
+    // ===== P2R-H4:异常用户操作写盘不得因关窗取消而丢失 =====
+
+    [TestMethod]
+    public void AcknowledgeAnomaly_ImmediatelyDispose_PersistsUserAction()
+    {
+        var vm = new MainViewModel(historyBaseDirectory: _tempDir);
+        vm.ApplySettings(new AppSettings
+        {
+            CsvExportEnabled = false,
+            AnomalyRules = new AnomalyRuleSettings
+            {
+                Enabled = true,
+                BurstWriteBytes = 100,
+                BurstReadBytes = long.MaxValue,
+                BurstWindowMinutes = 10,
+                SustainedHighWriteBytesPerSec = long.MaxValue,
+                SustainedHighReadBytesPerSec = long.MaxValue,
+                LowSustainedWriteBytesPerSec = long.MaxValue
+            }
+        });
+
+        vm.UpdateAnomalies(new[] { new DiskSample("C:", 0, 120, DateTime.Now) });
+        var item = vm.AnomalyEvents.FirstOrDefault();
+        Assert.IsNotNull(item, "前置条件:应产生一条异常事件");
+        var eventId = item!.Id;
+        Assert.AreEqual(AnomalyStatus.Active, item.Status);
+
+        // 用户点击"确认"后立即关窗(Dispose):旧实现复用 _cts.Token 会取消排队写盘,
+        // 导致确认状态丢失,重新打开历史仍显示 Active。
+        vm.AcknowledgeAnomalyCommand.Execute(item);
+        vm.Dispose();
+
+        using var reopened = new HistoryStore(_tempDir);
+        var persisted = reopened.QueryAnomalyEvents(DateTime.MinValue, DateTime.MaxValue)
+            .SingleOrDefault(e => e.Id == eventId);
+        Assert.IsNotNull(persisted, "确认后立即 Dispose 不得丢失事件写盘");
+        Assert.AreEqual(AnomalyStatus.Acknowledged, persisted!.Status, "用户确认状态必须落库");
+        Assert.AreEqual(AnomalyUserActions.Acknowledge, persisted.UserAction);
+        Assert.IsNotNull(persisted.UserActionAt);
+    }
+
+    // ===== P2R-H3:SMART 禁用与在途后台刷新并发 =====
+
+    [TestMethod]
+    public async Task SmartDisable_ConcurrentWithInFlightRefresh_DoesNotThrowOrResurrectMemoryState()
+    {
+        var vm = new MainViewModel(historyBaseDirectory: _tempDir);
+        vm.ApplySettings(new AppSettings
+        {
+            CsvExportEnabled = false,
+            Smart = new SmartSettings { Enabled = true, PollIntervalSeconds = 3600 },
+            ActualDiskAttribution = new ActualDiskAttributionSettings { Enabled = false }
+        });
+        var client = new BlockingSmartIpcClient();
+        vm.SetIpcClientForTesting(client, hostRunning: true);
+        client.Snapshots = new[] { MakeSnapshot(Guid.NewGuid(), 1, "SN-RACE", 82) };
+
+        var refreshTask = vm.RefreshSmartAsync();
+        await client.EnteredTask.WaitAsync(TimeSpan.FromSeconds(5));
+
+        // 禁用 SMART(Enabled true→false):同步分支立即递增代次并清空检测器易失状态。
+        var disabled = new AppSettings
+        {
+            CsvExportEnabled = false,
+            Smart = new SmartSettings { Enabled = false, PollIntervalSeconds = 3600 },
+            ActualDiskAttribution = new ActualDiskAttributionSettings { Enabled = false }
+        };
+        var disableTask = vm.UpdateRuntimeSettingsAsync(disabled);
+
+        // 放行被阻塞的 IPC 响应,让禁用前发起的在途刷新继续执行后台落库/检测链路。
+        client.ReleaseResponse();
+        await Task.WhenAll(refreshTask, disableTask).WaitAsync(TimeSpan.FromSeconds(15));
+        vm.Dispose();
+
+        var detector = (SmartWearDetector)GetPrivateField(vm, "_smartWearDetector")!;
+        var statesField = typeof(SmartWearDetector).GetField("_states",
+            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+        Assert.IsNotNull(statesField, "SmartWearDetector 应保留 _states 字段");
+        var states = (System.Collections.IDictionary)statesField!.GetValue(detector)!;
+        Assert.AreEqual(0, states.Count, "SMART 禁用后在途检测不得复活检测器内存状态");
+        Assert.AreEqual(false, (bool)GetPrivateField(vm, "_smartAlertHydrated")!,
+            "SMART 禁用后 hydration 标记不得被在途检测置回 true");
+    }
+
     // ===== 辅助方法 =====
 
     private static void SetPrivateField(object target, string fieldName, object? value)
@@ -939,6 +1044,55 @@ public sealed class MainViewModelSmartTests
         }
 
         public Task<ProtocolInfo?> GetProtocolInfoAsync(CancellationToken ct = default) => Task.FromResult<ProtocolInfo?>(null);
+
+        public Task<bool> StopAsync(CancellationToken ct = default) => Task.FromResult(true);
+
+        public void Disconnect() { }
+
+        public void Dispose() { }
+    }
+
+    /// <summary>
+    /// P2R-H3 并发测试专用替身:GetSmartSnapshotsAsync 进入后阻塞在可控门闩上,
+    /// 让测试在"IPC 在途"窗口内触发 SMART 禁用,再放行验证在途检测不复活内存状态。
+    /// </summary>
+    private sealed class BlockingSmartIpcClient : IIpcClient
+    {
+        private readonly TaskCompletionSource _entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource _release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public Task EnteredTask => _entered.Task;
+        public void ReleaseResponse() => _release.TrySetResult();
+
+        public IReadOnlyList<IpcSmartSnapshotRecord> Snapshots { get; set; }
+            = Array.Empty<IpcSmartSnapshotRecord>();
+
+        public bool IsConnected => true;
+        public ProtocolInfo? ProtocolInfo { get; set; }
+        public string? LastError { get; set; }
+
+        public Task<bool> ConnectAsync(string pipeName, string nonce, int timeoutMs = IpcProtocol.ConnectTimeoutMs)
+        {
+            LastError = null;
+            return Task.FromResult(true);
+        }
+
+        public Task<TraceHostStatus?> GetStatusAsync(CancellationToken ct = default)
+            => Task.FromResult<TraceHostStatus?>(null);
+
+        public Task<IReadOnlyList<SnapshotRecord>> GetSnapshotsAsync(long afterSequence, CancellationToken ct = default)
+            => Task.FromResult<IReadOnlyList<SnapshotRecord>>(Array.Empty<SnapshotRecord>());
+
+        public async Task<IReadOnlyList<IpcSmartSnapshotRecord>> GetSmartSnapshotsAsync(
+            long afterSequence, CancellationToken ct = default)
+        {
+            _entered.TrySetResult();
+            await _release.Task.WaitAsync(ct).ConfigureAwait(false);
+            return Snapshots;
+        }
+
+        public Task<ProtocolInfo?> GetProtocolInfoAsync(CancellationToken ct = default)
+            => Task.FromResult<ProtocolInfo?>(null);
 
         public Task<bool> StopAsync(CancellationToken ct = default) => Task.FromResult(true);
 

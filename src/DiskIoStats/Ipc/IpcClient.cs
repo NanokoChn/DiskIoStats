@@ -1,9 +1,11 @@
 using System.IO;
 using System.IO.Pipes;
+using System.Runtime.InteropServices;
 using System.Text.Json;
 using DiskIoStats.Attribution.Contracts;
 using DiskIoStats.Helpers;
 using DiskIoStats.Localization;
+using Microsoft.Win32.SafeHandles;
 
 namespace DiskIoStats.Ipc;
 
@@ -66,6 +68,13 @@ public sealed class IpcClient : IIpcClient
     /// <summary>最后一次握手返回的协议信息(诊断用)。</summary>
     public ProtocolInfo? ProtocolInfo { get; private set; }
 
+    /// <summary>
+    /// 期望的 TraceHost 服务端 PID(可选)。设置后 ConnectAsync 在连接成功、执行握手前校验
+    /// 管道服务端进程 PID;调用失败或不匹配时立即清理连接并返回 false(防止同用户其他进程伪装管道)。
+    /// 不放入 IIpcClient 接口,避免破坏测试 mock。
+    /// </summary>
+    public int? ExpectedServerPid { get; set; }
+
     /// <summary>最后一次错误信息(诊断用,供 UI 显示故障原因)。
     /// WP3:不含原始 ex.Message(不安全且可能含路径/管道名),仅含异常类型名和 HResult。
     /// 完整异常写本地 ErrorLogger,不暴露给 UI。</summary>
@@ -90,7 +99,9 @@ public sealed class IpcClient : IIpcClient
             Disconnect();
 
             // 连接管道
-            _stream = new NamedPipeClientStream(".", pipeName, PipeDirection.InOut, PipeOptions.Asynchronous);
+            // C-1:CurrentUserOnly 仅允许连接当前用户创建的管道实例
+            _stream = new NamedPipeClientStream(".", pipeName, PipeDirection.InOut,
+                PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
             await _stream.ConnectAsync(timeoutMs);
 
             if (!_stream.IsConnected)
@@ -98,6 +109,15 @@ public sealed class IpcClient : IIpcClient
                 LastError = L.Get("Ipc.Error.PipeConnectFailed");
                 _stream.Dispose();
                 _stream = null;
+                return false;
+            }
+
+            // C-1:握手前校验服务端进程 PID,防止同用户其他进程伪装 TraceHost 管道
+            if (ExpectedServerPid.HasValue && !IsExpectedServerProcess(_stream))
+            {
+                // LastError 不包含原始路径/管道名,仅错误码标记
+                LastError = L.Format("Ipc.Error.HandshakeFailed", "ServerPidMismatch");
+                CleanupStream();
                 return false;
             }
 
@@ -127,6 +147,30 @@ public sealed class IpcClient : IIpcClient
             return false;
         }
     }
+
+    /// <summary>
+    /// 校验管道服务端进程 PID 是否等于 <see cref="ExpectedServerPid"/>。
+    /// 查询失败或 PID 不匹配返回 false(调用方按拒绝处理)。
+    /// </summary>
+    private bool IsExpectedServerProcess(NamedPipeClientStream stream)
+    {
+        try
+        {
+            if (!GetNamedPipeServerProcessId(stream.SafePipeHandle, out var serverPid))
+            {
+                return false;
+            }
+            return serverPid == (uint)ExpectedServerPid!.Value;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetNamedPipeServerProcessId(SafePipeHandle pipe, out uint serverProcessId);
 
     /// <summary>执行 nonce 握手。</summary>
     private async Task<bool> PerformHandshakeAsync(string nonce)

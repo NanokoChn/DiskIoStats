@@ -67,13 +67,20 @@
        WPF 无 ProjectReference 到 TraceHost(避免拉入其依赖和 manifest),故 publish 时需显式构建+复制。
        TraceHostLauncher.FindTraceHostPath 优先查找同目录,部署后能直接定位。 -->
   <Target Name="CopyTraceHostToPublish" AfterTargets="Publish" Condition="'$(Configuration)' == 'Release'">
-    <!-- 构建 TraceHost(Release,framework-dependent,清除父项目继承的 RID 和 SelfContained) -->
+    <!-- P2R-M4:Restore 与 Build 拆为两次独立 MSBuild 调用,已有 project.assets.json 且未禁用还原时跳过 Restore;
+         同时清除继承自父项目的单文件发布选项,保持 TraceHost 为 framework-dependent 辅助进程。 -->
+    <MSBuild Projects="..\DiskIoStats.TraceHost\DiskIoStats.TraceHost.csproj"
+             Targets="Restore"
+             Condition="'$(NoRestore)' != 'true' And !Exists('..\DiskIoStats.TraceHost\obj\project.assets.json')"
+             Properties="Configuration=Release;RuntimeIdentifier=;SelfContained=false;PublishSingleFile=false;EnableCompressionInSingleFile=false;IncludeNativeLibrariesForSelfExtract=false" />
+    <!-- 构建 TraceHost(Release,framework-dependent,清除父项目继承的 RID 与 SelfContained) -->
     <MSBuild Projects="..\DiskIoStats.TraceHost\DiskIoStats.TraceHost.csproj"
              Targets="Build"
-             Properties="Configuration=Release;RuntimeIdentifier=;SelfContained=false" />
-    <!-- 复制 TraceHost 输出到 publish 目录(exe + 依赖 dll + runtimes 子目录) -->
+             Properties="Configuration=Release;RuntimeIdentifier=;SelfContained=false;PublishSingleFile=false;EnableCompressionInSingleFile=false;IncludeNativeLibrariesForSelfExtract=false" />
+    <!-- 复制 TraceHost 输出到 publish 目录(exe + 依赖 dll + runtimes 子目录;M-20:排除调试符号 *.pdb) -->
     <ItemGroup>
-      <TraceHostOutput Include="..\DiskIoStats.TraceHost\bin\Release\net8.0-windows\**\*.*" />
+      <TraceHostOutput Include="..\DiskIoStats.TraceHost\bin\Release\net8.0-windows\**\*.*"
+                       Exclude="..\DiskIoStats.TraceHost\bin\Release\net8.0-windows\**\*.pdb" />
     </ItemGroup>
     <Copy SourceFiles="@(TraceHostOutput)"
           DestinationFolder="$(PublishDir)%(RecursiveDir)"

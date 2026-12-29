@@ -450,7 +450,380 @@ public sealed class IpcServerTests
         }
     }
 
+    // ===== C-1:管道名与 nonce 解耦 + 对端 PID 强绑定 =====
+
+    [TestMethod]
+    public async Task PipeName_IsBareAndDoesNotContainNonce_StillHandshakes()
+    {
+        var pipeName = UniquePipeName();
+        var nonce = ValidNonce();
+        var handler = new FakeRequestHandler();
+        using var server = new IpcServer(pipeName, nonce, handler);
+
+        Assert.AreEqual(pipeName, server.PipeName, "PipeName 应保持裸管道名");
+        Assert.IsFalse(server.PipeName.StartsWith(@"\\.\pipe\", StringComparison.Ordinal),
+            "PipeName 不应带 \\\\.\\pipe\\ 前缀");
+        Assert.IsFalse(server.PipeName.Contains(nonce, StringComparison.Ordinal),
+            "PipeName 不应包含握手 nonce");
+
+        server.Start();
+        try
+        {
+            await using var client = await ConnectAndHandshakeAsync(pipeName, nonce);
+            var request = new IpcRequest(IpcRequestKind.GetStatus);
+            await IpcFrame.WriteJsonFrameAsync(client, request,
+                IpcProtocol.MaxRequestPayloadBytes, JsonOptions, default);
+            var response = await IpcFrame.ReadJsonFrameAsync<IpcResponse>(client,
+                IpcProtocol.MaxResponsePayloadBytes, JsonOptions, default);
+            Assert.IsNotNull(response);
+            Assert.AreEqual(IpcResponseKind.Status, response!.Kind);
+        }
+        finally
+        {
+            server.Stop();
+        }
+    }
+
+    [TestMethod]
+    public async Task HandleConnection_ExpectedParentPidMismatch_RejectsBeforeHandshake()
+    {
+        var pipeName = UniquePipeName();
+        var nonce = ValidNonce();
+        var handler = new FakeRequestHandler();
+        using var server = new IpcServer(pipeName, nonce, handler, expectedParentPid: Environment.ProcessId);
+        // 第一次连接模拟非期望父 PID,之后的连接模拟期望父 PID(当前测试进程)
+        var connectionCount = 0;
+        server.ClientPidResolverForTesting = _ =>
+            Interlocked.Increment(ref connectionCount) == 1
+                ? Environment.ProcessId + 12345
+                : Environment.ProcessId;
+        server.Start();
+
+        try
+        {
+            Assert.IsFalse(await TryHandshakeAsync(pipeName, nonce),
+                "非期望父进程的连接应在握手前被拒绝关闭");
+            Assert.IsTrue(server.IsRunning, "拒绝单个非法连接不应终止服务端监听");
+
+            // 加强:被拒绝后,期望父 PID 的正常客户端仍应能完成握手并请求成功
+            await using var client = await ConnectAndHandshakeAsync(pipeName, nonce);
+            var request = new IpcRequest(IpcRequestKind.GetStatus);
+            await IpcFrame.WriteJsonFrameAsync(client, request,
+                IpcProtocol.MaxRequestPayloadBytes, JsonOptions, default);
+            var response = await IpcFrame.ReadJsonFrameAsync<IpcResponse>(client,
+                IpcProtocol.MaxResponsePayloadBytes, JsonOptions, default);
+            Assert.IsNotNull(response, "拒绝非法连接后正常客户端应收到响应");
+            Assert.AreEqual(IpcResponseKind.Status, response!.Kind);
+            Assert.AreEqual(FakeRequestHandler.FakeEventsProcessed, response.Status!.EventsProcessed);
+        }
+        finally
+        {
+            server.Stop();
+        }
+    }
+
+    [TestMethod]
+    public async Task HandleConnection_ClientPidUnavailable_RejectsBeforeHandshake()
+    {
+        var pipeName = UniquePipeName();
+        var nonce = ValidNonce();
+        var handler = new FakeRequestHandler();
+        using var server = new IpcServer(pipeName, nonce, handler, expectedParentPid: Environment.ProcessId);
+        // 模拟 PID 查询失败(返回 null):按失败关闭处理,不得放行
+        server.ClientPidResolverForTesting = _ => null;
+        server.Start();
+
+        try
+        {
+            Assert.IsFalse(await TryHandshakeAsync(pipeName, nonce),
+                "无法解析对端 PID 时应拒绝连接");
+        }
+        finally
+        {
+            server.Stop();
+        }
+    }
+
+    [TestMethod]
+    public async Task Handshake_ExpectedParentPidMatchesCurrentProcess_Succeeds()
+    {
+        // 走真实 Win32 GetNamedPipeClientProcessId:同进程客户端 PID == 当前测试进程 PID
+        var pipeName = UniquePipeName();
+        var nonce = ValidNonce();
+        var handler = new FakeRequestHandler();
+        using var server = new IpcServer(pipeName, nonce, handler, expectedParentPid: Environment.ProcessId);
+        server.Start();
+
+        try
+        {
+            await using var client = await ConnectAndHandshakeAsync(pipeName, nonce);
+            Assert.IsNotNull(client);
+        }
+        finally
+        {
+            server.Stop();
+        }
+    }
+
+    // ===== H-3:单实例管道复用 / 握手超时恢复 =====
+
+    [TestMethod]
+    public async Task MultipleSequentialConnections_ReuseSinglePipeInstance()
+    {
+        var pipeName = UniquePipeName();
+        var nonce = ValidNonce();
+        var handler = new FakeRequestHandler();
+        using var server = new IpcServer(pipeName, nonce, handler);
+        server.Start();
+
+        try
+        {
+            for (var i = 0; i < 3; i++)
+            {
+                await using var client = await ConnectAndHandshakeAsync(pipeName, nonce);
+                var request = new IpcRequest(IpcRequestKind.GetStatus);
+                await IpcFrame.WriteJsonFrameAsync(client, request,
+                    IpcProtocol.MaxRequestPayloadBytes, JsonOptions, default);
+                var response = await IpcFrame.ReadJsonFrameAsync<IpcResponse>(client,
+                    IpcProtocol.MaxResponsePayloadBytes, JsonOptions, default);
+
+                Assert.IsNotNull(response, $"第 {i + 1} 次连接应收到响应");
+                Assert.AreEqual(IpcResponseKind.Status, response!.Kind, $"第 {i + 1} 次连接响应类型");
+                Assert.IsTrue(server.IsRunning, "复用同一管道实例期间服务端应持续运行");
+            }
+        }
+        finally
+        {
+            server.Stop();
+        }
+    }
+
+    [TestMethod]
+    public async Task Handshake_SilentClient_TimesOutAndListenerRecovers()
+    {
+        var pipeName = UniquePipeName();
+        var nonce = ValidNonce();
+        var handler = new FakeRequestHandler();
+        using var server = new IpcServer(pipeName, nonce, handler);
+        server.Start();
+
+        try
+        {
+            // 第一个客户端:连接后不发送任何握手数据,模拟卡死/恶意连接
+            await using var silent = new NamedPipeClientStream(".", pipeName,
+                PipeDirection.InOut, PipeOptions.Asynchronous);
+            await silent.ConnectAsync(IpcProtocol.ConnectTimeoutMs);
+
+            // 验证点:静默连接在 HandshakeTimeoutMs 后被服务端关闭,监听线程不退出、不永久阻塞,
+            // 后续正常客户端仍可完成握手并请求成功。
+            // 用有界轮询代替固定延时,避免慢机抖动导致偶发失败(总预算 HandshakeTimeoutMs + 5s)。
+            var deadline = DateTime.UtcNow.AddMilliseconds(IpcProtocol.HandshakeTimeoutMs + 5000);
+            NamedPipeClientStream? client = null;
+            Exception? lastError = null;
+            while (client == null && DateTime.UtcNow < deadline)
+            {
+                NamedPipeClientStream? candidate = null;
+                try
+                {
+                    candidate = new NamedPipeClientStream(".", pipeName,
+                        PipeDirection.InOut, PipeOptions.Asynchronous);
+                    await candidate.ConnectAsync(IpcProtocol.ConnectTimeoutMs);
+
+                    var handshake = new HandshakeRequest(IpcProtocol.Version, nonce);
+                    await IpcFrame.WriteJsonFrameAsync(candidate, handshake,
+                        IpcProtocol.MaxRequestPayloadBytes, JsonOptions, default);
+                    var handshakeResp = await IpcFrame.ReadJsonFrameAsync<HandshakeResponse>(candidate,
+                        IpcProtocol.MaxResponsePayloadBytes, JsonOptions, default);
+                    if (handshakeResp?.OK == true)
+                    {
+                        client = candidate;
+                        candidate = null;
+                    }
+                    else
+                    {
+                        lastError = new InvalidOperationException("握手响应未成功");
+                    }
+                }
+                catch (Exception ex)
+                {
+                    lastError = ex;
+                }
+                finally
+                {
+                    if (candidate != null)
+                    {
+                        await candidate.DisposeAsync();
+                    }
+                }
+
+                if (client == null)
+                {
+                    await Task.Delay(200);
+                }
+            }
+
+            Assert.IsNotNull(client, $"握手超时后服务端未在预算内恢复: {lastError}");
+            await using var validClient = client!;
+            var request = new IpcRequest(IpcRequestKind.GetStatus);
+            await IpcFrame.WriteJsonFrameAsync(validClient, request,
+                IpcProtocol.MaxRequestPayloadBytes, JsonOptions, default);
+            var response = await IpcFrame.ReadJsonFrameAsync<IpcResponse>(validClient,
+                IpcProtocol.MaxResponsePayloadBytes, JsonOptions, default);
+
+            Assert.IsNotNull(response, "握手超时后服务端应恢复并可处理新连接");
+            Assert.AreEqual(IpcResponseKind.Status, response!.Kind);
+        }
+        finally
+        {
+            server.Stop();
+        }
+    }
+
+    // ===== M-9: 超大 GetSnapshots 响应自动缩小批次数 =====
+
+    [TestMethod]
+    public async Task Request_GetSnapshots_OversizedBatch_ShrinksPrefixInsteadOfError()
+    {
+        var pipeName = UniquePipeName();
+        var nonce = ValidNonce();
+        var handler = new FakeRequestHandler();
+        // 每条约 700KB,3 条合计 >1MB;服务端应按前缀缩小批次而不是返回 ResponseTooLarge
+        handler.AddSnapshot(CreateSnapshotWithTopFiles(sequence: 1, fileCount: 300, pathLength: 2300));
+        handler.AddSnapshot(CreateSnapshotWithTopFiles(sequence: 2, fileCount: 300, pathLength: 2300));
+        handler.AddSnapshot(CreateSnapshotWithTopFiles(sequence: 3, fileCount: 300, pathLength: 2300));
+
+        using var server = new IpcServer(pipeName, nonce, handler);
+        server.Start();
+
+        try
+        {
+            await using var client = await ConnectAndHandshakeAsync(pipeName, nonce);
+            var after = 0L;
+            var fetched = new List<long>();
+            for (var round = 0; round < 3; round++)
+            {
+                var request = new IpcRequest(IpcRequestKind.GetSnapshots, AfterSequence: after);
+                await IpcFrame.WriteJsonFrameAsync(client, request,
+                    IpcProtocol.MaxRequestPayloadBytes, JsonOptions, default);
+
+                var response = await IpcFrame.ReadJsonFrameAsync<IpcResponse>(client,
+                    IpcProtocol.MaxResponsePayloadBytes, JsonOptions, default);
+
+                Assert.IsNotNull(response);
+                Assert.AreEqual(IpcResponseKind.Snapshots, response!.Kind, "应返回缩小后的快照批次而非 ResponseTooLarge");
+                Assert.IsNotNull(response.Snapshots);
+                Assert.IsTrue(response.Snapshots!.Count > 0, "每批至少返回 1 条以推进游标");
+                Assert.IsTrue(response.Snapshots.Count < 3, "超限批次应被缩小,不得一次返回全部 3 条");
+                foreach (var snapshot in response.Snapshots)
+                {
+                    fetched.Add(snapshot.SequenceNumber);
+                    after = snapshot.SequenceNumber;
+                }
+            }
+
+            CollectionAssert.AreEqual(new long[] { 1, 2, 3 }, fetched,
+                "按游标分批拉取后应连续拿到全部快照,不丢数据");
+        }
+        finally
+        {
+            server.Stop();
+        }
+    }
+
+    [TestMethod]
+    public async Task Request_GetSnapshots_SingleSnapshotTooLarge_TrimsTopFiles()
+    {
+        var pipeName = UniquePipeName();
+        var nonce = ValidNonce();
+        var handler = new FakeRequestHandler();
+        // 单条快照带 600 条长路径 TopFiles(~1.4MB),整条超限;应裁短 TopFiles 后返回而非报错
+        handler.AddSnapshot(CreateSnapshotWithTopFiles(sequence: 1, fileCount: 600, pathLength: 2300));
+
+        using var server = new IpcServer(pipeName, nonce, handler);
+        server.Start();
+
+        try
+        {
+            await using var client = await ConnectAndHandshakeAsync(pipeName, nonce);
+            var request = new IpcRequest(IpcRequestKind.GetSnapshots, AfterSequence: 0);
+            await IpcFrame.WriteJsonFrameAsync(client, request,
+                IpcProtocol.MaxRequestPayloadBytes, JsonOptions, default);
+
+            var response = await IpcFrame.ReadJsonFrameAsync<IpcResponse>(client,
+                IpcProtocol.MaxResponsePayloadBytes, JsonOptions, default);
+
+            Assert.IsNotNull(response);
+            Assert.AreEqual(IpcResponseKind.Snapshots, response!.Kind, "单条裁剪 TopFiles 后应成功返回");
+            Assert.AreEqual(1, response.Snapshots!.Count);
+            Assert.AreEqual(1L, response.Snapshots[0].SequenceNumber);
+            var topFiles = response.Snapshots[0].Samples[0].TopFiles;
+            Assert.IsTrue(topFiles.Count <= 8, "TopFiles 应被裁短以压到 1MB 上限内");
+        }
+        finally
+        {
+            server.Stop();
+        }
+    }
+
     // ===== 辅助方法 =====
+
+    /// <summary>创建含大量长路径 TopFiles 的快照,用于构造超过 1MB 的 GetSnapshots 响应。</summary>
+    private static SnapshotRecord CreateSnapshotWithTopFiles(long sequence, int fileCount, int pathLength)
+    {
+        var now = DateTime.UtcNow;
+        var filePrefix = @"\Device\HarddiskVolume3\" + new string('a', pathLength);
+        var files = new List<FileIoStat>(fileCount);
+        for (var i = 0; i < fileCount; i++)
+        {
+            files.Add(new FileIoStat(filePrefix + i, ReadBytes: 1, WriteBytes: 0));
+        }
+
+        var sample = new ProcessDiskIoSample(
+            Pid: 100,
+            ProcessName: "proc",
+            ExecutablePath: null,
+            TargetDrive: "C:",
+            ReadBytes: 1,
+            WriteBytes: 0,
+            Timestamp: now,
+            Confidence: AttributionConfidence.High,
+            TopFiles: files);
+
+        return new SnapshotRecord(
+            HostInstanceId: Guid.NewGuid(),
+            SequenceNumber: sequence,
+            WindowStartedAt: now.AddSeconds(-5),
+            WindowEndedAt: now,
+            GeneratedAt: now,
+            Samples: new[] { sample },
+            Status: new EtwAttributionStatus());
+    }
+
+    /// <summary>
+    /// 尝试完成一次握手;连接被拒/提前关闭/超时等任何失败均返回 false。
+    /// 用于断言服务端在握手前拒绝连接。
+    /// </summary>
+    private static async Task<bool> TryHandshakeAsync(string pipeName, string nonce)
+    {
+        try
+        {
+            await using var client = new NamedPipeClientStream(".", pipeName,
+                PipeDirection.InOut, PipeOptions.Asynchronous);
+            await client.ConnectAsync(IpcProtocol.ConnectTimeoutMs);
+
+            var handshake = new HandshakeRequest(IpcProtocol.Version, nonce);
+            await IpcFrame.WriteJsonFrameAsync(client, handshake,
+                IpcProtocol.MaxRequestPayloadBytes, JsonOptions, default);
+
+            var response = await IpcFrame.ReadJsonFrameAsync<HandshakeResponse>(client,
+                IpcProtocol.MaxResponsePayloadBytes, JsonOptions, default);
+            return response?.OK == true;
+        }
+        catch (Exception)
+        {
+            return false;
+        }
+    }
 
     /// <summary>连接管道并完成握手,返回已认证的客户端流。</summary>
     private static async Task<NamedPipeClientStream> ConnectAndHandshakeAsync(string pipeName, string nonce)

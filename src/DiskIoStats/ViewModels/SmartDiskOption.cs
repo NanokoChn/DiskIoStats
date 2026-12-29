@@ -123,7 +123,7 @@ public sealed class SmartDiskOption
                 ? L.Get("History.Smart.Disk.UnsupportedWear")
                 : L.Get("History.Smart.Disk.LastReadFailedRetry");
         }
-        else if (snapshot.WearPercent is int wear && wear is >= 0 and <= 100)
+        else if (snapshot.WearPercent is int wear && wear is >= 0 and <= 255)
         {
             if (wear >= wearCriticalPercent)
             {

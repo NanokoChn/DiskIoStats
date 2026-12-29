@@ -5,6 +5,7 @@ using System.IO.Pipes;
 using System.Linq;
 using System.Security.AccessControl;
 using System.Security.Principal;
+using System.Text;
 using System.Threading;
 using System.Windows;
 using System.Windows.Media;
@@ -25,8 +26,11 @@ namespace DiskIoStats;
 /// </summary>
 public partial class App : Application
 {
-    // 命名 Mutex 保证跨会话单实例;Global 前缀使其跨用户会话(终端服务下亦生效)
-    private const string MutexName = @"Global\DiskIoStats-SingleInstance";
+    // H-6: 单实例 Mutex 收敛为 Local\ 会话作用域。
+    // 与每用户桌面托盘、当前用户 SID 的激活管道 DACL 一致;Global\ 跨会话生效,
+    // 多用户/RDS 环境下第二用户 new Mutex 会抛 UnauthorizedAccessException(且此前在
+    // 全局异常处理器注册前触发导致未捕获崩溃)。
+    private const string MutexName = @"Local\DiskIoStats-SingleInstance";
     // NamedPipe 名固定,用于二次启动实例通知已运行实例激活主窗口
     private const string PipeName = "DiskIoStats-ActivatePipe";
     // 二次启动连接已运行实例的超时(毫秒),超时则认为已运行实例无响应,直接退出避免多开
@@ -37,6 +41,8 @@ public partial class App : Application
     private TrayHost? _trayHost;
     private CancellationTokenSource? _pipeCts;
     private MainWindow? _mainWindow;
+    // 防重入:F7 异常处理器弹窗期间再次触发 DispatcherUnhandledException 时不再叠加弹窗
+    private static int _showingUnhandledDialog;
 
     /// <summary>i18n(Task 3):用户确认"立即重启"后置位,OnExit 完成全部清理后再拉起新实例。</summary>
     private bool _restartRequested;
@@ -54,11 +60,24 @@ public partial class App : Application
         Batteries_V2.Init();
 
         // 单实例检测:首次获锁成功才继续,否则通知已运行实例激活主窗口并退出当前进程
-        _mutex = new Mutex(initiallyOwned: true, name: MutexName, out bool createdNew);
-        _ownsMutex = createdNew;
-        if (!createdNew)
+        try
         {
-            NotifyRunningInstanceAndExit();
+            _mutex = new Mutex(initiallyOwned: true, name: MutexName, out bool createdNew);
+            _ownsMutex = createdNew;
+            if (!createdNew)
+            {
+                NotifyRunningInstanceAndExit();
+                return;
+            }
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            // H-6: Local\ 会话级 Mutex 正常不应因权限失败;若仍被受限会话/安全策略拒绝,
+            // 此时尚未注册全局异常处理器,记录日志并安全退出,避免未捕获崩溃。
+            // 构造失败时 _mutex 未被赋值,无需额外释放;OnExit 仍会幂等清理。
+            ErrorLogger.Log(ex, "App.OnStartup.SingleInstanceMutex");
+            _ownsMutex = false;
+            Shutdown();
             return;
         }
 
@@ -306,11 +325,23 @@ public partial class App : Application
         DispatcherUnhandledException += (_, args) =>
         {
             ErrorLogger.Log(args.Exception, "Dispatcher");
-            MessageBox.Show(
-                L.Format("App.UnhandledException.Message", args.Exception.Message),
-                L.Get("App.Title"),
-                MessageBoxButton.OK,
-                MessageBoxImage.Warning);
+            // F7:同一时刻只允许一个未处理异常弹窗,避免嵌套异常导致弹窗风暴
+            if (Interlocked.CompareExchange(ref _showingUnhandledDialog, 1, 0) == 0)
+            {
+                try
+                {
+                    MessageBox.Show(
+                        L.Format("App.UnhandledException.Message", args.Exception.Message),
+                        L.Get("App.Title"),
+                        MessageBoxButton.OK,
+                        MessageBoxImage.Warning);
+                }
+                finally
+                {
+                    Interlocked.Exchange(ref _showingUnhandledDialog, 0);
+                }
+            }
+
             args.Handled = true;
         };
 
@@ -582,7 +613,7 @@ public partial class App : Application
 
     /// <summary>
     /// S3:创建带显式 DACL 的激活管道服务端流。与 TraceHost IpcServer 同款防护:
-    /// 仅 Allow 当前用户 SID ReadWrite(同用户进程可连接),不添加其他 ACE,
+    /// 仅 Allow 当前用户 SID ReadWrite(同用户进程可连接),并显式 Deny 远程登录会话(NETWORK SID),
     /// 避免其他用户/远程进程可触发已运行实例"显示主窗口"。此前的默认 DACL
     /// 允许本地 SYSTEM/Admin 及同用户进程,存在同用户任意进程可连接的暴露面。
     /// </summary>
@@ -596,6 +627,11 @@ public partial class App : Application
             currentSid,
             PipeAccessRights.ReadWrite,
             AccessControlType.Allow));
+        // 与 TraceHost IpcServer 一致:显式拒绝远程登录会话(NETWORK SID)访问激活管道
+        security.AddAccessRule(new PipeAccessRule(
+            new SecurityIdentifier(WellKnownSidType.NetworkSid, null),
+            PipeAccessRights.FullControl,
+            AccessControlType.Deny));
 
         return NamedPipeServerStreamAcl.Create(
             pipeName: PipeName,
@@ -627,17 +663,38 @@ public partial class App : Application
                     await using var server = CreateActivationPipeStream();
                     await server.WaitForConnectionAsync(token);
 
-                    using var reader = new StreamReader(server);
-                    var message = await reader.ReadLineAsync(token);
+                    // H-6: 单连接读超时 1 秒 + 固定 64 字节载荷上限,
+                    // 防止异常/恶意同用户进程占死 maxNumberOfServerInstances=1 或造成无界内存增长。
+                    using var readCts = CancellationTokenSource.CreateLinkedTokenSource(token);
+                    readCts.CancelAfter(TimeSpan.FromSeconds(1));
+
+                    var buffer = new byte[64];
+                    var readCount = 0;
+                    while (readCount < buffer.Length)
+                    {
+                        var read = await server.ReadAsync(buffer.AsMemory(readCount, buffer.Length - readCount), readCts.Token);
+                        if (read <= 0) break;
+                        readCount += read;
+                        // 收到 '\n' 即视为消息结束(对端 WriteLine 可能已关闭或尚未关闭)
+                        if (Array.IndexOf(buffer, (byte)'\n', 0, readCount) >= 0) break;
+                    }
+
+                    var message = Encoding.UTF8.GetString(buffer, 0, readCount).TrimEnd('\r', '\n');
                     if (message == "ACTIVATE")
                     {
-                        // 切回 UI 线程显示主窗口
-                        Dispatcher.Invoke(() => _trayHost?.ShowMainWindow());
+                        // 切回 UI 线程显示主窗口;用 BeginInvoke 异步投递避免关窗竞态阻塞,
+                        // Dispatcher 已关闭时忽略(InvalidOperationException)。
+                        try
+                        {
+                            _ = Dispatcher.BeginInvoke(() => _trayHost?.ShowMainWindow());
+                        }
+                        catch (InvalidOperationException) { /* Dispatcher 已关闭,忽略 */ }
                     }
                 }
                 catch (OperationCanceledException)
                 {
-                    break;
+                    if (token.IsCancellationRequested) break;
+                    // 仅单连接读超时(linked token 触发):放弃本次连接,继续监听下一次
                 }
                 catch
                 {
@@ -656,7 +713,7 @@ public partial class App : Application
         try
         {
             using var client = new NamedPipeClientStream(
-                ".", PipeName, PipeDirection.Out, PipeOptions.Asynchronous);
+                ".", PipeName, PipeDirection.Out, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
             client.Connect(PipeConnectTimeoutMs);
             using var writer = new StreamWriter(client);
             writer.WriteLine("ACTIVATE");

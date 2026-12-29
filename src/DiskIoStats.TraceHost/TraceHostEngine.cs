@@ -39,6 +39,8 @@ public sealed class TraceHostEngine : IIpcRequestHandler, IDisposable
     private Thread? _parentWatcherThread;
     private IpcServer? _ipcServer;
     private SmartCollector? _smartCollector;
+    // H-4:跨完整性级别停止事件(Launcher 置位,本进程等待置位后优雅退出)
+    private EventWaitHandle? _stopEvent;
     private volatile bool _disposed;
     private volatile bool _running;
     private DateTime _lastSnapshotAt;
@@ -68,6 +70,13 @@ public sealed class TraceHostEngine : IIpcRequestHandler, IDisposable
     private static readonly TimeSpan RetryBudgetResetDelay = TimeSpan.FromSeconds(30);
     private readonly object _retryGate = new();
     private Timer? _retryBudgetResetTimer;
+
+    // R-M1: Start/Stop/Dispose 生命周期锁。Stop 可能在 Start 任一启动阶段并发到达,
+    // 通过 _stopRequested 记录停止意图,Start 在各关键步骤前检查并统一回滚已创建资源。
+    private readonly object _lifecycleGate = new();
+    private bool _stopRequested;
+    // R-H5: Dispose 幂等保护(程序退出回调可能与 using 块并发/重复进入 Dispose)。
+    private int _disposeStarted;
     // WP8-P2c: 是否已因重试耗尽而降级停止。ScheduleRestart 达上限设 true,供 GetStatus 报告最终降级。
     private bool _etwDegraded;
 
@@ -140,11 +149,25 @@ public sealed class TraceHostEngine : IIpcRequestHandler, IDisposable
     /// </summary>
     public bool Start()
     {
-        if (_disposed) throw new ObjectDisposedException(nameof(TraceHostEngine));
-        if (_running) return true;
+        lock (_lifecycleGate)
+        {
+            if (_disposed) throw new ObjectDisposedException(nameof(TraceHostEngine));
+            if (_running) return true;
+            _stopRequested = false;
+            _running = true;
+        }
 
+        // 启动前重置运行状态,确保 ETW 启动期间并发 GetStatus()/GetSnapshots() 看到一致状态。
         StartedAtUtc = DateTime.UtcNow;
         _lastSnapshotAt = StartedAtUtc;
+        _exitReason = HostExitReason.Unknown;
+        _snapshotConsecutiveFailures = 0;
+        _etwDegraded = false;
+        lock (_retryGate)
+        {
+            _retryState = null;
+            _processingRetryCount = 0;
+        }
 
         // 记录父进程启动时间,用于 PID 复用防御
         _parentProcessStartTime = TryGetProcessStartTime(_options.ParentPid);
@@ -153,20 +176,50 @@ public sealed class TraceHostEngine : IIpcRequestHandler, IDisposable
         // 避免留下半启动进程(ETW 已开但 IPC 未就绪,或 SmartCollector 已启动但 Timer 异常)。
         try
         {
+            // H-4(TraceHost 侧):打开 Launcher 预先创建的停止事件;打不开则降级为父 PID 轮询
+            OpenStopEventIfConfigured();
+
+            // R-M1: 打开停止事件后、启动任何子系统前检查是否已收到停止请求。
+            if (AbortStartIfStopRequested()) return false;
+
+            // C-1 修复:先启动 IPC 服务端(绑定期望父 PID),再启动 ETW(含 2s+ Rundown),
+            // 消除 ETW 启动空窗期间命名管道未监听、被低权限进程抢注同名管道的窗口。
+            // ADR §六:WPF 启动 TraceHost 时传入 --pipe-name --nonce,TraceHost 创建带 DACL 的管道
+            // (R-M1: _running 已在生命周期锁内提前置 true,ETW 启动期间的 IPC 请求(含 Stop)可被正确处理。)
+            if (!string.IsNullOrWhiteSpace(_options.PipeName)
+                && !string.IsNullOrWhiteSpace(_options.Nonce))
+            {
+                _ipcServer = new IpcServer(
+                    _options.PipeName, _options.Nonce, this, expectedParentPid: _options.ParentPid);
+                if (AbortStartIfStopRequested()) return false;
+                _ipcServer.Start();
+            }
+
             // 双模式:仅在 EtwEnabled 时启动 ETW(可能因权限或配置失败)
             if (_options.EtwEnabled)
             {
                 // 启动 ETW(可能因权限或配置失败)
                 if (!_attributor.Start())
                 {
+                    // ETW 启动失败:返回 false 前停止并释放已启动的 IPC 服务端,避免半启动残留。
+                    // (保留 attributor 未释放,供 Program.cs 读取 GetStatus() 诊断失败原因。)
+                    _running = false;
+                    try { _ipcServer?.Stop(); } catch { }
+                    try { _ipcServer?.Dispose(); } catch { }
+                    _ipcServer = null;
+                    DisposeStopEvent();
                     return false;
                 }
+
+                // R-M1: ETW 启动期间(含 2s+ Rundown)Stop 可能已到达,返回前必须检查并回滚
+                if (AbortStartIfStopRequested()) return false;
 
                 // WP8-6: 订阅 ProcessingLoop 意外退出回调,触发有界退避重启(仅 ETW 模式)
                 _attributor.OnUnexpectedStop = OnProcessingLoopStopped;
             }
 
-            _running = true;
+            // R-M1: 创建定时器/采集器/父进程监控线程前检查停止请求
+            if (AbortStartIfStopRequested()) return false;
 
             // 快照定时器:仅在 ETW 模式时创建(SMART-only 无 ETW 数据可快照)
             if (_options.EtwEnabled)
@@ -180,6 +233,7 @@ public sealed class TraceHostEngine : IIpcRequestHandler, IDisposable
             // 响应审查 P1-4:dueTime=0 立即首次采集
             if (_options.SmartEnabled)
             {
+                if (AbortStartIfStopRequested()) return false;
                 _smartCollector = new SmartCollector(
                     HostInstanceId,
                     new PhysicalDiskEnumerator(),
@@ -188,22 +242,15 @@ public sealed class TraceHostEngine : IIpcRequestHandler, IDisposable
                 _smartCollector.Start();
             }
 
-            // 父进程监控:后台线程轮询 parentPid
+            if (AbortStartIfStopRequested()) return false;
+
+            // 父进程监控:后台线程轮询 parentPid(优先等待停止事件)
             _parentWatcherThread = new Thread(ParentWatcherLoop)
             {
                 IsBackground = true,
                 Name = "TraceHost-ParentWatcher"
             };
             _parentWatcherThread.Start();
-
-            // IPC 服务端(WP-F:管道名 + nonce 提供时启动)
-            // ADR §六:WPF 启动 TraceHost 时传入 --pipe-name --nonce,TraceHost 创建带 DACL 的管道
-            if (!string.IsNullOrWhiteSpace(_options.PipeName)
-                && !string.IsNullOrWhiteSpace(_options.Nonce))
-            {
-            _ipcServer = new IpcServer(_options.PipeName, _options.Nonce, this);
-            _ipcServer.Start();
-        }
 
             return true;
         }
@@ -212,21 +259,83 @@ public sealed class TraceHostEngine : IIpcRequestHandler, IDisposable
             // P1-6: 统一异常回滚。清理已启动的部分资源,避免半启动进程残留。
             System.Diagnostics.Trace.WriteLine(
                 $"[TraceHostEngine.Start] 异常: {ex.Message}。回滚已启动资源。");
-            _running = false;
-            try { _smartCollector?.Dispose(); } catch { }
-            _smartCollector = null;
-            try { _ipcServer?.Dispose(); } catch { }
-            _ipcServer = null;
-            var timer = _snapshotTimer;
-            _snapshotTimer = null;
-            timer?.Dispose();
-            if (_options.EtwEnabled)
-            {
-                try { _attributor.Stop(); } catch { }
-                try { _attributor.Dispose(); } catch { }
-            }
+            RollbackStartedResources();
             return false;
         }
+    }
+
+    /// <summary>
+    /// R-M1: 在生命周期锁内检查是否已请求停止或已释放;命中时统一回滚已创建资源并返回 true。
+    /// </summary>
+    private bool AbortStartIfStopRequested()
+    {
+        lock (_lifecycleGate)
+        {
+            if (!_stopRequested && !_disposed) return false;
+        }
+
+        RollbackStartedResources();
+        return true;
+    }
+
+    /// <summary>
+    /// R-M1: 统一回滚 Start 已创建/启动的部分资源(异常路径与停止请求路径共用)。
+    /// </summary>
+    private void RollbackStartedResources()
+    {
+        lock (_lifecycleGate)
+        {
+            _running = false;
+        }
+
+        try { _smartCollector?.Dispose(); } catch { }
+        _smartCollector = null;
+
+        try { _ipcServer?.Stop(); } catch { }
+        try { _ipcServer?.Dispose(); } catch { }
+        _ipcServer = null;
+
+        DisposeStopEvent();
+
+        var timer = _snapshotTimer;
+        _snapshotTimer = null;
+        timer?.Dispose();
+
+        if (_options.EtwEnabled)
+        {
+            try { _attributor.Stop(); } catch { }
+            try { _attributor.Dispose(); } catch { }
+        }
+    }
+
+    /// <summary>
+    /// H-4:打开 Launcher 预先创建的停止事件(可选)。
+    /// 打开失败则降级忽略,继续依靠父 PID 轮询检测退出。
+    /// </summary>
+    private void OpenStopEventIfConfigured()
+    {
+        if (string.IsNullOrWhiteSpace(_options.StopEventName)) return;
+
+        try
+        {
+            if (EventWaitHandle.TryOpenExisting(_options.StopEventName, out var stopEvent))
+            {
+                _stopEvent = stopEvent;
+            }
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Trace.WriteLine(
+                $"[TraceHostEngine.Start] 打开停止事件失败,降级为父 PID 轮询: {ex.GetType().Name}");
+            _stopEvent = null;
+        }
+    }
+
+    /// <summary>释放停止事件句柄并置 null(重复调用安全)。</summary>
+    private void DisposeStopEvent()
+    {
+        var stopEvent = Interlocked.Exchange(ref _stopEvent, null);
+        try { stopEvent?.Dispose(); } catch { }
     }
 
     /// <summary>
@@ -245,6 +354,13 @@ public sealed class TraceHostEngine : IIpcRequestHandler, IDisposable
     /// <summary>停止引擎:停止 IPC + 停止定时器 + 停止 ETW + 清理。可重复调用。</summary>
     public void Stop(HostExitReason reason = HostExitReason.ManualStop)
     {
+        // R-M1: 无条件记录停止意图(即使 _running 当前为 false),
+        // 让正在进入/进行中的 Start 感知并回滚,避免 Stop 落空后 Start 继续启动子系统。
+        lock (_lifecycleGate)
+        {
+            _stopRequested = true;
+        }
+
         if (!_running) return;
         _running = false;
         lock (_retryGate)
@@ -274,6 +390,12 @@ public sealed class TraceHostEngine : IIpcRequestHandler, IDisposable
     /// </summary>
     public void RequestStop()
     {
+        // R-M1: 与 Stop 一致记录停止意图,防止与 Start 生命周期竞态。
+        lock (_lifecycleGate)
+        {
+            _stopRequested = true;
+        }
+
         if (!_running) return;
         _running = false;
         _exitReason = HostExitReason.ManualStop;
@@ -536,7 +658,33 @@ public sealed class TraceHostEngine : IIpcRequestHandler, IDisposable
         {
             try
             {
-                Thread.Sleep(2000);
+                // H-4:优先等待跨完整性级别停止事件(Launcher 置位后立即唤醒并优雅退出);
+                // 未配置或打开失败时降级为 2s 休眠轮询父 PID。
+                var stopEvent = _stopEvent;
+                if (stopEvent != null)
+                {
+                    bool signaled;
+                    try
+                    {
+                        signaled = stopEvent.WaitOne(2000);
+                    }
+                    catch (ObjectDisposedException)
+                    {
+                        // Dispose 已释放事件句柄:监控线程退出
+                        return;
+                    }
+
+                    if (signaled)
+                    {
+                        Stop(HostExitReason.ManualStop);
+                        return;
+                    }
+                }
+                else
+                {
+                    Thread.Sleep(2000);
+                }
+
                 if (!_running) break;
 
                 // 检查父进程是否存活(含 PID 复用检测)
@@ -745,9 +893,14 @@ public sealed class TraceHostEngine : IIpcRequestHandler, IDisposable
 
     public void Dispose()
     {
-        if (_disposed) return;
-        _disposed = true;
-        _running = false;
+        // R-H5: 幂等保护,避免退出回调与 using 块并发/重复进入清理流程。
+        if (Interlocked.Exchange(ref _disposeStarted, 1) != 0) return;
+        lock (_lifecycleGate)
+        {
+            _disposed = true;
+            _stopRequested = true;
+            _running = false;
+        }
         _exitSignal.Set();
         lock (_retryGate)
         {
@@ -792,6 +945,9 @@ public sealed class TraceHostEngine : IIpcRequestHandler, IDisposable
                 _parentWatcherThread.Join(TimeSpan.FromSeconds(2));
             }
             _parentWatcherThread = null;
+
+            // H-4:在父进程监控线程退出后释放停止事件句柄
+            DisposeStopEvent();
 
             // WP8-P1a: 仅在已获取锁(即 callback 已完整退出)时才释放 attributor。
             // 超时分支跳过 attributor 释放,避免 callback 仍在访问它时强制 Dispose。

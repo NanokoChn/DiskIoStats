@@ -34,6 +34,11 @@ internal sealed class RefreshCoordinator : IDisposable
     // Gap 3: 延迟清理跟踪
     private Task? _deferredCleanupTask;
 
+    // H-5: 令牌延迟释放跟踪。Shutdown 超时后后台在途任务仍在使用 _cts,
+    // 立即 Dispose 会触发 ObjectDisposedException;改由延迟清理 continuation 最终释放。
+    private int _ctsDisposed;
+    private bool _deferCtsDispose;
+
     /// <summary>供 View 层传递到 ViewModel 方法的外部取消令牌。</summary>
     public CancellationToken Token => _cts.Token;
 
@@ -206,8 +211,26 @@ internal sealed class RefreshCoordinator : IDisposable
     /// continuation 在 ThreadPool 调用——回调内部应自行检查 Dispatcher
     /// 可用性以适配 WPF 线程模型。
     /// </param>
-    public ShutdownResult Shutdown(TimeSpan timeout, Action cleanupAction)
+    public ShutdownResult Shutdown(TimeSpan timeout, Action cleanupAction) =>
+        Shutdown(timeout, cleanupAction, static (tasks, waitTimeout) =>
+            Task.WaitAll(tasks, (int)waitTimeout.TotalMilliseconds));
+
+    /// <summary>
+    /// 关闭流程（可注入等待实现）：语义与 <see cref="Shutdown(TimeSpan, Action)"/> 相同，
+    /// 但由调用方决定如何等待在途任务。H-5: WPF UI 线程可传入基于
+    /// <c>DispatcherFrame</c> 的非阻塞 waiter，避免与捕获了
+    /// <c>DispatcherSynchronizationContext</c> 的在途任务死锁满整个超时窗口。
+    /// </summary>
+    /// <param name="timeout">传给 <paramref name="waitAll"/> 的最大等待时间。</param>
+    /// <param name="cleanupAction">资源释放回调（语义同上）。</param>
+    /// <param name="waitAll">
+    /// 等待实现：入参为待等待任务集合与超时时间，返回 true 表示全部完成。
+    /// 若内部抛出 <see cref="AggregateException"/>，其中除取消外的异常会记录到错误日志。
+    /// </param>
+    public ShutdownResult Shutdown(TimeSpan timeout, Action cleanupAction, Func<Task[], TimeSpan, bool> waitAll)
     {
+        if (waitAll == null) throw new ArgumentNullException(nameof(waitAll));
+
         Task? p, a, s;
         lock (_gate)
         {
@@ -216,6 +239,12 @@ internal sealed class RefreshCoordinator : IDisposable
             p = _processRefreshTask;
             a = _attributionRefreshTask;
             s = _smartRefreshTask;
+            // R-M4: 只要存在在途任务就先标记延迟释放 _cts,
+            // 防止并发/重入的 Dispose 在等待期间提前释放仍在被任务使用的令牌。
+            if (p != null || a != null || s != null)
+            {
+                _deferCtsDispose = true;
+            }
         }
 
         // 释放单飞门：允许 OnTimerTick 的 finally 块正常执行，避免假死锁
@@ -223,7 +252,7 @@ internal sealed class RefreshCoordinator : IDisposable
         Interlocked.Exchange(ref _attributionRefreshBusy, 0);
         Interlocked.Exchange(ref _smartRefreshBusy, 0);
 
-        _cts.Cancel();
+        try { _cts.Cancel(); } catch (ObjectDisposedException) { }
 
         var waitList = new List<Task>(3);
         if (p != null) waitList.Add(p);
@@ -239,7 +268,7 @@ internal sealed class RefreshCoordinator : IDisposable
         bool allCompleted = false;
         try
         {
-            allCompleted = Task.WaitAll(waitList.ToArray(), (int)timeout.TotalMilliseconds);
+            allCompleted = waitAll(waitList.ToArray(), timeout);
         }
         catch (AggregateException ex)
         {
@@ -257,20 +286,50 @@ internal sealed class RefreshCoordinator : IDisposable
         if (allCompleted)
         {
             SafeInvoke(cleanupAction, "RefreshCoordinator.Shutdown.Completed");
+            // R-M4: 所有任务已完成,解除延迟释放标记;若期间 Dispose 已执行(观察到 defer=true 未释放),
+            // 由此处补一次幂等释放,避免 _cts 泄漏。
+            bool disposedNow;
+            lock (_gate)
+            {
+                _deferCtsDispose = false;
+                disposedNow = _disposed;
+            }
+            if (disposedNow)
+            {
+                DisposeCtsOnce();
+            }
             return ShutdownResult.Completed;
         }
 
-        // 超时：至少一个任务仍在运行 → 注册延迟清理 continuation
-        var remaining = new List<Task>(3);
-        if (p != null && !p.IsCompleted) remaining.Add(p);
-        if (a != null && !a.IsCompleted) remaining.Add(a);
-        if (s != null && !s.IsCompleted) remaining.Add(s);
+        // 超时：至少一个任务仍在运行 → 注册延迟清理 continuation，
+        // 并在 continuation 的 finally 中释放 _cts（此时在途任务已结束，不再触碰令牌）。
+        List<Task> remaining;
+        lock (_gate)
+        {
+            _deferCtsDispose = true;
+            remaining = new List<Task>(3);
+            if (p != null && !p.IsCompleted) remaining.Add(p);
+            if (a != null && !a.IsCompleted) remaining.Add(a);
+            if (s != null && !s.IsCompleted) remaining.Add(s);
+        }
 
-        _deferredCleanupTask = Task.WhenAll(remaining).ContinueWith(t =>
+        var deferredTask = Task.WhenAll(remaining).ContinueWith(t =>
         {
             ObserveTaskException(t, "RefreshCoordinator.DeferredCleanup");
-            SafeInvoke(cleanupAction, "RefreshCoordinator.DeferredCleanup");
+            try
+            {
+                SafeInvoke(cleanupAction, "RefreshCoordinator.DeferredCleanup");
+            }
+            finally
+            {
+                DisposeCtsOnce();
+            }
         }, CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.Default);
+
+        lock (_gate)
+        {
+            _deferredCleanupTask = deferredTask;
+        }
 
         return ShutdownResult.TimedOut;
     }
@@ -281,12 +340,25 @@ internal sealed class RefreshCoordinator : IDisposable
         _disposed = true;
         if (!_shutdownInitiated)
         {
-            _cts.Cancel();
+            try { _cts.Cancel(); } catch (ObjectDisposedException) { }
         }
-        _cts.Dispose();
+
+        bool deferCtsDispose;
+        Task? deferred;
+        lock (_gate)
+        {
+            deferCtsDispose = _deferCtsDispose;
+            deferred = _deferredCleanupTask;
+        }
+
+        // H-5: 延迟清理尚未完成时不提前释放 _cts，由 continuation 的 finally 负责释放；
+        // 若延迟清理已完成（已释放或即将由幂等的 DisposeCtsOnce 兜底），此处补一次安全释放。
+        if (!deferCtsDispose || (deferred != null && deferred.IsCompleted))
+        {
+            DisposeCtsOnce();
+        }
 
         // 若延迟清理已完成，观察异常（不阻塞）
-        var deferred = _deferredCleanupTask;
         if (deferred != null && deferred.IsCompleted)
         {
             ObserveTaskException(deferred, "RefreshCoordinator.Dispose");
@@ -294,6 +366,15 @@ internal sealed class RefreshCoordinator : IDisposable
     }
 
     // ================= 私有辅助 =================
+
+    /// <summary>H-5: 幂等释放 _cts，仅首个调用者生效；释放失败不抛出。</summary>
+    private void DisposeCtsOnce()
+    {
+        if (Interlocked.Exchange(ref _ctsDisposed, 1) == 0)
+        {
+            try { _cts.Dispose(); } catch { }
+        }
+    }
 
     private static void SafeInvoke(Action? action, string errorSource)
     {
